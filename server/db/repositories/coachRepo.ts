@@ -96,11 +96,19 @@ export function clearCoachMessages(
   conn.prepare('DELETE FROM coach_messages WHERE team_id = ?').run(teamId);
 }
 
+function hasTable(conn: Database.Database, tableName: string): boolean {
+  const row = conn
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(tableName);
+  return Boolean(row);
+}
+
 export function getCompAnalysis(
   matchId: string,
   teamId = FIXED_TEAM_ID,
   conn: Database.Database = defaultDb
 ): MatchCompEarlyAnalysis | null {
+  if (!hasTable(conn, 'match_comp_analyses')) return null;
   const row = conn
     .prepare('SELECT analysis_json FROM match_comp_analyses WHERE team_id = ? AND match_id = ?')
     .get(teamId, matchId) as { analysis_json: string } | undefined;
@@ -128,6 +136,7 @@ export function listAllCompAnalyses(
   teamId = FIXED_TEAM_ID,
   conn: Database.Database = defaultDb
 ): Record<string, MatchCompEarlyAnalysis> {
+  if (!hasTable(conn, 'match_comp_analyses')) return {};
   const rows = conn
     .prepare('SELECT match_id, analysis_json FROM match_comp_analyses WHERE team_id = ?')
     .all(teamId) as Array<{ match_id: string; analysis_json: string }>;
@@ -143,6 +152,7 @@ export function getDeepReview(
   teamId = FIXED_TEAM_ID,
   conn: Database.Database = defaultDb
 ): MatchDeepReview | null {
+  if (!hasTable(conn, 'match_deep_reviews')) return null;
   const row = conn
     .prepare('SELECT review_json FROM match_deep_reviews WHERE team_id = ? AND match_id = ?')
     .get(teamId, matchId) as { review_json: string } | undefined;
@@ -170,6 +180,7 @@ export function listAllDeepReviews(
   teamId = FIXED_TEAM_ID,
   conn: Database.Database = defaultDb
 ): Record<string, MatchDeepReview> {
+  if (!hasTable(conn, 'match_deep_reviews')) return {};
   const rows = conn
     .prepare('SELECT match_id, review_json FROM match_deep_reviews WHERE team_id = ?')
     .all(teamId) as Array<{ match_id: string; review_json: string }>;
@@ -185,6 +196,7 @@ export function getStoryFeedback(
   teamId = FIXED_TEAM_ID,
   conn: Database.Database = defaultDb
 ): MatchStoryFeedbackBundle | null {
+  if (!hasTable(conn, 'match_story_feedbacks')) return null;
   const row = conn
     .prepare(
       'SELECT feedback_json FROM match_story_feedbacks WHERE team_id = ? AND match_id = ?'
@@ -214,6 +226,7 @@ export function listAllStoryFeedbacks(
   teamId = FIXED_TEAM_ID,
   conn: Database.Database = defaultDb
 ): Record<string, MatchStoryFeedbackBundle> {
+  if (!hasTable(conn, 'match_story_feedbacks')) return {};
   const rows = conn
     .prepare('SELECT match_id, feedback_json FROM match_story_feedbacks WHERE team_id = ?')
     .all(teamId) as Array<{ match_id: string; feedback_json: string }>;

@@ -94,4 +94,25 @@ describe('buildStaticSnapshot privacy & DTO filtering', () => {
       conn.close();
     }
   });
+
+  it('gracefully returns empty maps when newer AI cache tables do not exist yet', () => {
+    const conn = createMainDatabase(':memory:');
+    try {
+      ensureFixedSquadTeam(conn);
+      conn.exec('DROP TABLE match_story_feedbacks');
+      conn.exec('DROP TABLE match_deep_reviews');
+      conn.exec('DROP TABLE match_comp_analyses');
+
+      const snap = buildStaticSnapshot(conn, {
+        ddragonVersion: '16.2.1',
+        includePrivateFields: false,
+      });
+
+      expect(snap.storyFeedbacks).toEqual({});
+      expect(snap.deepReviews).toEqual({});
+      expect(snap.compAnalyses).toEqual({});
+    } finally {
+      conn.close();
+    }
+  });
 });
