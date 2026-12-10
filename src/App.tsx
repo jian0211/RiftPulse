@@ -35,7 +35,6 @@ import {
   AiCoachReport,
   DifficultyLevel,
   MetricKey,
-  QueueFilter,
   RegionCode,
   ROLE_LABELS,
   RosterMember,
@@ -86,7 +85,6 @@ export default function App() {
   const [activeView, setActiveView] = useState<NavView>('overview');
   const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'coach'>('trends');
   const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('flow');
-  const [queueFilter, setQueueFilter] = useState<QueueFilter>('flex');
   const [selectedMemberKey, setSelectedMemberKey] = useState<string>('');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -228,8 +226,8 @@ export default function App() {
 
   const filteredMatches = useMemo(() => {
     if (!workspace) return [];
-    return filterMatchesByQueue(workspace.matches, queueFilter).slice(0, 100);
-  }, [workspace, queueFilter]);
+    return filterMatchesByQueue(workspace.matches, 'flex').slice(0, 100);
+  }, [workspace]);
 
   const summary = useMemo(() => {
     if (!workspace) {
@@ -731,29 +729,12 @@ export default function App() {
           </div>
         </header>
 
-        {/* Sub-Toolbar for Global Queue Filter */}
+        {/* Sub-Toolbar for Match Status */}
         {activeView !== 'roster' && (
           <div className="border-b border-[#1E293B] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#0D141F]">
-            <div className="flex items-center gap-1 p-1 bg-[#0B111A] border border-[#1E293B] rounded-md">
-              {(
-                [
-                  ['flex', '자유랭크 5:5 전체 (3인+)'],
-                  ['five_stack', '자유랭크 5인 풀파티만'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setQueueFilter(key)}
-                  className={`px-3 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    queueFilter === key
-                      ? 'bg-[#192436] text-slate-50'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" aria-hidden="true" />
+              자유랭크 5:5 (3인+) 기준
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
@@ -776,7 +757,7 @@ export default function App() {
               <span className="text-slate-600" aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5 text-[#C89B3C]" />
-                필터 적용 {filteredMatches.length}경기
+                총 {filteredMatches.length}경기
               </span>
             </div>
           </div>
@@ -886,7 +867,6 @@ export default function App() {
                 setSelectedMatchId(matchId);
                 navigateToTeamView('replay');
               }}
-              onSwitchToAllFlex={() => setQueueFilter('flex')}
             />
           )}
 

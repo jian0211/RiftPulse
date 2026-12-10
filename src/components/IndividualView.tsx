@@ -74,7 +74,6 @@ interface IndividualViewProps {
   onToggleAction: (actionId: string, nextStatus: 'open' | 'done') => Promise<void>;
   onDeleteAction: (actionId: string) => Promise<void>;
   onInspectMatch: (matchId: string) => void;
-  onSwitchToAllFlex?: () => void;
 }
 
 export const IndividualView: React.FC<IndividualViewProps> = ({
@@ -93,7 +92,6 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
   onToggleAction,
   onDeleteAction,
   onInspectMatch,
-  onSwitchToAllFlex,
 }) => {
   const [selectedMasteryRole, setSelectedMasteryRole] = useState<Role | undefined>(undefined);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -504,23 +502,13 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
       {player.games === 0 || !growthProfile ? (
         <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-10 text-center space-y-4">
           <p className="text-sm text-slate-300">
-            현재 선택한 필터에{' '}
+            저장된 자유랭크 5:5 (3인+) 경기에{' '}
             <strong className="text-slate-100">{player.displayName}</strong>님의 출전
             경기가 없습니다.
           </p>
           <p className="text-xs text-slate-500">
-            자유랭크 3인+ 전체 필터로 전환하거나 Riot 동기화로 최신 경기를 불러오면 개인
-            성장 리포트가 바로 생성됩니다.
+            Riot 동기화로 최신 경기를 불러오면 개인 성장 리포트가 바로 생성됩니다.
           </p>
-          {onSwitchToAllFlex && (
-            <button
-              type="button"
-              onClick={onSwitchToAllFlex}
-              className="px-4 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors cursor-pointer"
-            >
-              자유랭크 5:5 전체 (3인+)로 전환하기
-            </button>
-          )}
         </div>
       ) : (
         <>
