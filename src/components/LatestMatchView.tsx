@@ -2,22 +2,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import {
   Activity,
-  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Layers,
-  Map as MapIcon,
   Plus,
   ShieldCheck,
   Swords,
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
-import { DeathHeatmap } from './DeathHeatmap';
 import { DraftStoryBoard } from './DraftStoryBoard';
 import { MatchStorytellingStage } from './MatchStorytellingStage';
-import { RoleScorecardTable } from './RoleScorecardTable';
+import { RoleMatchupCard } from './RoleMatchupCard';
 import {
   computeLatestMatchReport,
   formatSigned,
@@ -35,6 +32,7 @@ import {
   AnalyzedMatch,
   DifficultyLevel,
   MetricKey,
+  Role,
   ROLE_LABELS,
   ROLES,
   RosterMember,
@@ -62,7 +60,7 @@ interface LatestMatchViewProps {
   onGoToSync: () => void;
 }
 
-export type MatchTab = 'draft' | 'flow' | 'roles' | 'stats';
+export type MatchTab = 'draft' | 'flow' | 'roles';
 
 function pillarStatusStyle(status: PillarStatus): {
   badge: string;
@@ -126,6 +124,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   };
 
   const [pinning, setPinning] = useState(false);
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<Role | 'ALL'>('ALL');
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
@@ -222,8 +221,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   }> = [
     { id: 'draft', step: '01', label: '밴픽 · 조합', icon: Swords },
     { id: 'flow', step: '02', label: '시간순 맵 스토리텔링', icon: Clock },
-    { id: 'roles', step: '03', label: '포지션 성적표', icon: ShieldCheck },
-    { id: 'stats', step: '04', label: '히트맵 · 통계', icon: MapIcon },
+    { id: 'roles', step: '03', label: '포지션 성적표 · 통계', icon: ShieldCheck },
   ];
 
   return (
@@ -426,287 +424,300 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         />
       )}
 
-      {/* TAB 3: 2-LAYER ROLE SCORECARDS & 2×2 DIAGNOSTIC QUADRANT */}
+      {/* TAB 3: 1:1 ROLE MATCHUP SCORECARDS & UNIFIED STATS */}
       {activeTab === 'roles' && (
-        <div className="space-y-4">
-          <div className="rp-anchor px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A3B8A9]">
-            <div className="flex items-center gap-2.5">
-              <Layers className="w-4 h-4 text-[#84CC16] shrink-0" />
-              <span>
-                <strong className="text-[#F7FAF7]">2계층 역할 평가 × 2×2 진단</strong>: 기본 의무{' '}
-                <strong className="text-[#84CC16]">60점</strong> + 아키타입 특화{' '}
-                <strong className="text-[#D9F99D]">40점</strong> (기본 의무 2개↑ 미달 시 B 상한) · 팀 4대 기둥{' '}
-                <strong className="text-[#F7FAF7] font-mono">{fourPillars?.passCount ?? 0}/4</strong>와 교차 진단
-              </span>
-            </div>
-          </div>
-
-          {/* 5-Player 2x2 Diagnostic Quadrant Summary Strip */}
-          {fourPillars && roleScorecards.length > 0 && (
-            <div className="rp-card p-4 sm:p-5 space-y-3">
+        <div className="space-y-5">
+          {/* 5-Lane Head-to-Head Matchup Scoreboard (TOP ~ SUP) */}
+          {roleScorecards.length > 0 && (
+            <section className="rp-card p-4 sm:p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
-                    2×2 DIAGNOSTIC QUADRANT · 팀 기둥 × 개인 2계층
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-[#4D7C0F] shrink-0" />
+                    <h3 className="text-sm font-extrabold text-[#121A14]">
+                      5포지션 맞라이너 1:1 성적 전광판
+                    </h3>
+                  </div>
                   <p className="text-xs text-[#5A665C] mt-0.5">
-                    팀 4대 기둥 충족({fourPillars.passCount >= 3 ? '충족' : '미달'})과 개인 2계층 성적(A 이상 · Guardrail 미발동)을 교차해 원인을 분리합니다.
+                    포지션 카드를 클릭하면 해당 라인의 맞라이너 비교만 집중해서 볼 수 있습니다. (기본 60점 + 특화 40점)
                   </p>
                 </div>
+                {selectedRoleFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoleFilter('ALL')}
+                    className="px-3 py-1 rounded-full text-xs font-bold bg-[#132118] text-[#84CC16] hover:bg-[#1B2F22] cursor-pointer transition-colors"
+                  >
+                    전체 5포지션 보기
+                  </button>
+                )}
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                {roleScorecards.map(({ player, scorecard }) => {
-                  const q = evaluateDiagnosticQuadrant(fourPillars, scorecard);
+                {roleScorecards.map(({ player, enemy, scorecard }) => {
+                  const isSelected = selectedRoleFilter === player.role;
+                  const lead = scorecard.enemyWinCount - scorecard.enemyLoseCount;
+                  const leadBadge = !scorecard.hasEnemyComparison
+                    ? { text: '표준 평가', cls: 'bg-white text-[#5A665C] border-[#E1E5DC]' }
+                    : lead > 0
+                      ? {
+                          text: `우세 ${scorecard.enemyWinCount}:${scorecard.enemyLoseCount}`,
+                          cls: 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]',
+                        }
+                      : lead < 0
+                        ? {
+                            text: `열세 ${scorecard.enemyWinCount}:${scorecard.enemyLoseCount}`,
+                            cls: 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]',
+                          }
+                        : {
+                            text: `호각 ${scorecard.enemyWinCount}:${scorecard.enemyLoseCount}`,
+                            cls: 'bg-[#FEF9C3] text-[#A16207] border-[#FDE047]',
+                          };
+
                   return (
-                    <div
-                      key={`q_${player.role}`}
-                      className="rp-card-subtle p-3 space-y-1.5"
-                      title={`${q.title} (${q.badge}) — ${q.nextAction}`}
+                    <button
+                      key={`board_${player.role}`}
+                      type="button"
+                      onClick={() =>
+                        setSelectedRoleFilter((prev) =>
+                          prev === player.role ? 'ALL' : player.role
+                        )
+                      }
+                      className={`text-left rounded-2xl p-3 border transition-all cursor-pointer space-y-2 ${
+                        isSelected
+                          ? 'bg-[#132118] border-[#4D7C0F] text-[#F7FAF7] shadow-md ring-2 ring-[#84CC16]/40'
+                          : 'bg-[#F7F8F5] border-[#E1E5DC] hover:border-[#84CC16] text-[#121A14]'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5 text-[11px]">
-                        <span className="font-mono font-bold text-[#4D7C0F]">
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <span
+                          className={`font-mono font-extrabold ${
+                            isSelected ? 'text-[#84CC16]' : 'text-[#4D7C0F]'
+                          }`}
+                        >
                           {ROLE_LABELS[player.role]}
                         </span>
-                        <span className="font-mono font-extrabold text-[#121A14] tabular-nums">
+                        <span
+                          className={`font-mono font-extrabold tabular-nums ${
+                            isSelected ? 'text-[#F7FAF7]' : 'text-[#121A14]'
+                          }`}
+                        >
                           {scorecard.grade} ({scorecard.totalScore})
                         </span>
                       </div>
-                      <p className="text-xs font-bold text-[#121A14] truncate">
-                        {player.displayName}
-                      </p>
-                      <span
-                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${q.pillClass}`}
-                      >
-                        {q.shortLabel}
-                      </span>
-                    </div>
+
+                      {/* Ally VS Enemy Avatars */}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <ChampionAvatar
+                            championName={player.championName}
+                            ddragonVersion={ddragonVersion}
+                            size="sm"
+                            tone="ally"
+                            className="!w-7 !h-7 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p
+                              className={`text-[11px] font-bold truncate ${
+                                isSelected ? 'text-[#F7FAF7]' : 'text-[#121A14]'
+                              }`}
+                            >
+                              {player.displayName}
+                            </p>
+                            <p
+                              className={`font-mono text-[10px] tabular-nums ${
+                                isSelected ? 'text-[#A3B8A9]' : 'text-[#5A665C]'
+                              }`}
+                            >
+                              {player.kills}/{player.deaths}/{player.assists}
+                            </p>
+                          </div>
+                        </div>
+                        {enemy && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="font-mono text-[9px] text-[#8A978C]">vs</span>
+                            <ChampionAvatar
+                              championName={enemy.championName}
+                              ddragonVersion={ddragonVersion}
+                              size="sm"
+                              tone="enemy"
+                              className="!w-6 !h-6 shrink-0"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 pt-1 border-t border-black/10">
+                        <span
+                          className={`font-mono text-[10px] font-bold tabular-nums ${
+                            player.goldDiff15 >= 0
+                              ? isSelected
+                                ? 'text-[#84CC16]'
+                                : 'text-[#3F6212]'
+                              : isSelected
+                                ? 'text-[#FDA4AF]'
+                                : 'text-[#BE123C]'
+                          }`}
+                        >
+                          15m {formatSigned(player.goldDiff15)}G
+                        </span>
+                        <span
+                          className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border ${leadBadge.cls}`}
+                        >
+                          {leadBadge.text}
+                        </span>
+                      </div>
+                    </button>
                   );
                 })}
               </div>
-            </div>
+            </section>
           )}
 
-          {roleScorecards.map(({ player, scorecard }) => {
-            const q = fourPillars ? evaluateDiagnosticQuadrant(fourPillars, scorecard) : null;
-            return (
-              <div
-                key={player.role}
-                className="rp-card p-5 space-y-3.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <ChampionAvatar
-                      championName={player.championName}
-                      ddragonVersion={ddragonVersion}
-                      size="md"
-                      tone="ally"
-                    />
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                          {ROLE_LABELS[player.role]}
-                        </span>
-                        <span className="text-sm font-extrabold text-[#121A14]">
-                          {player.displayName}
-                        </span>
-                        <span className="text-xs text-[#5A665C]">({player.championName})</span>
-                        {q && (
-                          <span
-                            title={`${q.summary} · ${q.nextAction}`}
-                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${q.pillClass}`}
-                          >
-                            {q.shortLabel} · {q.badge}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs font-mono tabular-nums text-[#5A665C] mt-1">
-                        KDA{' '}
-                        <strong className="text-[#121A14]">
-                          {player.kills}/{player.deaths}/{player.assists}
-                        </strong>{' '}
-                        · KP {player.killParticipation}% · 딜 비중 {player.damageShare.toFixed(1)}% ·
-                        한타 생존 {player.teamfightSurvivalRate ?? 55}%
-                      </p>
-                    </div>
-                  </div>
+          {/* Detailed 1:1 Role Matchup Scorecards */}
+          <div className="space-y-4">
+            {roleScorecards
+              .filter((item) =>
+                selectedRoleFilter === 'ALL' ? true : item.player.role === selectedRoleFilter
+              )
+              .map(({ player, enemy, scorecard }) => {
+                const q = fourPillars ? evaluateDiagnosticQuadrant(fourPillars, scorecard) : null;
+                return (
+                  <RoleMatchupCard
+                    key={player.role}
+                    player={player}
+                    enemy={enemy}
+                    scorecard={scorecard}
+                    quadrant={q}
+                    gameDurationSec={match.gameDurationSec}
+                    ddragonVersion={ddragonVersion}
+                    onSelectMember={onSelectMember}
+                  />
+                );
+              })}
+          </div>
 
-                  {player.memberKey && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectMember(player.memberKey!)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] cursor-pointer transition-colors"
-                    >
-                      <span>개인 페이지</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {q && (
-                  <p className="text-[11px] text-[#5A665C] bg-[#F7F8F5] border border-[#E1E5DC] rounded-xl px-3 py-2 leading-relaxed">
-                    <strong className={q.toneClass}>{q.title}:</strong> {q.nextAction}
-                  </p>
-                )}
-
-                <RoleScorecardTable scorecard={scorecard} mode="compact" />
-
-                {/* Riot Match-V5 Advanced Micro / Laning / Vision Challenge Signals */}
-                {(typeof player.skillshotsHit === 'number' ||
-                  typeof player.skillshotsDodged === 'number' ||
-                  typeof player.visionScoreAdvantageLaneOpponent === 'number' ||
-                  (player.outnumberedKills ?? 0) > 0 ||
-                  (player.turretPlatesTaken ?? 0) > 0 ||
-                  typeof player.wardTakedownsBefore20M === 'number') && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E1E5DC] text-[11px] font-mono tabular-nums">
-                    <span className="text-[10px] font-sans font-bold text-[#5A665C] mr-1">
-                      Riot 세부 지표
-                    </span>
-                    {(typeof player.skillshotsHit === 'number' ||
-                      typeof player.skillshotsDodged === 'number') && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]">
-                        스킬샷 적중{' '}
-                        <strong className="text-[#3F6212]">{player.skillshotsHit ?? 0}</strong> · 회피{' '}
-                        <strong className="text-[#0369A1]">{player.skillshotsDodged ?? 0}</strong>
-                      </span>
-                    )}
-                    {typeof player.visionScoreAdvantageLaneOpponent === 'number' && (
-                      <span
-                        className={`px-2 py-0.5 rounded-full border ${
-                          player.visionScoreAdvantageLaneOpponent >= 0
-                            ? 'bg-[#ECFCCB]/70 border-[#BEF264] text-[#3F6212]'
-                            : 'bg-[#FFE4E6]/70 border-[#FECDD3] text-[#BE123C]'
-                        }`}
-                      >
-                        맞라이너 시야{' '}
-                        <strong>
-                          {player.visionScoreAdvantageLaneOpponent >= 0 ? '+' : ''}
-                          {player.visionScoreAdvantageLaneOpponent}%
-                        </strong>
-                      </span>
-                    )}
-                    {(player.turretPlatesTaken ?? 0) > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#FEF9C3]/75 border border-[#FDE047] text-[#A16207]">
-                        포탑 채굴 <strong>{player.turretPlatesTaken}칸</strong>
-                      </span>
-                    )}
-                    {typeof player.wardTakedownsBefore20M === 'number' && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]">
-                        20분 전 와드 제거 <strong>{player.wardTakedownsBefore20M}개</strong>
-                      </span>
-                    )}
-                    {(player.outnumberedKills ?? 0) > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#132118] text-[#84CC16] font-bold">
-                        수적 열세 킬 {player.outnumberedKills}회
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* TAB 4: DEATH HEATMAP & DEEP STATS */}
-      {activeTab === 'stats' && (
-        <div className="space-y-5">
-          <section className="rp-card p-5 sm:p-6 space-y-4">
-            <div>
-              <h3 className="text-sm font-bold text-[#121A14]">
-                이 경기 실사 데스 히트맵 (고립사 · 오브젝트 직전 데스 위치)
-              </h3>
-              <p className="text-xs text-[#5A665C] mt-0.5">
-                공식 소환사의 협곡 좌표계 위에 매핑된 데스 위치입니다. 마커를 클릭하면 해당 구역으로 확대됩니다.
-              </p>
-            </div>
-            <DeathHeatmap
-              events={match.deathEvents || []}
-              roster={roster}
-              ddragonVersion={ddragonVersion}
-            />
-          </section>
-
-          {/* Compact Team Stat Comparison Table */}
+          {/* Unified Team Core Combat & Macro Stats Comparison Table */}
           <section className="rp-card overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E1E5DC] flex items-center gap-2">
-              <Activity className="w-4 h-4 text-[#4D7C0F]" />
-              <h3 className="text-sm font-bold text-[#121A14]">멤버별 핵심 전투 · 운영 통계</h3>
+            <div className="px-5 py-4 border-b border-[#E1E5DC] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[#4D7C0F]" />
+                <h3 className="text-sm font-extrabold text-[#121A14]">
+                  전체 멤버 핵심 전투 · 운영 통계 한눈에 보기
+                </h3>
+              </div>
+              <span className="text-[11px] text-[#5A665C]">
+                아군 5명과 상대 맞라이너 KDA · 라인전 · 생존 · 시야 지표 통합
+              </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[#E1E5DC] bg-[#F7F8F5] text-[11px] text-[#5A665C]">
                     <th className="py-2.5 px-4 font-semibold">멤버 · 챔피언</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">K/D/A</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">GD@15</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">유효 딜</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">K/D/A (상대)</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">15분 골드차</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">분당 딜</th>
                     <th className="py-2.5 px-3 font-semibold text-right">한타 생존</th>
                     <th className="py-2.5 px-3 font-semibold text-right">손해 데스</th>
                     <th className="py-2.5 px-3 font-semibold text-right">스킬샷(적/회)</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">시야 우위</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">맞라이너 시야</th>
                     <th className="py-2.5 px-3 font-semibold text-right">포탑 채굴</th>
                     <th className="py-2.5 px-4 font-semibold text-right">오브젝트 딜</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E1E5DC] font-mono tabular-nums">
-                  {match.players.map((p) => (
-                    <tr key={p.role} className="hover:bg-[#F7F8F5] transition-colors">
-                      <td className="py-3 px-4 font-sans">
-                        <span className="text-[11px] font-mono font-bold text-[#4D7C0F] mr-2">
-                          {ROLE_LABELS[p.role]}
-                        </span>
-                        <span className="font-bold text-[#121A14]">{p.displayName}</span>{' '}
-                        <span className="text-[#5A665C] text-[11px]">({p.championName})</span>
-                      </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#121A14]">
-                        {p.kills}/{p.deaths}/{p.assists}
-                      </td>
-                      <td
-                        className={`py-3 px-3 text-right font-bold ${
-                          p.goldDiff15 >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
-                        }`}
-                      >
-                        {formatSigned(p.goldDiff15)}G
-                      </td>
-                      <td className="py-3 px-3 text-right text-[#121A14]">
-                        {p.effectiveDamageRatio ?? 48}%
-                      </td>
-                      <td className="py-3 px-3 text-right text-[#121A14]">
-                        {p.teamfightSurvivalRate ?? 55}%
-                      </td>
-                      <td
-                        className={`py-3 px-3 text-right font-bold ${
-                          (p.costlyDeaths ?? 0) <= 2 ? 'text-[#3F6212]' : 'text-[#BE123C]'
-                        }`}
-                      >
-                        {p.costlyDeaths ?? 0}회
-                      </td>
-                      <td className="py-3 px-3 text-right text-[#121A14]">
-                        {typeof p.skillshotsHit === 'number' || typeof p.skillshotsDodged === 'number'
-                          ? `${p.skillshotsHit ?? 0}/${p.skillshotsDodged ?? 0}`
-                          : '-'}
-                      </td>
-                      <td
-                        className={`py-3 px-3 text-right font-bold ${
-                          typeof p.visionScoreAdvantageLaneOpponent !== 'number'
-                            ? 'text-[#8A978C]'
-                            : p.visionScoreAdvantageLaneOpponent >= 0
-                              ? 'text-[#3F6212]'
-                              : 'text-[#BE123C]'
-                        }`}
-                      >
-                        {typeof p.visionScoreAdvantageLaneOpponent === 'number'
-                          ? `${p.visionScoreAdvantageLaneOpponent >= 0 ? '+' : ''}${p.visionScoreAdvantageLaneOpponent}%`
-                          : '-'}
-                      </td>
-                      <td className="py-3 px-3 text-right text-[#5A665C]">
-                        {typeof p.turretPlatesTaken === 'number' ? `${p.turretPlatesTaken}칸` : '-'}
-                      </td>
-                      <td className="py-3 px-4 text-right text-[#5A665C]">
-                        {((p.damageDealtToObjectives || 0) / 1000).toFixed(1)}k
-                      </td>
-                    </tr>
-                  ))}
+                  {roleScorecards.map(({ player: p, enemy }) => {
+                    const durMin = Math.max(1, match.gameDurationSec / 60);
+                    const myDpm =
+                      typeof p.totalChampionDamage === 'number'
+                        ? Math.round(p.totalChampionDamage / durMin)
+                        : null;
+                    const enDpm =
+                      typeof enemy?.dpm === 'number'
+                        ? Math.round(enemy.dpm)
+                        : typeof enemy?.damageToChampions === 'number'
+                          ? Math.round(enemy.damageToChampions / durMin)
+                          : null;
+                    return (
+                      <tr key={p.role} className="hover:bg-[#F7F8F5] transition-colors">
+                        <td className="py-3 px-4 font-sans">
+                          <span className="text-[11px] font-mono font-bold text-[#4D7C0F] mr-2">
+                            {ROLE_LABELS[p.role]}
+                          </span>
+                          <span className="font-bold text-[#121A14]">{p.displayName}</span>{' '}
+                          <span className="text-[#5A665C] text-[11px]">
+                            ({p.championName}
+                            {enemy ? ` vs ${enemy.championName}` : ''})
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-semibold text-[#121A14] whitespace-nowrap">
+                          {p.kills}/{p.deaths}/{p.assists}
+                          {enemy && (
+                            <span className="text-[10px] text-[#BE123C] ml-1">
+                              ({enemy.kills}/{enemy.deaths}/{enemy.assists})
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-bold ${
+                            p.goldDiff15 >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                          }`}
+                        >
+                          {formatSigned(p.goldDiff15)}G
+                        </td>
+                        <td className="py-3 px-3 text-right text-[#121A14] whitespace-nowrap">
+                          <span className="font-bold">{myDpm !== null ? myDpm : '-'}</span>
+                          {myDpm !== null && enDpm !== null && (
+                            <span
+                              className={`text-[10px] ml-1 ${
+                                myDpm >= enDpm ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                              }`}
+                            >
+                              ({formatSigned(myDpm - enDpm)})
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right text-[#121A14]">
+                          {p.teamfightSurvivalRate ?? 55}%
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-bold ${
+                            (p.costlyDeaths ?? 0) <= 2 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                          }`}
+                        >
+                          {p.costlyDeaths ?? 0}회
+                        </td>
+                        <td className="py-3 px-3 text-right text-[#121A14]">
+                          {typeof p.skillshotsHit === 'number' ||
+                          typeof p.skillshotsDodged === 'number'
+                            ? `${p.skillshotsHit ?? 0}/${p.skillshotsDodged ?? 0}`
+                            : '-'}
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-bold ${
+                            typeof p.visionScoreAdvantageLaneOpponent !== 'number'
+                              ? 'text-[#8A978C]'
+                              : p.visionScoreAdvantageLaneOpponent >= 0
+                                ? 'text-[#3F6212]'
+                                : 'text-[#BE123C]'
+                          }`}
+                        >
+                          {typeof p.visionScoreAdvantageLaneOpponent === 'number'
+                            ? `${p.visionScoreAdvantageLaneOpponent >= 0 ? '+' : ''}${p.visionScoreAdvantageLaneOpponent}%`
+                            : '-'}
+                        </td>
+                        <td className="py-3 px-3 text-right text-[#5A665C]">
+                          {typeof p.turretPlatesTaken === 'number'
+                            ? `${p.turretPlatesTaken}칸`
+                            : '-'}
+                        </td>
+                        <td className="py-3 px-4 text-right text-[#5A665C]">
+                          {((p.damageDealtToObjectives || 0) / 1000).toFixed(1)}k
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
