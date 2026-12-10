@@ -1,27 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  BookOpen,
-  Bot,
   Crosshair,
   ExternalLink,
-  History,
   LayoutDashboard,
-  Map as MapIcon,
   Menu,
   RefreshCw,
+  Settings,
+  TrendingUp,
   UserCheck,
-  Users,
   X,
 } from 'lucide-react';
-import { AnalysisPrinciplesView } from './components/AnalysisPrinciplesView';
-import { CoachAgentView } from './components/CoachAgentView';
 import { IndividualView } from './components/IndividualView';
 import { LatestMatchView } from './components/LatestMatchView';
-import { MatchHistoryView } from './components/MatchHistoryView';
 import { OverviewView } from './components/OverviewView';
-import { TeamMacroView } from './components/TeamMacroView';
 import { TeamRosterView } from './components/TeamRosterView';
+import { TrendsAndCoachView } from './components/TrendsAndCoachView';
 import {
   api,
   ApiError,
@@ -45,38 +39,24 @@ import {
   RosterMember,
 } from './types/analytics';
 
-type NavView =
-  | 'overview'
-  | 'latest'
-  | 'principles'
-  | 'coach'
-  | 'individual'
-  | 'macro'
-  | 'matches'
-  | 'roster';
+type NavView = 'overview' | 'replay' | 'trends' | 'individual' | 'roster';
 
 const TEAM_NAV_ITEMS: Array<{
-  id: Exclude<NavView, 'individual'>;
+  id: Exclude<NavView, 'individual' | 'roster'>;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'overview', label: '팀 코칭 · 5분 브리핑', icon: LayoutDashboard },
-  { id: 'latest', label: '최근 1경기 리포트', icon: Crosshair },
-  { id: 'principles', label: '승리 기준 · 분석 원칙', icon: BookOpen },
-  { id: 'macro', label: '팀 운영 · 히트맵', icon: MapIcon },
-  { id: 'matches', label: '경기 타임라인 · 회고', icon: History },
-  { id: 'roster', label: '6인 멤버 · 동기화', icon: Users },
+  { id: 'overview', label: '홈 대시보드', icon: LayoutDashboard },
+  { id: 'replay', label: '경기 리플레이', icon: Crosshair },
+  { id: 'trends', label: '전체 트렌드 · AI · 원칙', icon: TrendingUp },
 ];
 
 const VIEW_TITLES: Record<NavView, string> = {
-  overview: '팀 코칭 5분 브리핑',
-  latest: '최근 1경기 정밀 리포트',
-  principles: '우리 팀 승리 기준 · 분석 원칙',
-  coach: 'AI 수석 감독실 (최대 100경기)',
+  overview: '홈 대시보드 (5분 브리핑)',
+  replay: '경기 리플레이 (4-Tab 정밀 분석)',
+  trends: '전체 트렌드 · AI 감독 · 승리 원칙',
   individual: '개인 성장 페이지',
-  macro: '팀 운영 5대 지표 & 데스 히트맵',
-  matches: '경기별 타임라인 & 팀 회고',
-  roster: '고정 6인 멤버 & Riot API 동기화',
+  roster: '설정 · 6인 멤버 & Riot 동기화',
 };
 
 function findMemberByUrlParam(
@@ -499,7 +479,7 @@ export default function App() {
           ? err.message
           : 'Riot API 동기화 중 오류가 발생했습니다.';
       setSyncError(message);
-      if (activeView !== 'roster' && activeView !== 'coach') {
+      if (activeView !== 'roster' && activeView !== 'trends') {
         setActiveView('roster');
       }
     } finally {
@@ -613,18 +593,32 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Bottom Compact Summary */}
-      <div className="p-4 border-t border-[#1E293B] text-[11px] text-slate-500 space-y-1">
-        <p className="flex items-center justify-between font-mono tabular-nums">
-          <span>저장된 경기</span>
-          <span className="text-slate-300">{workspace.matches.length}판</span>
-        </p>
-        <p className="flex items-center justify-between font-mono tabular-nums">
-          <span>진행 중 미션</span>
-          <span className="text-slate-300">
-            {workspace.actions.filter((a) => a.status === 'open').length}건
-          </span>
-        </p>
+      {/* Bottom Compact Summary + Settings */}
+      <div className="p-3 border-t border-[#1E293B] space-y-2.5">
+        <div className="px-2 text-[11px] text-slate-500 space-y-1">
+          <p className="flex items-center justify-between font-mono tabular-nums">
+            <span>저장된 경기</span>
+            <span className="text-slate-300">{workspace.matches.length}판</span>
+          </p>
+          <p className="flex items-center justify-between font-mono tabular-nums">
+            <span>진행 중 미션</span>
+            <span className="text-slate-300">
+              {workspace.actions.filter((a) => a.status === 'open').length}건
+            </span>
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigateToTeamView('roster')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            activeView === 'roster'
+              ? 'bg-[#192436] text-[#E6C577]'
+              : 'text-slate-400 hover:text-slate-100 hover:bg-[#131C2B]'
+          }`}
+        >
+          <Settings className="w-4 h-4 shrink-0" />
+          <span>설정 (멤버 · 동기화)</span>
+        </button>
       </div>
     </div>
   );
@@ -798,14 +792,14 @@ export default function App() {
               onDeleteAction={handleDeleteAction}
               onInspectMatch={(matchId) => {
                 setSelectedMatchId(matchId);
-                navigateToTeamView('latest');
+                navigateToTeamView('replay');
               }}
               onGoToSync={() => navigateToTeamView('roster')}
-              onGoToCoach={() => navigateToTeamView('coach')}
+              onGoToCoach={() => navigateToTeamView('trends')}
             />
           )}
 
-          {activeView === 'latest' && (
+          {activeView === 'replay' && (
             <LatestMatchView
               matches={filteredMatches}
               roster={workspace.team.roster}
@@ -815,6 +809,7 @@ export default function App() {
               onSelectMatch={setSelectedMatchId}
               onSelectMember={(mk) => navigateToMember(mk)}
               onAddTeamPromise={handleAddTeamPromise}
+              onSaveNote={handleSaveMatchNote}
               onMatchUpgraded={(upgraded) => {
                 setWorkspace((prev) => {
                   if (!prev) return prev;
@@ -830,15 +825,9 @@ export default function App() {
             />
           )}
 
-          {activeView === 'principles' && (
-            <AnalysisPrinciplesView
-              matches={filteredMatches}
-              onGoToLatestMatch={() => navigateToTeamView('latest')}
-            />
-          )}
-
-          {activeView === 'coach' && (
-            <CoachAgentView
+          {activeView === 'trends' && (
+            <TrendsAndCoachView
+              summary={summary}
               matches={filteredMatches}
               roster={workspace.team.roster}
               actions={workspace.actions}
@@ -849,6 +838,7 @@ export default function App() {
               onAccumulateMatches={handleAccumulateMatches}
               onAddCoachAction={handleAddCoachAction}
               onSelectMember={(mk) => navigateToMember(mk)}
+              onGoToReplay={() => navigateToTeamView('replay')}
             />
           )}
 
@@ -870,41 +860,9 @@ export default function App() {
               onDeleteAction={handleDeleteAction}
               onInspectMatch={(matchId) => {
                 setSelectedMatchId(matchId);
-                navigateToTeamView('latest');
+                navigateToTeamView('replay');
               }}
               onSwitchToAllFlex={() => setQueueFilter('flex')}
-            />
-          )}
-
-          {activeView === 'macro' && (
-            <TeamMacroView
-              summary={summary}
-              matches={filteredMatches}
-              roster={workspace.team.roster}
-              actions={workspace.actions}
-              syncing={syncing}
-              onInspectMatch={(matchId) => {
-                setSelectedMatchId(matchId);
-                navigateToTeamView('matches');
-              }}
-              onResyncMissedOpportunities={() =>
-                handleSyncRiot(
-                  workspace.team.roster,
-                  Math.max(25, workspace.matches.length),
-                  25
-                )
-              }
-              onAddTeamPromise={handleAddTeamPromise}
-            />
-          )}
-
-          {activeView === 'matches' && (
-            <MatchHistoryView
-              matches={filteredMatches}
-              roster={workspace.team.roster}
-              selectedMatchId={selectedMatchId}
-              onSelectMatch={setSelectedMatchId}
-              onSaveNote={handleSaveMatchNote}
             />
           )}
 

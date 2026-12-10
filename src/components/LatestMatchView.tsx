@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -19,6 +19,7 @@ import {
   Layers,
   Map as MapIcon,
   Plus,
+  Save,
   ShieldCheck,
   Swords,
   Users,
@@ -63,6 +64,7 @@ interface LatestMatchViewProps {
     goalValue: string;
     howToExecute: string;
   }) => Promise<void>;
+  onSaveNote?: (matchId: string, note: string) => Promise<void>;
   onMatchUpgraded?: (match: AnalyzedMatch) => void;
   onGoToSync: () => void;
 }
@@ -117,11 +119,14 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   onSelectMatch,
   onSelectMember,
   onAddTeamPromise,
+  onSaveNote,
   onGoToSync,
 }) => {
   const [activeTab, setActiveTab] = useState<MatchTab>('flow');
   const [objFilter, setObjFilter] = useState<'all' | 'success' | 'fail'>('all');
   const [pinning, setPinning] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
@@ -135,6 +140,10 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   }, [sortedMatches, selectedMatchId]);
 
   const match = sortedMatches[selectedIndex] || null;
+
+  useEffect(() => {
+    setNoteDraft(match?.note || '');
+  }, [match?.matchId, match?.note]);
 
   const fourPillars = useMemo(
     () => (match ? evaluateMatchFourPillars(match) : null),
@@ -1037,6 +1046,45 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
             </section>
           )}
         </div>
+      )}
+
+      {/* Team Match Reflection Note */}
+      {onSaveNote && match && (
+        <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                팀 경기 회고 메모
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                이 경기에서 팀원들과 나눈 피드백이나 다음 판 기억할 점을 간단히 기록해 두세요.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savingNote}
+              onClick={async () => {
+                setSavingNote(true);
+                try {
+                  await onSaveNote(match.matchId, noteDraft);
+                } finally {
+                  setSavingNote(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-[#192436] hover:bg-[#23324A] text-[#E6C577] border border-[#2A3A52] cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingNote ? '저장 중...' : '메모 저장'}</span>
+            </button>
+          </div>
+          <textarea
+            rows={2}
+            value={noteDraft}
+            onChange={(e) => setNoteDraft(e.target.value)}
+            placeholder="예: 바론 60초 전 전원 귀환 콜 잊지 않기 / 6분 유충 합류 매우 좋았음"
+            className="w-full px-3 py-2 text-xs bg-[#0B111A] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]"
+          />
+        </section>
       )}
     </div>
   );
