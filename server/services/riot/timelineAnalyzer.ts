@@ -1,6 +1,7 @@
 import { ROLE_LABELS, ROLES } from '../../../src/types/analytics.ts';
 import type {
   AnalyzedMatch,
+  ChampionWaypoint,
   DeathDamageSource,
   DeathEvent,
   DraftBanSlot,
@@ -301,6 +302,126 @@ export function parseRiotMatchAndTimeline(
     return sorted.slice(0, 6);
   };
 
+  // Linearly sample a participant's exact position at any timestamp ms from 1-minute frames
+  const sampleFramePosition = (pid: number, tsMs: number): { x: number; y: number } | null => {
+    if (frames.length === 0) return null;
+    const clampedMs = Math.max(0, tsMs);
+    const exactIdx = clampedMs / 60000;
+    const i0 = Math.max(0, Math.min(frames.length - 1, Math.floor(exactIdx)));
+    const i1 = Math.max(0, Math.min(frames.length - 1, Math.ceil(exactIdx)));
+    const p0 = frames[i0]?.participantFrames?.[String(pid)]?.position;
+    const p1 = frames[i1]?.participantFrames?.[String(pid)]?.position;
+    const valid0 = p0 && (p0.x !== 0 || p0.y !== 0);
+    const valid1 = p1 && (p1.x !== 0 || p1.y !== 0);
+    if (valid0 && valid1 && i0 !== i1) {
+      const t = exactIdx - i0;
+      return {
+        x: Math.round(p0.x + (p1.x - p0.x) * t),
+        y: Math.round(p0.y + (p1.y - p0.y) * t),
+      };
+    }
+    if (valid0) return { x: Math.round(p0.x), y: Math.round(p0.y) };
+    if (valid1) return { x: Math.round(p1.x), y: Math.round(p1.y) };
+    return null;
+  };
+
+  // Build precise ±30s multi-waypoint trajectory for a champion fusing minute frames + real in-window events
+  const buildChampionWaypoints = (
+    pid: number,
+    centerTsMs: number,
+    centerOverride?: { x: number; y: number },
+    windowHalfMs = 30000
+  ): ChampionWaypoint[] => {
+    const startMs = Math.max(0, centerTsMs - windowHalfMs);
+    const endMs = centerTsMs + windowHalfMs;
+    const rawPts: ChampionWaypoint[] = [];
+
+    const startPos = sampleFramePosition(pid, startMs);
+    if (startPos) {
+      rawPts.push({ tSec: Math.round(startMs / 1000), x: startPos.x, y: startPos.y, action: 'start' });
+    }
+
+    // Real in-window ward events
+    wardPlacedEvents.forEach((wp) => {
+      const wts = Number(wp.timestamp || 0);
+      if (wts < startMs || wts > endMs || wp.creatorId !== pid) return;
+      const pos = wp.position || sampleFramePosition(pid, wts);
+      if (pos && (pos.x !== 0 || pos.y !== 0)) {
+        rawPts.push({ tSec: Math.round(wts / 1000), x: Math.round(pos.x), y: Math.round(pos.y), action: 'ward' });
+      }
+    });
+    wardKillEvents.forEach((wk) => {
+      const wts = Number(wk.timestamp || 0);
+      if (wts < startMs || wts > endMs || wk.killerId !== pid) return;
+      const pos = wk.position || sampleFramePosition(pid, wts);
+      if (pos && (pos.x !== 0 || pos.y !== 0)) {
+        rawPts.push({ tSec: Math.round(wts / 1000), x: Math.round(pos.x), y: Math.round(pos.y), action: 'ward' });
+      }
+    });
+
+    // Real in-window kill / death / assist events
+    killEvents.forEach((ke) => {
+      const kts = Number(ke.timestamp || 0);
+      if (kts < startMs || kts > endMs || !ke.position) return;
+      const assists: number[] = Array.isArray(ke.assistingParticipantIds) ? ke.assistingParticipantIds : [];
+      if (ke.killerId === pid) {
+        rawPts.push({ tSec: Math.round(kts / 1000), x: Math.round(ke.position.x), y: Math.round(ke.position.y), action: 'kill' });
+      } else if (ke.victimId === pid) {
+        rawPts.push({ tSec: Math.round(kts / 1000), x: Math.round(ke.position.x), y: Math.round(ke.position.y), action: 'death' });
+      } else if (assists.includes(pid)) {
+        rawPts.push({ tSec: Math.round(kts / 1000), x: Math.round(ke.position.x), y: Math.round(ke.position.y), action: 'assist' });
+      }
+    });
+
+    // Real in-window elite monster & building events
+    eliteKills.forEach((ek) => {
+      const ets = Number(ek.timestamp || 0);
+      if (ets < startMs || ets > endMs || !ek.position) return;
+      const assists: number[] = Array.isArray(ek.assistingParticipantIds) ? ek.assistingParticipantIds : [];
+      if (ek.killerId === pid || assists.includes(pid)) {
+        rawPts.push({ tSec: Math.round(ets / 1000), x: Math.round(ek.position.x), y: Math.round(ek.position.y), action: 'objective' });
+      }
+    });
+    buildingKills.forEach((bk) => {
+      const bts = Number(bk.timestamp || 0);
+      if (bts < startMs || bts > endMs || !bk.position) return;
+      const assists: number[] = Array.isArray(bk.assistingParticipantIds) ? bk.assistingParticipantIds : [];
+      if (bk.killerId === pid || assists.includes(pid)) {
+        rawPts.push({ tSec: Math.round(bts / 1000), x: Math.round(bk.position.x), y: Math.round(bk.position.y), action: 'turret' });
+      }
+    });
+
+    // Exact center anchor if no event already landed right at centerTsMs
+    const centerSec = Math.round(centerTsMs / 1000);
+    const hasNearCenter = rawPts.some((pt) => Math.abs(pt.tSec - centerSec) <= 3);
+    if (!hasNearCenter) {
+      const cPos = centerOverride || sampleFramePosition(pid, centerTsMs);
+      if (cPos && (cPos.x !== 0 || cPos.y !== 0)) {
+        rawPts.push({ tSec: centerSec, x: Math.round(cPos.x), y: Math.round(cPos.y) });
+      }
+    }
+
+    const endPos = sampleFramePosition(pid, endMs);
+    if (endPos) {
+      rawPts.push({ tSec: Math.round(endMs / 1000), x: endPos.x, y: endPos.y, action: 'end' });
+    }
+
+    // Sort chronologically and collapse points within 2s (preferring real action waypoints)
+    rawPts.sort((a, b) => a.tSec - b.tSec);
+    const merged: ChampionWaypoint[] = [];
+    for (const pt of rawPts) {
+      const last = merged[merged.length - 1];
+      if (last && Math.abs(pt.tSec - last.tSec) <= 2) {
+        if (pt.action && pt.action !== 'start' && pt.action !== 'end') {
+          merged[merged.length - 1] = pt;
+        }
+      } else {
+        merged.push(pt);
+      }
+    }
+    return merged.slice(0, 8);
+  };
+
   const buildChampionSnapshots = (
     tsMs: number,
     overrides?: Map<number, { x: number; y: number }>
@@ -314,11 +435,13 @@ export function parseRiotMatchAndTimeline(
       const pf = pFrames[String(pid)];
       const prevPos = prevFrames[String(pid)]?.position;
       const nextPos = nextFrames[String(pid)]?.position;
-      const rawPos = overrides?.get(pid) || pf?.position || prevPos || nextPos;
+      const overridePos = overrides?.get(pid);
+      const rawPos = overridePos || sampleFramePosition(pid, tsMs) || pf?.position || prevPos || nextPos;
       const pos = rawPos && (rawPos.x !== 0 || rawPos.y !== 0) ? rawPos : prevPos || nextPos;
       if (!pos || (pos.x === 0 && pos.y === 0)) return;
       const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
       const completedItemIds = getItemsAtTimestamp(pid, tsMs);
+      const waypoints = buildChampionWaypoints(pid, tsMs, overridePos, 30000);
       list.push({
         role: meta.role,
         championName: meta.part.championName || 'Unknown',
@@ -332,6 +455,7 @@ export function parseRiotMatchAndTimeline(
         prevY: prevPos && (prevPos.x !== 0 || prevPos.y !== 0) ? Math.round(prevPos.y) : undefined,
         nextX: nextPos && (nextPos.x !== 0 || nextPos.y !== 0) ? Math.round(nextPos.x) : undefined,
         nextY: nextPos && (nextPos.x !== 0 || nextPos.y !== 0) ? Math.round(nextPos.y) : undefined,
+        waypoints: waypoints.length >= 2 ? waypoints : undefined,
         currentGold: typeof pf?.currentGold === 'number' ? Math.round(pf.currentGold) : undefined,
         level: typeof pf?.level === 'number' ? pf.level : undefined,
         completedItemIds: completedItemIds.length > 0 ? completedItemIds : undefined,

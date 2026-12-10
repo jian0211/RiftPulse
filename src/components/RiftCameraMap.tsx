@@ -106,27 +106,64 @@ function toneHex(tone?: 'lime' | 'warn' | 'danger'): string {
   return '#84CC16';
 }
 
-function interpolateSnapPos(
+function sampleWaypointsAt(
   snap: MapChampionSnapshot,
-  progress?: number
+  liveClockSec?: number | null,
+  fallbackProgress?: number
 ): { x: number; y: number } {
-  if (typeof progress !== 'number') return { x: snap.x, y: snap.y };
-  const p = clamp(progress, 0, 1);
-  if (p < 0.65 && typeof snap.prevX === 'number' && typeof snap.prevY === 'number') {
-    const t = p / 0.65;
+  const wps = snap.waypoints;
+  if (wps && wps.length >= 2 && typeof liveClockSec === 'number') {
+    if (liveClockSec <= wps[0].tSec) return { x: wps[0].x, y: wps[0].y };
+    const last = wps[wps.length - 1];
+    if (liveClockSec >= last.tSec) return { x: last.x, y: last.y };
+    for (let i = 0; i < wps.length - 1; i++) {
+      const a = wps[i];
+      const b = wps[i + 1];
+      if (liveClockSec >= a.tSec && liveClockSec <= b.tSec) {
+        const span = Math.max(0.001, b.tSec - a.tSec);
+        const t = (liveClockSec - a.tSec) / span;
+        return {
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+        };
+      }
+    }
+  }
+  if (typeof fallbackProgress !== 'number') return { x: snap.x, y: snap.y };
+  const p = clamp(fallbackProgress, 0, 1);
+  if (p < 0.5 && typeof snap.prevX === 'number' && typeof snap.prevY === 'number') {
+    const t = p / 0.5;
     return {
       x: snap.prevX + (snap.x - snap.prevX) * t,
       y: snap.prevY + (snap.y - snap.prevY) * t,
     };
   }
-  if (p > 0.65 && typeof snap.nextX === 'number' && typeof snap.nextY === 'number') {
-    const t = (p - 0.65) / 0.35;
+  if (p > 0.5 && typeof snap.nextX === 'number' && typeof snap.nextY === 'number') {
+    const t = (p - 0.5) / 0.5;
     return {
       x: snap.x + (snap.nextX - snap.x) * t,
       y: snap.y + (snap.nextY - snap.y) * t,
     };
   }
   return { x: snap.x, y: snap.y };
+}
+
+function buildSmoothSvgPath(pts: { xPct: number; yPct: number }[]): string {
+  if (pts.length < 2) return '';
+  let d = `M ${pts[0].xPct.toFixed(2)},${pts[0].yPct.toFixed(2)}`;
+  if (pts.length === 2) {
+    return `${d} L ${pts[1].xPct.toFixed(2)},${pts[1].yPct.toFixed(2)}`;
+  }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const curr = pts[i];
+    const next = pts[i + 1];
+    const midX = ((curr.xPct + next.xPct) / 2).toFixed(2);
+    const midY = ((curr.yPct + next.yPct) / 2).toFixed(2);
+    d += ` Q ${curr.xPct.toFixed(2)},${curr.yPct.toFixed(2)} ${midX},${midY}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${last.xPct.toFixed(2)},${last.yPct.toFixed(2)}`;
+  return d;
 }
 
 export function getWardItemId(wardType?: string): string {
@@ -801,58 +838,87 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
               </g>
             )}
 
-            {/* Layer 6.1: Spotlight Movement Trail Arrows (prev -> curr -> next) */}
+            {/* Layer 6.1: ±30s Curved Waypoint Paths + 15s Glowing Comet Tail */}
             {showChampions &&
               spotlightMode &&
               championSnapshots.map((snap, mIdx) => {
-                const currPt = projectRiftCoord(snap.x, snap.y);
-                const hasPrev =
-                  typeof snap.prevX === 'number' &&
-                  typeof snap.prevY === 'number' &&
-                  Math.hypot(snap.x - snap.prevX, snap.y - snap.prevY) > 650;
-                const hasNext =
-                  typeof snap.nextX === 'number' &&
-                  typeof snap.nextY === 'number' &&
-                  Math.hypot(snap.nextX - snap.x, snap.nextY - snap.y) > 650;
-                if (!hasPrev && !hasNext) return null;
                 const trailColor = snap.isAlly ? '#84CC16' : '#FB7185';
                 const markerId = snap.isAlly ? 'url(#rp-arrow-ally)' : 'url(#rp-arrow-enemy)';
-                const prevPt = hasPrev ? projectRiftCoord(snap.prevX!, snap.prevY!) : null;
-                const nextPt = hasNext ? projectRiftCoord(snap.nextX!, snap.nextY!) : null;
+
+                // Build full trajectory points (multi-waypoint if available, else prev -> curr -> next)
+                const rawTrack: { tSec: number; x: number; y: number }[] =
+                  snap.waypoints && snap.waypoints.length >= 2
+                    ? snap.waypoints
+                    : [
+                        ...(typeof snap.prevX === 'number' && typeof snap.prevY === 'number'
+                          ? [{ tSec: (liveClockSec ?? 0) - 30, x: snap.prevX, y: snap.prevY }]
+                          : []),
+                        { tSec: liveClockSec ?? 0, x: snap.x, y: snap.y },
+                        ...(typeof snap.nextX === 'number' && typeof snap.nextY === 'number'
+                          ? [{ tSec: (liveClockSec ?? 0) + 30, x: snap.nextX, y: snap.nextY }]
+                          : []),
+                      ];
+
+                if (rawTrack.length < 2) return null;
+                let totalDist = 0;
+                for (let i = 1; i < rawTrack.length; i++) {
+                  totalDist += Math.hypot(
+                    rawTrack[i].x - rawTrack[i - 1].x,
+                    rawTrack[i].y - rawTrack[i - 1].y
+                  );
+                }
+                if (totalDist < 600) return null;
+
+                const projectedAll = rawTrack.map((p) => projectRiftCoord(p.x, p.y));
+                const fullPathD = buildSmoothSvgPath(projectedAll);
+
+                // Build live glowing 15-second comet tail ending at current interpolated position
+                const currWorld = sampleWaypointsAt(snap, liveClockSec, movementProgress);
+                const tailPts: { xPct: number; yPct: number }[] = [];
+                if (snap.waypoints && snap.waypoints.length >= 2 && typeof liveClockSec === 'number') {
+                  const tailStartSec = liveClockSec - 16;
+                  const tailStartWorld = sampleWaypointsAt(snap, tailStartSec, movementProgress);
+                  tailPts.push(projectRiftCoord(tailStartWorld.x, tailStartWorld.y));
+                  snap.waypoints.forEach((wp) => {
+                    if (wp.tSec > tailStartSec && wp.tSec < liveClockSec) {
+                      tailPts.push(projectRiftCoord(wp.x, wp.y));
+                    }
+                  });
+                  tailPts.push(projectRiftCoord(currWorld.x, currWorld.y));
+                } else {
+                  tailPts.push(projectedAll[0], projectRiftCoord(currWorld.x, currWorld.y));
+                }
+                const tailPathD = buildSmoothSvgPath(tailPts);
+
                 return (
                   <g key={`trail-${snap.isAlly ? 'a' : 'e'}-${snap.role}-${mIdx}`} pointerEvents="none">
-                    {prevPt && (
-                      <>
-                        <circle
-                          cx={prevPt.xPct}
-                          cy={prevPt.yPct}
-                          r={0.85 * invScale}
-                          fill={trailColor}
-                          fillOpacity="0.45"
-                        />
-                        <line
-                          x1={prevPt.xPct}
-                          y1={prevPt.yPct}
-                          x2={currPt.xPct}
-                          y2={currPt.yPct}
-                          stroke={trailColor}
-                          strokeOpacity="0.58"
-                          strokeWidth={0.52 * invScale}
-                          strokeDasharray={`${1.4 * invScale} ${0.9 * invScale}`}
-                          markerEnd={markerId}
-                        />
-                      </>
-                    )}
-                    {nextPt && (
-                      <line
-                        x1={currPt.xPct}
-                        y1={currPt.yPct}
-                        x2={nextPt.xPct}
-                        y2={nextPt.yPct}
+                    {/* Faint T-30s start dot */}
+                    <circle
+                      cx={projectedAll[0].xPct}
+                      cy={projectedAll[0].yPct}
+                      r={0.85 * invScale}
+                      fill={trailColor}
+                      fillOpacity="0.45"
+                    />
+                    {/* Faint full ±30s path preview */}
+                    <path
+                      d={fullPathD}
+                      fill="none"
+                      stroke={trailColor}
+                      strokeOpacity="0.22"
+                      strokeWidth={0.42 * invScale}
+                      strokeDasharray={`${1.1 * invScale} ${1.0 * invScale}`}
+                      strokeLinecap="round"
+                    />
+                    {/* Bright 15-second glowing comet tail up to current live position */}
+                    {tailPathD && (
+                      <path
+                        d={tailPathD}
+                        fill="none"
                         stroke={trailColor}
-                        strokeOpacity="0.34"
-                        strokeWidth={0.42 * invScale}
-                        strokeDasharray={`${0.8 * invScale} ${0.9 * invScale}`}
+                        strokeOpacity="0.82"
+                        strokeWidth={0.78 * invScale}
+                        strokeLinecap="round"
                         markerEnd={markerId}
                       />
                     )}
@@ -868,7 +934,11 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
               championSnapshots
                 .filter((s) => s.isAlly && Math.hypot(s.x - focusTarget.x, s.y - focusTarget.y) <= 4600)
                 .map((snap, tIdx) => {
-                  const interp = interpolateSnapPos(snap, spotlightMode ? movementProgress : undefined);
+                  const interp = sampleWaypointsAt(
+                    snap,
+                    spotlightMode ? liveClockSec : null,
+                    spotlightMode ? movementProgress : undefined
+                  );
                   const { xPct, yPct } = projectRiftCoord(interp.x, interp.y);
                   return (
                     <line
@@ -878,8 +948,8 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                       x2={xPct}
                       y2={yPct}
                       stroke="#84CC16"
-                      strokeOpacity="0.3"
-                      strokeWidth={0.3 * invScale}
+                      strokeOpacity="0.26"
+                      strokeWidth={0.28 * invScale}
                       strokeDasharray={`${1.1 * invScale} ${0.9 * invScale}`}
                       pointerEvents="none"
                     />
@@ -940,7 +1010,11 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                   return aHi - bHi;
                 })
                 .map((snap, sIdx) => {
-                  const interp = interpolateSnapPos(snap, spotlightMode ? movementProgress : undefined);
+                  const interp = sampleWaypointsAt(
+                    snap,
+                    spotlightMode ? liveClockSec : null,
+                    spotlightMode ? movementProgress : undefined
+                  );
                   const { xPct, yPct } = projectRiftCoord(interp.x, interp.y);
                   const isHighlighted =
                     Boolean(highlightChampionName) &&

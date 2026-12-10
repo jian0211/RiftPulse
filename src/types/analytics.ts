@@ -159,6 +159,13 @@ export interface MapWardPin {
   timestampSec: number;
 }
 
+export interface ChampionWaypoint {
+  tSec: number;
+  x: number;
+  y: number;
+  action?: 'start' | 'ward' | 'kill' | 'assist' | 'death' | 'objective' | 'turret' | 'end';
+}
+
 export interface MapChampionSnapshot {
   role: Role;
   championName: string;
@@ -170,6 +177,7 @@ export interface MapChampionSnapshot {
   prevY?: number;
   nextX?: number;
   nextY?: number;
+  waypoints?: ChampionWaypoint[];
   currentGold?: number;
   level?: number;
   completedItemIds?: number[];

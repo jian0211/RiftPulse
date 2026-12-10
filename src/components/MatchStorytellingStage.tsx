@@ -250,7 +250,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   onMatchUpgraded,
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);
-  const [subProgress, setSubProgress] = useState(0.65);
+  const [subProgress, setSubProgress] = useState(0.5);
+  const [microPlaying, setMicroPlaying] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [zoomMode, setZoomMode] = useState<'auto' | 'overview' | 'detail'>('auto');
   const [upgrading, setUpgrading] = useState(false);
@@ -745,14 +746,32 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     return { allyStealth, allyControl, enemyPlaced, cleared, total: pins.length };
   }, [activeBeat]);
 
-  // Second-by-second micro-replay time window for Spotlight scroll scrubbing
+  // Smooth ±30s micro-replay animation (60s window played over ~7.5s)
+  useEffect(() => {
+    if (!microPlaying) return;
+    const timer = window.setInterval(() => {
+      setSubProgress((prev) => {
+        const next = prev + 0.008;
+        if (next >= 1) {
+          setMicroPlaying(false);
+          return 1;
+        }
+        return next;
+      });
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [microPlaying]);
+
+  // Stop ±30s replay when switching beat or match
+  useEffect(() => {
+    setMicroPlaying(false);
+  }, [activeIdx, match.matchId]);
+
+  // Exact ±30s micro-replay window around the focal moment (T-30s ~ T+30s)
   const microSpan = useMemo(() => {
     if (!activeBeat) return { startSec: 0, endSec: 0 };
-    const evs = activeBeat.microEvents || [];
-    const minEv = evs.length > 0 ? evs[0].timestampSec : activeBeat.timestampSec - 35;
-    const maxEv = evs.length > 0 ? evs[evs.length - 1].timestampSec : activeBeat.timestampSec + 12;
-    const startSec = Math.max(0, Math.min(minEv, activeBeat.timestampSec - 30));
-    const endSec = Math.max(maxEv, activeBeat.timestampSec + 10);
+    const startSec = Math.max(0, activeBeat.timestampSec - 30);
+    const endSec = activeBeat.timestampSec + 30;
     return { startSec, endSec };
   }, [activeBeat]);
 
@@ -761,6 +780,10 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     const span = Math.max(1, microSpan.endSec - microSpan.startSec);
     return Math.round(microSpan.startSec + subProgress * span);
   }, [activeBeat, microSpan, subProgress]);
+
+  const relSec = activeBeat ? liveClockSec - activeBeat.timestampSec : 0;
+  const microPhaseLabel =
+    relSec < -10 ? '① 셋업 (-30~-10초)' : relSec <= 10 ? '② 교전 (-10~+10초)' : '③ 후속 (+10~+30초)';
 
   // Pre-fight Core Items & Average Level comparison (ally vs enemy)
   const coreItemComparison = useMemo(() => {
@@ -802,6 +825,165 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     }
     return { allyAvgLvl, enemyAvgLvl, allyWithItems, enemyWithItems };
   }, [activeBeat]);
+
+  // AI Tactical Retro Verdict: clear, evidence-backed "what was regrettable / good" for immediate team retro
+  const retroVerdict = useMemo(() => {
+    if (!activeBeat) return null;
+    const obj = activeBeat.objective;
+    const dth = activeBeat.death;
+    const farAllies = teamPresence.allies.filter((a) => !a.isNear);
+    const farNames = farAllies
+      .slice(0, 2)
+      .map((a) => `${a.label}(${a.distance ? `${(a.distance / 1000).toFixed(1)}k` : '이탈'})`)
+      .join(', ');
+
+    if (obj) {
+      const allyCnt = obj.allyNearCount ?? teamPresence.nearAllyCount;
+      const enemyCnt = obj.enemyNearCount ?? teamPresence.enemies.length;
+      const blindEntry =
+        obj.setupPhase?.status === 'blind' ||
+        (obj.allyWardsPlaced60s + obj.allyWardsCleared60s === 0 && obj.enemyWardsPlaced60s > 0);
+      const unspentHolders = obj.playerDetails?.unspentGoldHolders || [];
+      const hadPrePickLoss = (obj.preKillsForEnemy ?? 0) > (obj.preKillsForUs ?? 0);
+
+      if (!obj.securedByUs) {
+        if (hadPrePickLoss) {
+          const preKillEv = activeBeat.microEvents.find(
+            (e) => e.type === 'kill' && e.team === 'enemy' && e.timestampSec <= activeBeat.timestampSec
+          );
+          const regretTs = preKillEv?.timestampSec ?? Math.max(0, activeBeat.timestampSec - 18);
+          return {
+            tone: 'regret' as const,
+            headline: '교전 직전 선픽 허용 → 수적 열세로 오브젝트 헌납',
+            situationSummary: `${OBJ_LABELS[obj.objectiveType]} 직전 ${
+              obj.preKillsForEnemy ?? 1
+            }명이 먼저 잘리며 아군 ${allyCnt} vs 상대 ${enemyCnt} 구도가 열렸습니다.${
+              farNames ? ` 당시 ${farNames}은(는) 거리가 멀어 합류가 불가능했습니다.` : ''
+            }`,
+            regretPoint: `오브젝트 ${Math.max(5, activeBeat.timestampSec - regretTs)}초 전 시야 체크·대치 과정에서 먼저 잘린 지점이 가장 아쉽습니다.`,
+            regretTimestampSec: regretTs,
+            nextTimeCall:
+              activeBeat.relatedMissed?.recommendedVoiceCall ||
+              '"오브젝트 30초 전 단독 얼굴 체크 금지, 서폿·정글 2인 동행 시야"',
+          };
+        }
+        if (blindEntry) {
+          const regretTs = Math.max(0, activeBeat.timestampSec - 22);
+          return {
+            tone: 'regret' as const,
+            headline: '직전 30초 시야 공백 상태로 진입해 주도권 상실',
+            situationSummary: `직전 시야가 아군 ${obj.allyWardsPlaced60s}설치·${obj.allyWardsCleared60s}제거 vs 상대 ${obj.enemyWardsPlaced60s}설치로 완전히 밀렸고, 상대 매복 각을 모른 채 진입했습니다.${
+              unspentHolders.length > 0 ? ` (${unspentHolders[0]} 포함 미귀환)` : ''
+            }`,
+            regretPoint: 'T-22초 시점에 강가·입구 시야를 먼저 지우지 못한 채 몸으로 밀고 들어간 부분이 아쉽습니다.',
+            regretTimestampSec: regretTs,
+            nextTimeCall: '"오브젝트 40초 전 귀환 후 제어와드 2개 들고 먼저 강가 자리 잡기"',
+          };
+        }
+        if (allyCnt < enemyCnt) {
+          const regretTs = Math.max(0, activeBeat.timestampSec - 15);
+          return {
+            tone: 'regret' as const,
+            headline: `합류 타이밍 불일치 (${allyCnt} vs ${enemyCnt}) 속 억지 대치`,
+            situationSummary: `상대는 ${enemyCnt}명이 먼저 모인 반면 아군은 ${allyCnt}명만 합류했습니다.${
+              farNames ? ` ${farNames}이(가) 사이드/원거리에 남아 화력이 분산됐습니다.` : ''
+            }`,
+            regretPoint: 'T-15초 시점에 인원 열세가 명확했는데 과감히 포기·반대편 교환으로 돌리지 못한 점이 아쉽습니다.',
+            regretTimestampSec: regretTs,
+            nextTimeCall: '"합류 1명 이상 늦으면 바로 포기 콜 → 반대편 포탑/정글 즉시 교환"',
+          };
+        }
+        const regretTs = Math.max(0, activeBeat.timestampSec - 10);
+        return {
+          tone: 'regret' as const,
+          headline:
+            unspentHolders.length > 0
+              ? '미귀환 골드 보유 상태로 정면 교전 패배'
+              : '동수 교전이었으나 진입 각·포커싱에서 밀려 헌납',
+          situationSummary: `아군 ${allyCnt} vs 상대 ${enemyCnt}로 인원은 맞췄으나${
+            unspentHolders.length > 0
+              ? ` ${unspentHolders.slice(0, 2).join(', ')} 상태로 아이템 화력이 부족했습니다.`
+              : ` 2분 골드 변화 ${formatSigned(goldStats.swing)}G 손실로 이어졌습니다.`
+          }`,
+          regretPoint:
+            unspentHolders.length > 0
+              ? 'T-20초 전 귀환해 코어템을 뽑고 싸웠다면 충분히 뒤집을 수 있던 구도라 아쉽습니다.'
+              : 'T-10초 진입 직전 포지션 정리와 선타깃 통일이 아쉬웠습니다.',
+          regretTimestampSec: unspentHolders.length > 0 ? Math.max(0, activeBeat.timestampSec - 20) : regretTs,
+          nextTimeCall:
+            unspentHolders.length > 0
+              ? '"1,100G 이상 보유 시 오브젝트 45초 전 강제 귀환 콜"'
+              : '"진입 전 1순위 타깃 1명만 지정하고 동시에 포커싱"',
+        };
+      }
+
+      // Secured by us -> Praise / Mixed retro point
+      const overchased = obj.aftermathPhase?.rating === 'overchase_throw' || (obj.afterKillsForEnemy ?? 0) >= 2;
+      if (overchased) {
+        return {
+          tone: 'mixed' as const,
+          headline: '오브젝트는 확보했으나 직후 무리한 추격으로 손실',
+          situationSummary: `${OBJ_LABELS[obj.objectiveType]} 확보까지 동선은 좋았지만, 확보 직후 킬 교환 ${
+            obj.afterKillsForUs ?? 0
+          }:${obj.afterKillsForEnemy ?? 0}로 이득을 일부 반납했습니다.`,
+          regretPoint: 'T+8초 확보 직후 바로 빠지지 않고 추가 추격에 들어간 지점이 아쉽습니다.',
+          regretTimestampSec: activeBeat.timestampSec + 8,
+          nextTimeCall: '"오브젝트 먹자마자 즉시 전원 빠지기 → 정비 후 다음 턴"',
+        };
+      }
+      return {
+        tone: 'praise' as const,
+        headline: '선시야 + 타이밍 합류로 이상적인 오브젝트 확보',
+        situationSummary: `직전 시야(아군 ${obj.allyWardsPlaced60s}설치·${obj.allyWardsCleared60s}제거)와 ${allyCnt}인 합류가 깔끔하게 맞아떨어지며 ${OBJ_LABELS[obj.objectiveType]}을(를) 가져왔습니다.`,
+        regretPoint: 'T-18초 셋업 동선이 매우 좋았습니다. 다음 판도 이 리듬을 기준점으로 삼으면 됩니다.',
+        regretTimestampSec: Math.max(0, activeBeat.timestampSec - 18),
+        nextTimeCall: '"방금처럼 30초 전 선시야 + 전원 합류 패턴 유지"',
+      };
+    }
+
+    if (dth) {
+      const highGold = (dth.unspentGoldAtDeath ?? 0) >= 1100;
+      const regretTs = Math.max(0, activeBeat.timestampSec - 12);
+      if (dth.nearObjective) {
+        return {
+          tone: 'regret' as const,
+          headline: `오브젝트 직전 ${dth.victimName}(${dth.championName}) 선데스로 주도권 이탈`,
+          situationSummary: `${dth.zoneLabel}에서 아군 합류(${teamPresence.nearAllyCount}/5)가 완성되기 전 ${
+            dth.killerChampion ? `${dth.killerChampion}에게` : ''
+          } 끊기며 다음 오브젝트 싸움이 불리해졌습니다.${
+            highGold ? ` 특히 ${dth.unspentGoldAtDeath?.toLocaleString()}G를 쓰지 못한 채 사망했습니다.` : ''
+          }`,
+          regretPoint: `T-12초 시점에 아군(${farNames || '후속 인원'})과 거리 간격을 보지 않고 먼저 전진한 판단이 아쉽습니다.`,
+          regretTimestampSec: regretTs,
+          nextTimeCall: '"오브젝트 45초 전에는 절대 단독 전진 금지, 팀 합류선 뒤에서 대기"',
+        };
+      }
+      return {
+        tone: dth.deathQuality === 'value' ? ('praise' as const) : ('regret' as const),
+        headline:
+          dth.deathQuality === 'value'
+            ? `${dth.victimName} 어그로 핑퐁으로 이득 교환`
+            : highGold
+              ? `${dth.victimName} ${dth.unspentGoldAtDeath?.toLocaleString()}G 미귀환 고립 데스`
+              : `${dth.zoneLabel} 시야 없는 구간 고립 데스`,
+        situationSummary: `${dth.victimName}(${dth.championName})이(가) ${dth.zoneLabel}에서 ${
+          dth.tradeSummary || '고립 교전으로 사망했습니다.'
+        }${farNames ? ` 당시 아군 ${farNames}은(는) 백업 거리가 닿지 않았습니다.` : ''}`,
+        regretPoint:
+          dth.deathQuality === 'value'
+            ? '교환 자체는 이득이었습니다. 다만 다음엔 생존 탈출 각까지 챙기면 완벽합니다.'
+            : highGold
+              ? `T-15초 시점에 ${dth.unspentGoldAtDeath?.toLocaleString()}G로 바로 귀환하지 않고 한 웨이브 더 욕심낸 점이 아쉽습니다.`
+              : 'T-12초 미니맵에서 상대 2명 이상이 사라진 타이밍에 라인을 멈추지 못한 점이 아쉽습니다.',
+        regretTimestampSec: highGold ? Math.max(0, activeBeat.timestampSec - 15) : regretTs,
+        nextTimeCall: highGold
+          ? '"1,100G 이상 모이면 욕심내지 말고 즉시 귀환 콜"'
+          : '"미니맵 상대 미아 2명 이상이면 사이드 즉시 정지 후 복귀"',
+      };
+    }
+
+    return null;
+  }, [activeBeat, teamPresence, goldStats]);
 
   if (!activeBeat || beats.length === 0) return null;
 
@@ -1448,33 +1630,129 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
 
             {/* Detailed Situational Feed Cards */}
             <div className="flex-1 lg:overflow-y-auto space-y-2 pr-0.5">
-              {/* Automatic Zoom-In Deep Dive Card on Spotlight Moments */}
-              {isSpotlightZoom && (
-                <div className="rounded-xl bg-[#ECFCCB]/55 border border-[#BEF264] p-2.5 space-y-2">
+              {/* AI Tactical Retro Verdict Card (Immediate Team Retro) */}
+              {retroVerdict && (
+                <div
+                  className={`rounded-xl border p-3 space-y-2 ${
+                    retroVerdict.tone === 'regret'
+                      ? 'bg-[#FFF1F2]/90 border-[#FECDD3]'
+                      : retroVerdict.tone === 'mixed'
+                        ? 'bg-[#FEFCE8]/90 border-[#FDE047]'
+                        : 'bg-[#ECFCCB]/70 border-[#BEF264]'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#3F6212]">
-                      <ZoomIn className="w-3.5 h-3.5 text-[#4D7C0F]" />
-                      정밀 확대 상세 브리핑
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                        retroVerdict.tone === 'regret'
+                          ? 'bg-[#BE123C] text-white'
+                          : retroVerdict.tone === 'mixed'
+                            ? 'bg-[#A16207] text-white'
+                            : 'bg-[#3F6212] text-white'
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      {retroVerdict.tone === 'regret'
+                        ? 'AI 회고 · 아쉬운 지점'
+                        : retroVerdict.tone === 'mixed'
+                          ? 'AI 회고 · 보완 포인트'
+                          : 'AI 회고 · 잘한 전개'}
                     </span>
-                    <span className="font-mono text-[10px] font-bold text-[#3F6212] tabular-nums">
-                      {formatClock(liveClockSec)} · {effectiveZoom.toFixed(1)}x
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setZoomMode('detail');
+                        setMicroPlaying(false);
+                        const span = Math.max(1, microSpan.endSec - microSpan.startSec);
+                        const p = Math.max(
+                          0,
+                          Math.min(1, (retroVerdict.regretTimestampSec - microSpan.startSec) / span)
+                        );
+                        setSubProgress(p);
+                      }}
+                      className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/90 hover:bg-white border border-black/10 text-[#121A14] cursor-pointer transition-colors tabular-nums"
+                      title="해당 시점으로 ±30초 동선 바로 이동"
+                    >
+                      <ZoomIn className="w-2.5 h-2.5 text-[#4D7C0F]" />
+                      <span>
+                        {formatClock(retroVerdict.regretTimestampSec)} (
+                        {retroVerdict.regretTimestampSec - activeBeat.timestampSec >= 0 ? '+' : ''}
+                        {retroVerdict.regretTimestampSec - activeBeat.timestampSec}초) 보기
+                      </span>
+                    </button>
                   </div>
 
-                  {/* Quick Micro-Progress Scrubber Bar (synced to scroll) */}
+                  <p className="text-xs font-extrabold text-[#121A14] leading-snug">
+                    {retroVerdict.headline}
+                  </p>
+                  <p className="text-[11px] text-[#374151] leading-relaxed">
+                    {retroVerdict.situationSummary}
+                  </p>
+                  <div className="rounded-lg bg-white/85 border border-black/5 px-2.5 py-1.5 space-y-1">
+                    <p className="text-[11px] font-bold text-[#121A14] leading-snug">
+                      {retroVerdict.regretPoint}
+                    </p>
+                    <p className="text-[10px] font-semibold text-[#3F6212]">
+                      다음 판 팀 콜: {retroVerdict.nextTimeCall}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* ±30s Precision Movement Replay Panel */}
+              {isSpotlightZoom && (
+                <div className="rounded-xl bg-[#ECFCCB]/50 border border-[#BEF264] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#3F6212]">
+                        ±30초 정밀 동선
+                      </span>
+                      <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/90 border border-[#D9F99D] text-[#3F6212] truncate">
+                        {microPhaseLabel}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlaying(false);
+                        if (!microPlaying && subProgress >= 0.98) setSubProgress(0);
+                        setMicroPlaying((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#132118] hover:bg-[#1B2F22] text-[#84CC16] cursor-pointer shrink-0 transition-colors"
+                    >
+                      {microPlaying ? (
+                        <>
+                          <Pause className="w-2.5 h-2.5" />
+                          <span>일시정지</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-2.5 h-2.5" />
+                          <span>±30초 재생</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Exact T-30s ~ T+30s Scrubber Bar (synced to scroll & playback) */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[9px] font-mono text-[#4D7C0F] tabular-nums">
-                      <span>{formatClock(microSpan.startSec)} (합류 시작)</span>
-                      <span className="font-bold">동선 진행 {Math.round(subProgress * 100)}%</span>
-                      <span>{formatClock(microSpan.endSec)}</span>
+                      <span>-30초 ({formatClock(microSpan.startSec)})</span>
+                      <span className="font-extrabold text-[#121A14]">
+                        {formatClock(liveClockSec)} ({relSec >= 0 ? `+${relSec}` : relSec}초)
+                      </span>
+                      <span>+30초 ({formatClock(microSpan.endSec)})</span>
                     </div>
                     <input
                       type="range"
                       min={0}
                       max={100}
                       value={Math.round(subProgress * 100)}
-                      onChange={(e) => setSubProgress(Number(e.target.value) / 100)}
-                      aria-label="초 단위 동선 진행 조절"
+                      onChange={(e) => {
+                        setMicroPlaying(false);
+                        setSubProgress(Number(e.target.value) / 100);
+                      }}
+                      aria-label="±30초 정밀 동선 시점 조절"
                       className="w-full h-1.5 accent-[#4D7C0F] cursor-pointer"
                     />
                   </div>
