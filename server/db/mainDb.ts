@@ -148,6 +148,14 @@ export function initializeMainSchema(conn: Database.Database): void {
       created_at TEXT NOT NULL,
       FOREIGN KEY(team_id) REFERENCES teams(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS match_story_feedbacks (
+      match_id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL,
+      feedback_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(team_id) REFERENCES teams(id) ON DELETE CASCADE
+    );
   `);
 
   // Idempotent migration for existing databases missing matches.schema_version

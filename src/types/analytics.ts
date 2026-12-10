@@ -1212,3 +1212,36 @@ export interface MemberRoleMasterySummary {
   strongestDuty: CumulativeRoleDutyStat;
   weakestDuty: CumulativeRoleDutyStat;
 }
+
+export interface StoryMomentEvidenceItem {
+  timestamp: string;
+  timestampSec?: number;
+  category: 'trigger' | 'objective' | 'vision' | 'combat' | 'positioning';
+  fact: string;
+}
+
+export interface StoryMomentFeedback {
+  beatId: string;
+  clock: string;
+  verdictTone: 'good' | 'mixed' | 'regret';
+  verdictBadge: string;
+  headline: string;
+  fightTriggerAnalysis: string;
+  objectiveCallVerdict: string;
+  visionTimingVerdict: string;
+  turningPointClock: string;
+  turningPointSec: number;
+  betterAlternative: string;
+  evidenceList: StoryMomentEvidenceItem[];
+  retroQuestions: string[];
+  nextTimeCall: string;
+}
+
+export interface MatchStoryFeedbackBundle {
+  matchId: string;
+  modelUsed: string;
+  overallFlowSummary: string;
+  moments: StoryMomentFeedback[];
+  createdAt: string;
+}
+

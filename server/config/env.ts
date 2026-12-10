@@ -13,6 +13,12 @@ const DEFAULT_REVIEW_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
 ] as const;
+const DEFAULT_STORY_FEEDBACK_MODELS = [
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+] as const;
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -101,6 +107,11 @@ export function getSttModels(): readonly string[] {
 export function getReviewModels(): readonly string[] {
   const custom = parseCsvList(process.env.DISCORD_REVIEW_MODELS);
   return custom.length > 0 ? custom : DEFAULT_REVIEW_MODELS;
+}
+
+export function getStoryFeedbackModels(): readonly string[] {
+  const custom = parseCsvList(process.env.STORY_FEEDBACK_MODELS);
+  return custom.length > 0 ? custom : DEFAULT_STORY_FEEDBACK_MODELS;
 }
 
 export function getAllowedOrigins(port: number): Set<string> {

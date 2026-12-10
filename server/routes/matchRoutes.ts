@@ -4,8 +4,10 @@ import {
   getCompAnalysis,
   getDeepReview,
   getMatchRow,
+  getStoryFeedback,
   saveCompAnalysis,
   saveDeepReview,
+  saveStoryFeedback,
   updateMatchNote,
 } from '../db/repositories/index.ts';
 import { createRateLimiter } from '../middleware/security.ts';
@@ -13,6 +15,7 @@ import {
   CoachAgentError,
   generateMatchCompEarlyAnalysis,
   generateMatchDeepReview,
+  generateMatchStoryFeedback,
 } from '../services/coach/index.ts';
 import { getLatestDdragonVersion } from '../services/ddragonService.ts';
 import { RiotApiError } from '../services/riot/index.ts';
@@ -201,6 +204,64 @@ export function createMatchRouter(): Router {
         return;
       }
       res.status(500).json({ error: '경기 심층 AI 복기 생성 중 오류가 발생했습니다.' });
+    }
+  });
+
+  router.get('/matches/:matchId/story-feedback', (req, res) => {
+    const matchId = String(req.params.matchId || '').trim();
+    if (!getMatchRow(matchId, FIXED_TEAM_ID)) {
+      res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
+      return;
+    }
+
+    res.json({
+      matchId,
+      feedback: getStoryFeedback(matchId, FIXED_TEAM_ID),
+    });
+  });
+
+  router.post('/matches/:matchId/story-feedback', matchAiLimiter, async (req, res) => {
+    const matchId = String(req.params.matchId || '').trim();
+    const force = Boolean(req.body?.force);
+
+    if (!getMatchRow(matchId, FIXED_TEAM_ID)) {
+      res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
+      return;
+    }
+
+    if (!force) {
+      const cached = getStoryFeedback(matchId, FIXED_TEAM_ID);
+      if (cached) {
+        res.json({
+          matchId,
+          feedback: cached,
+          upgradedMatch: null,
+        });
+        return;
+      }
+    }
+
+    const enriched = await enrichStoredMatchForDeepReview(matchId, FIXED_TEAM_ID);
+    if (!enriched) {
+      res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
+      return;
+    }
+
+    try {
+      const feedback = await generateMatchStoryFeedback({ match: enriched.match });
+      saveStoryFeedback(matchId, feedback, FIXED_TEAM_ID);
+
+      res.json({
+        matchId,
+        feedback,
+        upgradedMatch: enriched.upgradedMatch,
+      });
+    } catch (err) {
+      if (err instanceof CoachAgentError) {
+        res.status(err.status).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: '시간순 맵 스토리텔링 AI 피드백 생성 중 오류가 발생했습니다.' });
     }
   });
 

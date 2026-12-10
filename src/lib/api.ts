@@ -5,6 +5,7 @@ import {
   DifficultyLevel,
   MatchCompEarlyAnalysis,
   MatchDeepReview,
+  MatchStoryFeedbackBundle,
   MetricKey,
   RegionCode,
   RosterMember,
@@ -27,6 +28,7 @@ interface StaticSnapshot {
   coachState: AiCoachState;
   compAnalyses: Record<string, MatchCompEarlyAnalysis>;
   deepReviews: Record<string, MatchDeepReview>;
+  storyFeedbacks?: Record<string, MatchStoryFeedbackBundle>;
 }
 
 export class ApiError extends Error {
@@ -254,6 +256,34 @@ export const api = {
       review: MatchDeepReview;
       upgradedMatch: AnalyzedMatch | null;
     }>(`/api/matches/${encodeURIComponent(matchId)}/deep-review`, {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    });
+  },
+
+  getMatchStoryFeedback: async (matchId: string) => {
+    if (IS_STATIC_MODE) {
+      const snap = await loadSnapshot();
+      return {
+        matchId,
+        feedback: snap.storyFeedbacks?.[matchId] || null,
+      };
+    }
+    return request<{
+      matchId: string;
+      feedback: MatchStoryFeedbackBundle | null;
+    }>(`/api/matches/${encodeURIComponent(matchId)}/story-feedback`, {
+      method: 'GET',
+    });
+  },
+
+  generateMatchStoryFeedback: async (matchId: string, force = false) => {
+    if (IS_STATIC_MODE) rejectReadOnly('시간순 맵 AI 피드백 생성');
+    return request<{
+      matchId: string;
+      feedback: MatchStoryFeedbackBundle;
+      upgradedMatch: AnalyzedMatch | null;
+    }>(`/api/matches/${encodeURIComponent(matchId)}/story-feedback`, {
       method: 'POST',
       body: JSON.stringify({ force }),
     });

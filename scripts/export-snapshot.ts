@@ -13,6 +13,7 @@ import {
   listActions,
   listAllCompAnalyses,
   listAllDeepReviews,
+  listAllStoryFeedbacks,
   listCoachMessages,
   listMatches,
   stripPrivateRosterFields,
@@ -74,6 +75,7 @@ export function buildStaticSnapshot(
 
   const compAnalyses = listAllCompAnalyses(FIXED_TEAM_ID, conn);
   const deepReviews = listAllDeepReviews(FIXED_TEAM_ID, conn);
+  const storyFeedbacks = listAllStoryFeedbacks(FIXED_TEAM_ID, conn);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -82,6 +84,7 @@ export function buildStaticSnapshot(
     coachState,
     compAnalyses,
     deepReviews,
+    storyFeedbacks,
   };
 }
 

@@ -4,6 +4,7 @@ import type {
   AiCoachReport,
   MatchCompEarlyAnalysis,
   MatchDeepReview,
+  MatchStoryFeedbackBundle,
 } from '../../../src/types/analytics.ts';
 import { FIXED_TEAM_ID } from '../../config/roster.ts';
 import { db as defaultDb } from '../mainDb.ts';
@@ -178,3 +179,48 @@ export function listAllDeepReviews(
   }
   return out;
 }
+
+export function getStoryFeedback(
+  matchId: string,
+  teamId = FIXED_TEAM_ID,
+  conn: Database.Database = defaultDb
+): MatchStoryFeedbackBundle | null {
+  const row = conn
+    .prepare(
+      'SELECT feedback_json FROM match_story_feedbacks WHERE team_id = ? AND match_id = ?'
+    )
+    .get(teamId, matchId) as { feedback_json: string } | undefined;
+  return row ? (JSON.parse(row.feedback_json) as MatchStoryFeedbackBundle) : null;
+}
+
+export function saveStoryFeedback(
+  matchId: string,
+  feedback: MatchStoryFeedbackBundle,
+  teamId = FIXED_TEAM_ID,
+  conn: Database.Database = defaultDb
+): void {
+  conn
+    .prepare(`
+      INSERT INTO match_story_feedbacks (match_id, team_id, feedback_json, created_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(match_id) DO UPDATE SET
+        feedback_json = excluded.feedback_json,
+        created_at = excluded.created_at
+    `)
+    .run(matchId, teamId, JSON.stringify(feedback), feedback.createdAt);
+}
+
+export function listAllStoryFeedbacks(
+  teamId = FIXED_TEAM_ID,
+  conn: Database.Database = defaultDb
+): Record<string, MatchStoryFeedbackBundle> {
+  const rows = conn
+    .prepare('SELECT match_id, feedback_json FROM match_story_feedbacks WHERE team_id = ?')
+    .all(teamId) as Array<{ match_id: string; feedback_json: string }>;
+  const out: Record<string, MatchStoryFeedbackBundle> = {};
+  for (const row of rows) {
+    out[row.match_id] = JSON.parse(row.feedback_json) as MatchStoryFeedbackBundle;
+  }
+  return out;
+}
+

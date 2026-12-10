@@ -54,23 +54,42 @@ export function handleGeminiError(err: unknown): never {
   );
 }
 
-export async function generateWithRetry<T>(fn: (model: string) => Promise<T>): Promise<T> {
-  const models = getCoachModels();
+export async function generateWithRetryMeta<T>(
+  fn: (model: string) => Promise<T>,
+  modelsOverride?: readonly string[]
+): Promise<{ result: T; modelUsed: string }> {
+  const models =
+    modelsOverride && modelsOverride.length > 0 ? modelsOverride : getCoachModels();
   let lastErr: unknown;
   for (let mIdx = 0; mIdx < models.length; mIdx++) {
     const model = models[mIdx];
     const maxAttempts = 2;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        return await fn(model);
+        const result = await fn(model);
+        return { result, modelUsed: model };
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
+        const isModelUnavailable =
+          msg.includes('404') ||
+          msg.includes('NOT_FOUND') ||
+          msg.includes('not found') ||
+          msg.includes('is not supported');
+        const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
         const isTransient =
           msg.includes('503') ||
           msg.includes('UNAVAILABLE') ||
           msg.includes('high demand') ||
           msg.includes('DEADLINE_EXCEEDED');
+
+        if (isModelUnavailable || isRateLimit) {
+          // Immediately try next model in fallback chain if available
+          if (mIdx < models.length - 1) {
+            break;
+          }
+          throw err;
+        }
         if (!isTransient) {
           throw err;
         }
@@ -84,4 +103,12 @@ export async function generateWithRetry<T>(fn: (model: string) => Promise<T>): P
     }
   }
   throw lastErr;
+}
+
+export async function generateWithRetry<T>(
+  fn: (model: string) => Promise<T>,
+  modelsOverride?: readonly string[]
+): Promise<T> {
+  const { result } = await generateWithRetryMeta(fn, modelsOverride);
+  return result;
 }
