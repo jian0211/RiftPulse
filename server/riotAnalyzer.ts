@@ -6,6 +6,8 @@ import type {
   EarlySkirmishEvent,
   EnemyPlayerSlot,
   GoldTimelinePoint,
+  MapChampionSnapshot,
+  MapWardPin,
   MissedOpportunityEvent,
   MissedOpportunityType,
   ObjectiveAftermathRating,
@@ -706,6 +708,91 @@ function parseRiotMatchAndTimeline(
   const killEvents = allEvents.filter((e) => e.type === 'CHAMPION_KILL');
   const buildingKills = allEvents.filter((e) => e.type === 'BUILDING_KILL');
 
+  const buildChampionSnapshots = (
+    tsMs: number,
+    overrides?: Map<number, { x: number; y: number }>
+  ): MapChampionSnapshot[] => {
+    const fIdx = Math.max(0, Math.min(frames.length - 1, Math.round(tsMs / 60000)));
+    const pFrames = frames[fIdx]?.participantFrames || {};
+    const list: MapChampionSnapshot[] = [];
+    pIdToPart.forEach((meta, pid) => {
+      const pf = pFrames[String(pid)];
+      const pos = overrides?.get(pid) || pf?.position;
+      if (!pos || (pos.x === 0 && pos.y === 0)) return;
+      const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
+      list.push({
+        role: meta.role,
+        championName: meta.part.championName || 'Unknown',
+        displayName: meta.isAlly
+          ? rm?.displayName || meta.part.riotIdGameName || ROLE_LABELS[meta.role]
+          : meta.part.championName || ROLE_LABELS[meta.role],
+        isAlly: meta.isAlly,
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        currentGold: typeof pf?.currentGold === 'number' ? Math.round(pf.currentGold) : undefined,
+        level: typeof pf?.level === 'number' ? pf.level : undefined,
+      });
+    });
+    return list;
+  };
+
+  const buildWardPins = (
+    startMs: number,
+    endMs: number,
+    centerX: number,
+    centerY: number,
+    radius = 5200
+  ): MapWardPin[] => {
+    const pins: MapWardPin[] = [];
+    wardPlacedEvents.forEach((wp) => {
+      const wts = Number(wp.timestamp || 0);
+      if (wts < startMs || wts > endMs) return;
+      const meta = pIdToPart.get(wp.creatorId);
+      if (!meta) return;
+      const fIdx = Math.max(0, Math.min(frames.length - 1, Math.floor(wts / 60000)));
+      const pos = wp.position || frames[fIdx]?.participantFrames?.[String(wp.creatorId)]?.position;
+      if (!pos || (pos.x === 0 && pos.y === 0)) return;
+      if (dist(pos.x, pos.y, centerX, centerY) > radius) return;
+      const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
+      pins.push({
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        team: meta.isAlly ? 'ally' : 'enemy',
+        action: 'placed',
+        wardType: typeof wp.wardType === 'string' ? wp.wardType : undefined,
+        actorName: meta.isAlly
+          ? rm?.displayName || meta.part.riotIdGameName || ROLE_LABELS[meta.role]
+          : meta.part.championName,
+        championName: meta.part.championName || undefined,
+        timestampSec: Math.round(wts / 1000),
+      });
+    });
+    wardKillEvents.forEach((wk) => {
+      const wts = Number(wk.timestamp || 0);
+      if (wts < startMs || wts > endMs) return;
+      const meta = pIdToPart.get(wk.killerId);
+      if (!meta) return;
+      const fIdx = Math.max(0, Math.min(frames.length - 1, Math.floor(wts / 60000)));
+      const pos = wk.position || frames[fIdx]?.participantFrames?.[String(wk.killerId)]?.position;
+      if (!pos || (pos.x === 0 && pos.y === 0)) return;
+      if (dist(pos.x, pos.y, centerX, centerY) > radius) return;
+      const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
+      pins.push({
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        team: meta.isAlly ? 'ally' : 'enemy',
+        action: 'cleared',
+        wardType: typeof wk.wardType === 'string' ? wk.wardType : undefined,
+        actorName: meta.isAlly
+          ? rm?.displayName || meta.part.riotIdGameName || ROLE_LABELS[meta.role]
+          : meta.part.championName,
+        championName: meta.part.championName || undefined,
+        timestampSec: Math.round(wts / 1000),
+      });
+    });
+    return pins.sort((a, b) => a.timestampSec - b.timestampSec).slice(-20);
+  };
+
   // Group consecutive VOID_GRUB kills (within 55s) into a single nest contest so 3 grubs show as 1 situational battle
   interface ObjectiveEncounterGroup {
     objType: ObjectiveVisionWindow['objectiveType'];
@@ -1203,6 +1290,8 @@ function parseRiotMatchAndTimeline(
         prePickActors: prePickActors.slice(0, 4),
         aftermathActors: aftermathActors.slice(0, 4),
       },
+      wardPins: buildWardPins(startTs - 60000, endTs, ox, oy, 5200),
+      championSnapshots: buildChampionSnapshots(startTs),
     };
   });
 
@@ -1352,6 +1441,9 @@ function parseRiotMatchAndTimeline(
         ? Math.round(victimFrameAtDeath.currentGold)
         : undefined;
 
+    const posOverrides = new Map<number, { x: number; y: number }>();
+    posOverrides.set(ke.victimId, { x: pos.x, y: pos.y });
+
     deathEvents.push({
       id: `${detail.metadata.matchId}_d_${idx}`,
       timestampSec: Math.round(ts / 1000),
@@ -1372,6 +1464,8 @@ function parseRiotMatchAndTimeline(
       objectiveType: nearObjType,
       deathQuality,
       tradeSummary,
+      wardPins: buildWardPins(ts - 60000, ts + 5000, pos.x, pos.y, 4600),
+      championSnapshots: buildChampionSnapshots(ts, posOverrides),
     });
   });
 

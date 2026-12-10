@@ -8,7 +8,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { DeathEvent, ObjectiveVisionWindow } from '../types/analytics';
+import {
+  DeathEvent,
+  MapChampionSnapshot,
+  MapWardPin,
+  ObjectiveVisionWindow,
+} from '../types/analytics';
+import { normalizeDdragonChampionId } from './ChampionAvatar';
 
 // Official Riot Match-V5 Summoner's Rift coordinate domain (1:1 parity with Data Dragon map11.png)
 export const RIFT_MIN_X = -120;
@@ -70,6 +76,16 @@ interface RiftCameraMapProps {
   defaultShowRoute?: boolean;
   compact?: boolean;
   className?: string;
+  // Enhanced Full-Stage & Live Telemetry Props
+  stageMode?: boolean;
+  wardPins?: MapWardPin[];
+  championSnapshots?: MapChampionSnapshot[];
+  highlightChampionName?: string | null;
+  showRouteOverride?: boolean;
+  showHeatmapOverride?: boolean;
+  showWardsOverride?: boolean;
+  showChampionsOverride?: boolean;
+  tacticalDimOverride?: boolean;
 }
 
 const FALLBACK_LOCAL_MAP = `${import.meta.env.BASE_URL}src/assets/images/summoners_rift_tactical_map_1796805249840.jpg`;
@@ -98,17 +114,32 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
   defaultShowRoute = true,
   compact = false,
   className = '',
+  stageMode = false,
+  wardPins = [],
+  championSnapshots = [],
+  highlightChampionName = null,
+  showRouteOverride,
+  showHeatmapOverride,
+  showWardsOverride,
+  showChampionsOverride,
+  tacticalDimOverride,
 }) => {
   const [imgStage, setImgStage] = useState<'official' | 'local' | 'svg'>('official');
-  const [tacticalDim, setTacticalDim] = useState(true);
-  const [showHeatmap, setShowHeatmap] = useState(defaultShowHeatmap);
-  const [showRoute, setShowRoute] = useState(defaultShowRoute);
+  const [tacticalDimState, setTacticalDim] = useState(true);
+  const [showHeatmapState, setShowHeatmap] = useState(defaultShowHeatmap);
+  const [showRouteState, setShowRoute] = useState(defaultShowRoute);
   const [manualZoom, setManualZoom] = useState<number | null>(null);
   const [manualPan, setManualPan] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null
   );
   const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  const tacticalDim = tacticalDimOverride ?? tacticalDimState;
+  const showHeatmap = showHeatmapOverride ?? showHeatmapState;
+  const showRoute = showRouteOverride ?? showRouteState;
+  const showWards = showWardsOverride ?? true;
+  const showChampions = showChampionsOverride ?? true;
 
   // Reset manual camera overrides whenever external focusTarget changes (e.g., scroll/timeline click)
   useEffect(() => {
@@ -198,8 +229,15 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
   const focusProjected = focusTarget ? projectRiftCoord(focusTarget.x, focusTarget.y) : null;
 
   return (
-    <div className={`rp-anchor p-2.5 sm:p-3 space-y-2.5 ${className}`}>
-      {/* Optical Bezel Top Control Bar */}
+    <div
+      className={
+        stageMode
+          ? `relative w-full h-full bg-[#09120D] overflow-hidden flex items-center justify-center ${className}`
+          : `rp-anchor p-2.5 sm:p-3 space-y-2.5 ${className}`
+      }
+    >
+      {/* Optical Bezel Top Control Bar (hidden in full-bleed stageMode) */}
+      {!stageMode && (
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full bg-[#84CC16] shrink-0" />
@@ -288,6 +326,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Main Optical Viewport (Real Official Summoner's Rift + Pan/Zoom Camera) */}
       <div
@@ -295,9 +334,15 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        className={`relative aspect-square w-full mx-auto rounded-2xl overflow-hidden border border-[#2A4534] bg-[#0C1510] select-none ${
-          zoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : ''
-        } ${compact ? 'max-w-[380px]' : 'max-w-[540px]'}`}
+        className={
+          stageMode
+            ? `relative aspect-square h-full max-w-full mx-auto overflow-visible select-none ${
+                zoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : ''
+              }`
+            : `relative aspect-square w-full mx-auto rounded-2xl overflow-hidden border border-[#2A4534] bg-[#0C1510] select-none ${
+                zoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : ''
+              } ${compact ? 'max-w-[380px]' : 'max-w-[540px]'}`
+        }
       >
         {/* Transforming Camera Stage */}
         <div
@@ -560,6 +605,87 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
               );
             })}
 
+            {/* Layer 5.5: Actual 60s Ward Pins (Placed / Control / Cleared) */}
+            {showWards &&
+              wardPins.map((wp, wIdx) => {
+                const { xPct, yPct } = projectRiftCoord(wp.x, wp.y);
+                const isControl =
+                  wp.wardType === 'CONTROL_WARD' || wp.wardType === 'VISION_WARD';
+                const isAlly = wp.team === 'ally';
+                const isCleared = wp.action === 'cleared';
+                const color = isControl
+                  ? '#F472B6'
+                  : isAlly
+                    ? '#84CC16'
+                    : '#FB7185';
+                const rVision = (isControl ? 6.8 : 5.4) * invScale;
+                const pinSize = 1.65 * invScale;
+
+                return (
+                  <g
+                    key={`ward-${wp.timestampSec}-${wIdx}`}
+                    pointerEvents="none"
+                    opacity={isCleared ? 0.52 : 0.96}
+                  >
+                    {/* Vision aura ring for active placed wards */}
+                    {!isCleared && (
+                      <circle
+                        cx={xPct}
+                        cy={yPct}
+                        r={rVision}
+                        fill={color}
+                        fillOpacity={isAlly ? 0.13 : 0.1}
+                        stroke={color}
+                        strokeOpacity={isAlly ? 0.42 : 0.35}
+                        strokeWidth={0.28 * invScale}
+                        strokeDasharray={
+                          isControl ? undefined : `${1.0 * invScale} ${0.8 * invScale}`
+                        }
+                      />
+                    )}
+                    {/* Control ward diamond vs regular ward beacon */}
+                    {isControl ? (
+                      <polygon
+                        points={`${xPct},${yPct - pinSize * 1.15} ${xPct + pinSize},${yPct} ${xPct},${yPct + pinSize * 1.15} ${xPct - pinSize},${yPct}`}
+                        fill={color}
+                        stroke="#132118"
+                        strokeWidth={0.42 * invScale}
+                      />
+                    ) : (
+                      <circle
+                        cx={xPct}
+                        cy={yPct}
+                        r={pinSize * 0.85}
+                        fill={isCleared ? '#132118' : color}
+                        stroke={isCleared ? color : '#132118'}
+                        strokeWidth={0.45 * invScale}
+                      />
+                    )}
+                    {/* Cleared ward X mark */}
+                    {isCleared && (
+                      <g
+                        stroke={color}
+                        strokeWidth={0.45 * invScale}
+                        strokeLinecap="round"
+                      >
+                        <line
+                          x1={xPct - pinSize * 0.65}
+                          y1={yPct - pinSize * 0.65}
+                          x2={xPct + pinSize * 0.65}
+                          y2={yPct + pinSize * 0.65}
+                        />
+                        <line
+                          x1={xPct + pinSize * 0.65}
+                          y1={yPct - pinSize * 0.65}
+                          x2={xPct - pinSize * 0.65}
+                          y2={yPct + pinSize * 0.65}
+                        />
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+
             {/* Layer 6: Active Focus Target Reticle */}
             {focusProjected && (
               <g pointerEvents="none">
@@ -574,19 +700,96 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                 />
               </g>
             )}
+
+            {/* Layer 6.5: Real 10-Champion Position Snapshot Icons */}
+            {showChampions &&
+              championSnapshots.length > 0 &&
+              [...championSnapshots]
+                .sort((a, b) => {
+                  const aHi = a.championName === highlightChampionName ? 2 : a.isAlly ? 1 : 0;
+                  const bHi = b.championName === highlightChampionName ? 2 : b.isAlly ? 1 : 0;
+                  return aHi - bHi;
+                })
+                .map((snap, sIdx) => {
+                  const { xPct, yPct } = projectRiftCoord(snap.x, snap.y);
+                  const isHighlighted =
+                    Boolean(highlightChampionName) &&
+                    snap.championName === highlightChampionName;
+                  const r = (isHighlighted ? 3.45 : 2.75) * invScale;
+                  const ringColor = isHighlighted
+                    ? '#FACC15'
+                    : snap.isAlly
+                      ? '#84CC16'
+                      : '#FB7185';
+                  const champId = normalizeDdragonChampionId(snap.championName);
+                  const clipId = `rp-champ-clip-${sIdx}-${champId}`;
+                  const imgHref = champId
+                    ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${champId}.png`
+                    : '';
+
+                  return (
+                    <g key={`snap-${snap.isAlly ? 'a' : 'e'}-${snap.role}-${sIdx}`} pointerEvents="none">
+                      <defs>
+                        <clipPath id={clipId}>
+                          <circle cx={xPct} cy={yPct} r={r} />
+                        </clipPath>
+                      </defs>
+                      {isHighlighted && (
+                        <circle
+                          cx={xPct}
+                          cy={yPct}
+                          r={r * 1.75}
+                          fill="#FB7185"
+                          fillOpacity="0.28"
+                          className="rp-pulse-ring"
+                        />
+                      )}
+                      <circle
+                        cx={xPct}
+                        cy={yPct}
+                        r={r + 0.55 * invScale}
+                        fill="#0C1510"
+                        stroke={ringColor}
+                        strokeWidth={(isHighlighted ? 0.85 : 0.62) * invScale}
+                      />
+                      {imgHref ? (
+                        <image
+                          href={imgHref}
+                          x={xPct - r}
+                          y={yPct - r}
+                          width={r * 2}
+                          height={r * 2}
+                          clipPath={`url(#${clipId})`}
+                          preserveAspectRatio="xMidYMid slice"
+                        />
+                      ) : (
+                        <text
+                          x={xPct}
+                          y={yPct + 0.7 * invScale}
+                          textAnchor="middle"
+                          fontSize={1.8 * invScale}
+                          fontWeight="700"
+                          fill="#F7FAF7"
+                        >
+                          {snap.championName.slice(0, 2)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
           </svg>
         </div>
 
-        {/* Floating Top-Right Telemetry Hint when Zoomed */}
-        {zoom > 1.05 && (
+        {/* Floating Top-Right Telemetry Hint when Zoomed (non-stageMode) */}
+        {!stageMode && zoom > 1.05 && (
           <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-[#132118]/85 backdrop-blur-md border border-[#2A4534] text-[11px] font-mono text-[#D9F99D] flex items-center gap-1.5 pointer-events-none">
             <Compass className="w-3 h-3 text-[#84CC16]" />
             <span>드래그로 시점 이동</span>
           </div>
         )}
 
-        {/* Floating Bottom Callout Card (Control Tower ZV-28491 signature) */}
-        {focusTarget?.title && (
+        {/* Floating Bottom Callout Card (hidden in stageMode where side HUDs own telemetry) */}
+        {!stageMode && focusTarget?.title && (
           <div className="absolute left-2.5 right-2.5 bottom-2.5 rounded-2xl bg-[#132118]/90 backdrop-blur-md border border-[#2A4534] px-3.5 py-2.5 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">

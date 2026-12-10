@@ -141,6 +141,28 @@ export interface PlayerMatchMetrics {
   soloTurretsLategame?: number;
 }
 
+export interface MapWardPin {
+  x: number;
+  y: number;
+  team: 'ally' | 'enemy';
+  action: 'placed' | 'cleared';
+  wardType?: string;
+  actorName?: string;
+  championName?: string;
+  timestampSec: number;
+}
+
+export interface MapChampionSnapshot {
+  role: Role;
+  championName: string;
+  displayName: string;
+  isAlly: boolean;
+  x: number;
+  y: number;
+  currentGold?: number;
+  level?: number;
+}
+
 export interface DeathEvent {
   id: string;
   timestampSec: number;
@@ -158,6 +180,8 @@ export interface DeathEvent {
   objectiveType?: 'VOID_GRUB' | 'DRAGON' | 'RIFT_HERALD' | 'BARON_NASHOR';
   deathQuality?: 'value' | 'costly' | 'neutral';
   tradeSummary?: string;
+  wardPins?: MapWardPin[];
+  championSnapshots?: MapChampionSnapshot[];
 }
 
 export type ObjectiveOutcomeCategory =
@@ -223,6 +247,8 @@ export interface ObjectiveVisionWindow {
     summary: string;
   };
   playerDetails?: ObjectivePlayerDetails;
+  wardPins?: MapWardPin[];
+  championSnapshots?: MapChampionSnapshot[];
 }
 
 export interface ObjectivePlayerDetails {

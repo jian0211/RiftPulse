@@ -22,7 +22,7 @@ const DDRAGON_ID_OVERRIDES: Record<string, string> = {
   LeBlanc: 'Leblanc',
 };
 
-function normalizeDdragonChampionId(raw: string): string {
+export function normalizeDdragonChampionId(raw: string): string {
   const cleaned = raw.trim().replace(/[^A-Za-z0-9]/g, '');
   if (!cleaned) return '';
   if (DDRAGON_ID_OVERRIDES[cleaned]) return DDRAGON_ID_OVERRIDES[cleaned];

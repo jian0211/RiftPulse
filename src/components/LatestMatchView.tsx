@@ -1,14 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -18,8 +8,6 @@ import {
   Clock,
   Layers,
   Map as MapIcon,
-  Pause,
-  Play,
   Plus,
   Save,
   ShieldCheck,
@@ -29,12 +17,7 @@ import {
 import { ChampionAvatar } from './ChampionAvatar';
 import { DeathHeatmap } from './DeathHeatmap';
 import { DraftStoryBoard } from './DraftStoryBoard';
-import {
-  OBJECTIVE_COORDS,
-  RiftCameraMap,
-  RiftFocusTarget,
-  RiftRoutePoint,
-} from './RiftCameraMap';
+import { MatchStorytellingStage } from './MatchStorytellingStage';
 import { RoleScorecardTable } from './RoleScorecardTable';
 import {
   computeLatestMatchReport,
@@ -117,20 +100,6 @@ function pillarStatusStyle(status: PillarStatus): {
   };
 }
 
-interface StoryBeat {
-  id: string;
-  timestampSec: number;
-  clock: string;
-  title: string;
-  subtitle: string;
-  badge: string;
-  tone: 'lime' | 'warn' | 'danger';
-  x: number;
-  y: number;
-  zoom: number;
-  detailLine: string;
-}
-
 export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   matches,
   roster,
@@ -142,6 +111,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   onSelectMember,
   onAddTeamPromise,
   onSaveNote,
+  onMatchUpgraded,
   onGoToSync,
 }) => {
   const [activeTab, setActiveTab] = useState<MatchTab>(initialTab);
@@ -154,12 +124,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   const [pinning, setPinning] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
-
-  // Scrollytelling map replay state
-  const [activeBeatIdx, setActiveBeatIdx] = useState<number>(0);
-  const [overviewZoom, setOverviewZoom] = useState<boolean>(false);
-  const [playingStory, setPlayingStory] = useState<boolean>(false);
-  const beatRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
@@ -176,9 +140,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
 
   useEffect(() => {
     setNoteDraft(match?.note || '');
-    setActiveBeatIdx(0);
-    setOverviewZoom(false);
-    setPlayingStory(false);
   }, [match?.matchId, match?.note]);
 
   const fourPillars = useMemo(
@@ -297,154 +258,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       },
     ];
   }, [match]);
-
-  // Build chronological scrollytelling beats combining real objective windows & key death events
-  const storyBeats: StoryBeat[] = useMemo(() => {
-    if (!match) return [];
-    const beats: StoryBeat[] = [];
-
-    (match.objectiveWindows || []).forEach((ow, idx) => {
-      const coord = OBJECTIVE_COORDS[ow.objectiveType];
-      const numDiff = (ow.allyNearCount || 0) - (ow.enemyNearCount || 0);
-      beats.push({
-        id: `obj-${ow.objectiveType}-${ow.timestampSec}-${idx}`,
-        timestampSec: ow.timestampSec,
-        clock: formatClock(ow.timestampSec),
-        title: `${OBJ_LABELS[ow.objectiveType]} ${ow.securedByUs ? '확보' : '헌납'}`,
-        subtitle:
-          ow.outcomeLabel ||
-          `아군 ${ow.allyNearCount ?? 0}명 vs 상대 ${ow.enemyNearCount ?? 0}명 합류`,
-        badge: ow.securedByUs ? '오브젝트 확보' : '오브젝트 헌납',
-        tone: ow.securedByUs ? 'lime' : 'danger',
-        x: coord.x,
-        y: coord.y,
-        zoom: 2.25,
-        detailLine: `합류차 ${numDiff >= 0 ? '+' : ''}${numDiff}명 · 직전 킬 ${ow.preKillsForUs ?? 0}:${ow.preKillsForEnemy ?? 0} · 직후 킬 ${ow.afterKillsForUs ?? 0}:${ow.afterKillsForEnemy ?? 0}`,
-      });
-    });
-
-    const keyDeaths = (match.deathEvents || [])
-      .filter((d) => d.nearObjective || d.isIsolated)
-      .slice(0, 6);
-
-    keyDeaths.forEach((d) => {
-      const tooCloseToExisting = beats.some(
-        (b) => Math.abs(b.timestampSec - d.timestampSec) < 25
-      );
-      if (tooCloseToExisting && beats.length >= 6) return;
-      beats.push({
-        id: `death-${d.id}`,
-        timestampSec: d.timestampSec,
-        clock: formatClock(d.timestampSec),
-        title: `${d.victimName}(${d.championName}) ${d.nearObjective ? '오브젝트 직전 데스' : '고립 데스'}`,
-        subtitle: `${d.zoneLabel} · ${d.tradeSummary || (d.isIsolated ? '아군 이탈 고립 상황' : '주요 교전 이탈')}`,
-        badge: d.nearObjective ? '직전 데스' : '고립 주의',
-        tone: d.nearObjective ? 'danger' : 'warn',
-        x: d.x,
-        y: d.y,
-        zoom: 2.4,
-        detailLine: `${ROLE_LABELS[d.victimRole]} · ${d.zoneLabel}${d.unspentGoldAtDeath ? ` · 미사용 골드 ${d.unspentGoldAtDeath.toLocaleString()}G` : ''}`,
-      });
-    });
-
-    if (beats.length === 0 && (match.deathEvents || []).length > 0) {
-      (match.deathEvents || []).slice(0, 5).forEach((d) => {
-        beats.push({
-          id: `death-${d.id}`,
-          timestampSec: d.timestampSec,
-          clock: formatClock(d.timestampSec),
-          title: `${d.victimName}(${d.championName}) 교전 데스`,
-          subtitle: `${d.zoneLabel} · ${d.tradeSummary || '교전 발생'}`,
-          badge: d.deathQuality === 'value' ? '가치 데스' : '교전',
-          tone: d.deathQuality === 'value' ? 'lime' : 'warn',
-          x: d.x,
-          y: d.y,
-          zoom: 2.2,
-          detailLine: `${ROLE_LABELS[d.victimRole]} · ${d.zoneLabel}`,
-        });
-      });
-    }
-
-    return beats.sort((a, b) => a.timestampSec - b.timestampSec).slice(0, 8);
-  }, [match]);
-
-  // Scrollytelling IntersectionObserver: smoothly pans & zooms camera as user scrolls through story beats
-  useEffect(() => {
-    if (activeTab !== 'flow' || storyBeats.length === 0 || playingStory) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (visible.length > 0) {
-          const idxAttr = visible[0].target.getAttribute('data-beat-idx');
-          if (idxAttr !== null) {
-            const parsed = Number(idxAttr);
-            if (!Number.isNaN(parsed)) {
-              setActiveBeatIdx(parsed);
-            }
-          }
-        }
-      },
-      {
-        rootMargin: '-32% 0px -45% 0px',
-        threshold: [0.25, 0.6],
-      }
-    );
-
-    beatRefs.current.forEach((el) => {
-      if (el) observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, [activeTab, storyBeats, playingStory]);
-
-  // Auto-play timer for Control Tower walkthrough
-  useEffect(() => {
-    if (!playingStory || storyBeats.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setOverviewZoom(false);
-      setActiveBeatIdx((prev) => {
-        const next = prev + 1;
-        if (next >= storyBeats.length) {
-          setPlayingStory(false);
-          return prev;
-        }
-        return next;
-      });
-    }, 2200);
-    return () => window.clearInterval(timer);
-  }, [playingStory, storyBeats.length]);
-
-  const routePoints: RiftRoutePoint[] = useMemo(
-    () =>
-      storyBeats.map((b) => ({
-        id: b.id,
-        x: b.x,
-        y: b.y,
-        clock: b.clock,
-        label: b.title,
-        tone: b.tone,
-      })),
-    [storyBeats]
-  );
-
-  const activeBeat = storyBeats[activeBeatIdx] || null;
-  const storyFocusTarget: RiftFocusTarget | null = useMemo(() => {
-    if (!activeBeat) return null;
-    return {
-      x: activeBeat.x,
-      y: activeBeat.y,
-      zoom: overviewZoom ? 1 : activeBeat.zoom,
-      clock: activeBeat.clock,
-      title: activeBeat.title,
-      subtitle: activeBeat.subtitle,
-      badge: activeBeat.badge,
-      tone: activeBeat.tone,
-    };
-  }, [activeBeat, overviewZoom]);
 
   if (!match || !fourPillars) {
     return (
@@ -687,244 +500,12 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       {/* TAB 2: CHRONOLOGICAL MAP STORYTELLING & GAME FLOW */}
       {activeTab === 'flow' && (
         <div className="space-y-5">
-          {/* Control Tower Real-Map Pan & Zoom Scrollytelling Stage */}
-          {storyBeats.length > 0 && (
-            <section className="rp-card p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                      SCROLLYTELLING REPLAY
-                    </span>
-                    <span className="text-xs font-mono text-[#5A665C]">
-                      실사 소환사의 협곡 자동 줌·이동
-                    </span>
-                  </div>
-                  <h3 className="text-base font-extrabold text-[#121A14]">
-                    경기 전환점 시간순 맵 스토리텔링 ({storyBeats.length}개 핵심 순간)
-                  </h3>
-                  <p className="text-xs text-[#5A665C]">
-                    오른쪽 타임라인 카드를 스크롤하거나 클릭하면 공식 롤 맵 카메라가 해당 교전 구역으로 자동 확대·이동하며 전술 동선을 그립니다.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!playingStory && activeBeatIdx >= storyBeats.length - 1) {
-                        setActiveBeatIdx(0);
-                      }
-                      setOverviewZoom(false);
-                      setPlayingStory((v) => !v);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold bg-[#132118] hover:bg-[#1B2F22] text-[#F7FAF7] cursor-pointer transition-colors"
-                  >
-                    {playingStory ? (
-                      <>
-                        <Pause className="w-3.5 h-3.5 text-[#84CC16]" />
-                        <span>일시정지</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5 text-[#84CC16]" />
-                        <span>시간순 자동 재생</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOverviewZoom((v) => !v)}
-                    className="px-3 py-2 rounded-full text-xs font-semibold bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] cursor-pointer transition-colors"
-                  >
-                    {overviewZoom ? '교전 구역 확대' : '1.0x 전체 맵'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Sticky Real Summoner's Rift Optical Viewport */}
-                <div className="lg:col-span-7 lg:sticky lg:top-6">
-                  <RiftCameraMap
-                    ddragonVersion={ddragonVersion}
-                    focusTarget={storyFocusTarget}
-                    deathEvents={match.deathEvents || []}
-                    objectiveWindows={match.objectiveWindows || []}
-                    routePoints={routePoints}
-                    activeRouteIndex={activeBeatIdx}
-                    defaultShowHeatmap={false}
-                    defaultShowRoute={true}
-                    onSelectRoutePoint={(idx) => {
-                      setPlayingStory(false);
-                      setOverviewZoom(false);
-                      setActiveBeatIdx(idx);
-                    }}
-                  />
-                </div>
-
-                {/* Scrollable Story Beats Timeline */}
-                <div className="lg:col-span-5 space-y-2.5">
-                  {storyBeats.map((beat, idx) => {
-                    const isActive = idx === activeBeatIdx;
-                    const badgeClass =
-                      beat.tone === 'lime'
-                        ? 'bg-[#ECFCCB] text-[#3F6212]'
-                        : beat.tone === 'warn'
-                          ? 'bg-[#FEF9C3] text-[#A16207]'
-                          : 'bg-[#FFE4E6] text-[#BE123C]';
-                    return (
-                      <button
-                        key={beat.id}
-                        ref={(el) => {
-                          beatRefs.current[idx] = el;
-                        }}
-                        data-beat-idx={idx}
-                        type="button"
-                        onClick={() => {
-                          setPlayingStory(false);
-                          setOverviewZoom(false);
-                          setActiveBeatIdx(idx);
-                        }}
-                        className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
-                          isActive
-                            ? 'bg-[#132118] border-[#2A4534] text-[#F7FAF7] shadow-lg'
-                            : 'bg-[#F7F8F5] border-[#E1E5DC] hover:border-[#C8D0BF] text-[#121A14]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-bold shrink-0 ${
-                                isActive
-                                  ? 'bg-[#84CC16] text-[#121A14]'
-                                  : 'bg-white border border-[#E1E5DC] text-[#5A665C]'
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
-                            <span
-                              className={`font-mono text-xs font-bold tabular-nums ${
-                                isActive ? 'text-[#84CC16]' : 'text-[#4D7C0F]'
-                              }`}
-                            >
-                              {beat.clock}
-                            </span>
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              isActive ? 'bg-[#1B2F22] text-[#D9F99D] border border-[#2A4534]' : badgeClass
-                            }`}
-                          >
-                            {beat.badge}
-                          </span>
-                        </div>
-
-                        <p
-                          className={`text-sm font-bold leading-snug ${
-                            isActive ? 'text-[#F7FAF7]' : 'text-[#121A14]'
-                          }`}
-                        >
-                          {beat.title}
-                        </p>
-                        <p
-                          className={`text-xs leading-relaxed ${
-                            isActive ? 'text-[#A3B8A9]' : 'text-[#5A665C]'
-                          }`}
-                        >
-                          {beat.subtitle}
-                        </p>
-                        <p
-                          className={`text-[11px] font-mono tabular-nums pt-1 border-t ${
-                            isActive
-                              ? 'border-[#2A4534] text-[#D9F99D]'
-                              : 'border-[#E1E5DC] text-[#5A665C]'
-                          }`}
-                        >
-                          {beat.detailLine}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* Team Gold Timeline Chart */}
-          <section className="rp-card p-5 sm:p-6 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-[#121A14]">
-                  시간순 팀 골드 격차 흐름
-                </h3>
-                <p className="text-xs text-[#5A665C]">
-                  0선 위는 우리 팀 우세, 아래는 열세 · 15분 체크포인트 기준선 표시
-                </p>
-              </div>
-              <span className="text-xs font-mono tabular-nums px-3 py-1 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#5A665C]">
-                15분 골드차{' '}
-                <strong
-                  className={
-                    (match.goldDiff15 || 0) >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
-                  }
-                >
-                  {formatSigned(match.goldDiff15 || 0)}G
-                </strong>
-              </span>
-            </div>
-
-            <div className="h-56 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={match.goldTimeline || []}
-                  margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E1E5DC" />
-                  <XAxis
-                    dataKey="minute"
-                    tickFormatter={(v) => `${v}분`}
-                    stroke="#8A978C"
-                    fontSize={11}
-                  />
-                  <YAxis
-                    tickFormatter={(v) => `${v > 0 ? '+' : ''}${Math.round(v / 1000)}k`}
-                    stroke="#8A978C"
-                    fontSize={11}
-                    width={46}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#132118',
-                      borderColor: '#2A4534',
-                      borderRadius: '14px',
-                      color: '#F7FAF7',
-                      fontSize: '12px',
-                    }}
-                    itemStyle={{ color: '#84CC16', fontWeight: 700 }}
-                    labelStyle={{ color: '#A3B8A9' }}
-                    labelFormatter={(v) => `${v}분`}
-                    formatter={(val) => {
-                      const n = Number(val ?? 0);
-                      return [
-                        `${n >= 0 ? '+' : ''}${Math.round(n).toLocaleString()}G`,
-                        '팀 골드차',
-                      ];
-                    }}
-                  />
-                  <ReferenceLine y={0} stroke="#98A68F" strokeDasharray="4 4" />
-                  <ReferenceLine x={15} stroke="#4D7C0F" strokeDasharray="3 3" />
-                  <Area
-                    type="monotone"
-                    dataKey="teamGoldDiff"
-                    stroke="#4D7C0F"
-                    fill="#84CC16"
-                    fillOpacity={0.22}
-                    strokeWidth={2.4}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
+          {/* Unified Full-Stage Pinned Map Storytelling + Floating Side HUDs + Synced Gold Chart */}
+          <MatchStorytellingStage
+            match={match}
+            ddragonVersion={ddragonVersion}
+            onMatchUpgraded={onMatchUpgraded}
+          />
 
           {/* 3-Phase Chronological Breakdown */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
