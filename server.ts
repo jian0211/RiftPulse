@@ -21,6 +21,7 @@ import {
   generateMatchDeepReview,
 } from './server/coachAgent.ts';
 import {
+  fetchDraftBackfillForMatch,
   fetchEnemyLineupForMatch,
   reanalyzeSingleMatchFromRiot,
   RiotApiError,
@@ -626,52 +627,62 @@ async function startServer() {
     res.json({ ok: true, matchId, note });
   });
 
-  // Helper: ensure a stored match has enemies[] populated (1-call Riot backfill if missing)
+  // Helper: ensure a stored match has enemies[] & bans[] populated (1-call Riot backfill if missing)
   const ensureMatchWithEnemies = async (
     matchId: string
-  ): Promise<{ match: AnalyzedMatch; enemies: NonNullable<AnalyzedMatch['enemies']> } | null> => {
+  ): Promise<{
+    match: AnalyzedMatch;
+    enemies: NonNullable<AnalyzedMatch['enemies']>;
+    bans: NonNullable<AnalyzedMatch['bans']>;
+  } | null> => {
     const row = db
       .prepare('SELECT payload_json, note FROM matches WHERE team_id = ? AND match_id = ?')
       .get(FIXED_TEAM_ID, matchId) as { payload_json: string; note: string } | undefined;
     if (!row) return null;
 
     const match = JSON.parse(row.payload_json) as AnalyzedMatch;
-    if (
+    const hasEnemies =
       Array.isArray(match.enemies) &&
       match.enemies.length >= 5 &&
-      typeof match.enemies[0]?.vspm === 'number'
-    ) {
-      return { match, enemies: match.enemies };
+      typeof match.enemies[0]?.vspm === 'number';
+    const hasBans = Array.isArray(match.bans);
+
+    if (hasEnemies && hasBans) {
+      return { match, enemies: match.enemies!, bans: match.bans! };
     }
 
     const apiKey = process.env.RIOT_API_KEY?.trim();
     if (!apiKey) {
-      return { match, enemies: match.enemies || [] };
+      return { match, enemies: match.enemies || [], bans: match.bans || [] };
     }
 
     try {
       const teamRow = ensureFixedSquadTeam();
       const region = (teamRow.region as RegionCode) || 'kr';
-      const fetchedEnemies = await fetchEnemyLineupForMatch({
+      const fetched = await fetchDraftBackfillForMatch({
         region,
         matchId,
         ourTeamId: match.ourTeamId,
         apiKey,
       });
-      if (fetchedEnemies.length > 0) {
-        const updatedMatch: AnalyzedMatch = { ...match, enemies: fetchedEnemies };
-        db.prepare(
-          'UPDATE matches SET payload_json = ? WHERE team_id = ? AND match_id = ?'
-        ).run(JSON.stringify(updatedMatch), FIXED_TEAM_ID, matchId);
-        return { match: updatedMatch, enemies: fetchedEnemies };
-      }
+      const nextEnemies = fetched.enemies.length > 0 ? fetched.enemies : match.enemies || [];
+      const nextBans = fetched.bans;
+      const updatedMatch: AnalyzedMatch = {
+        ...match,
+        enemies: nextEnemies,
+        bans: nextBans,
+      };
+      db.prepare(
+        'UPDATE matches SET payload_json = ? WHERE team_id = ? AND match_id = ?'
+      ).run(JSON.stringify(updatedMatch), FIXED_TEAM_ID, matchId);
+      return { match: updatedMatch, enemies: nextEnemies, bans: nextBans };
     } catch {
       // Non-fatal: return existing match even if Riot backfill fails transiently
     }
-    return { match, enemies: match.enemies || [] };
+    return { match, enemies: match.enemies || [], bans: match.bans || [] };
   };
 
-  // Get cached 5v5 composition & early-game AI analysis (and backfill enemies if missing)
+  // Get cached 5v5 composition & draft storytelling AI analysis (and backfill enemies/bans if missing)
   app.get('/api/matches/:matchId/comp-analysis', async (req, res) => {
     const matchId = String(req.params.matchId || '').trim();
     const resolved = await ensureMatchWithEnemies(matchId);
@@ -688,12 +699,13 @@ async function startServer() {
     res.json({
       matchId,
       enemies: resolved.enemies,
+      bans: resolved.bans,
       analysis: cached ? JSON.parse(cached.analysis_json) : null,
       ddragonVersion,
     });
   });
 
-  // Generate (or refresh) AI 10-champion 5v5 early-game coaching for a single match
+  // Generate (or refresh) AI 10-champion 5v5 draft storytelling & What-If coaching for a single match
   app.post('/api/matches/:matchId/comp-analysis', async (req, res) => {
     const matchId = String(req.params.matchId || '').trim();
     const force = Boolean(req.body?.force);
@@ -710,13 +722,17 @@ async function startServer() {
         .prepare('SELECT analysis_json FROM match_comp_analyses WHERE team_id = ? AND match_id = ?')
         .get(FIXED_TEAM_ID, matchId) as { analysis_json: string } | undefined;
       if (cached) {
-        res.json({
-          matchId,
-          enemies: resolved.enemies,
-          analysis: JSON.parse(cached.analysis_json),
-          ddragonVersion,
-        });
-        return;
+        const parsedCached = JSON.parse(cached.analysis_json);
+        if (Number(parsedCached?.draftVersion || 1) >= 2) {
+          res.json({
+            matchId,
+            enemies: resolved.enemies,
+            bans: resolved.bans,
+            analysis: parsedCached,
+            ddragonVersion,
+          });
+          return;
+        }
       }
     }
 
@@ -728,9 +744,55 @@ async function startServer() {
     }
 
     try {
+      // Build recent champion pools per participating squad member for realistic What-If picks
+      const recentRows = db
+        .prepare(
+          'SELECT payload_json FROM matches WHERE team_id = ? ORDER BY game_creation DESC LIMIT 60'
+        )
+        .all(FIXED_TEAM_ID) as Array<{ payload_json: string }>;
+      const poolByMember = new Map<string, Map<string, { games: number; wins: number }>>();
+      recentRows.forEach((r) => {
+        try {
+          const m = JSON.parse(r.payload_json) as AnalyzedMatch;
+          (m.players || []).forEach((pl) => {
+            const key = pl.memberKey || pl.displayName;
+            if (!key) return;
+            const cMap = poolByMember.get(key) || new Map<string, { games: number; wins: number }>();
+            const prev = cMap.get(pl.championName) || { games: 0, wins: 0 };
+            prev.games += 1;
+            if (m.win) prev.wins += 1;
+            cMap.set(pl.championName, prev);
+            poolByMember.set(key, cMap);
+          });
+        } catch {
+          // ignore malformed row
+        }
+      });
+
+      const memberChampionPools = resolved.match.players.map((pl) => {
+        const key = pl.memberKey || pl.displayName;
+        const cMap = poolByMember.get(key);
+        const topList = cMap
+          ? Array.from(cMap.entries())
+              .sort((a, b) => b[1].games - a[1].games || b[1].wins - a[1].wins)
+              .slice(0, 6)
+              .map(
+                ([champ, st]) =>
+                  `${champ}(${st.games}판 ${Math.round((st.wins / st.games) * 100)}%)`
+              )
+              .join(', ')
+          : '기록 부족';
+        return {
+          role: pl.role,
+          displayName: pl.displayName,
+          poolSummary: topList,
+        };
+      });
+
       const analysis = await generateMatchCompEarlyAnalysis({
         match: resolved.match,
         enemies: resolved.enemies,
+        memberChampionPools,
       });
 
       db.prepare(`
@@ -744,6 +806,7 @@ async function startServer() {
       res.json({
         matchId,
         enemies: resolved.enemies,
+        bans: resolved.bans,
         analysis,
         ddragonVersion,
       });

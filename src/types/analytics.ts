@@ -277,6 +277,13 @@ export interface MissedOpportunityEvent {
   severity: 'high' | 'medium';
 }
 
+export interface DraftBanSlot {
+  championId: number;
+  championName: string;
+  pickTurn: number;
+  teamId: 100 | 200;
+}
+
 export interface AnalyzedMatch {
   matchId: string;
   queueId: number;
@@ -290,6 +297,7 @@ export interface AnalyzedMatch {
   compTag: string;
   players: PlayerMatchMetrics[];
   enemies?: EnemyPlayerSlot[];
+  bans?: DraftBanSlot[];
   deathEvents: DeathEvent[];
   objectiveWindows: ObjectiveVisionWindow[];
   earlySkirmishes: EarlySkirmishEvent[];
@@ -903,10 +911,49 @@ export interface MatchLaneMatchupTip {
   earlyTip: string;
 }
 
+export interface DraftStoryStep {
+  stepNumber: number;
+  phaseLabel: string;
+  turnTag: string;
+  headline: string;
+  narrative: string;
+  highlightChampions: string[];
+  tacticalNote: string;
+  tone: 'ally' | 'enemy' | 'neutral';
+}
+
+export interface DraftPlaybookItem {
+  title: string;
+  detail: string;
+  executionStatus: 'executed' | 'partial' | 'missed';
+  actualEvidence: string;
+}
+
+export interface DraftAlternativePick {
+  role: Role;
+  originalChampion: string;
+  suggestedChampion: string;
+  reason: string;
+  impactSummary: string;
+  rosterFitNote?: string;
+}
+
+export interface DraftSynergyPair {
+  pairLabel: string;
+  champions: string[];
+  note: string;
+}
+
 export interface MatchCompEarlyAnalysis {
   matchId: string;
   createdAt: string;
+  draftVersion?: number;
   headline: string;
+  draftVerdictBadge?: string;
+  draftScoreAlly?: number;
+  draftScoreEnemy?: number;
+  executionDifficulty?: 'low' | 'medium' | 'high';
+  executionDifficultyNote?: string;
   allyCompIdentity: string;
   enemyCompIdentity: string;
   earlyWinCondition: string;
@@ -917,6 +964,11 @@ export interface MatchCompEarlyAnalysis {
   firstObjectivePlan: string;
   earlyDangerWatchouts: string[];
   laneMatchupTips: MatchLaneMatchupTip[];
+  draftStorySteps?: DraftStoryStep[];
+  mustDoPlays?: DraftPlaybookItem[];
+  mustAvoidPlays?: DraftPlaybookItem[];
+  whatIfAlternatives?: DraftAlternativePick[];
+  synergyPairs?: DraftSynergyPair[];
 }
 
 export interface MatchFeedbackPoint {

@@ -192,6 +192,7 @@ export const api = {
       return {
         matchId,
         enemies: match?.enemies || [],
+        bans: match?.bans || [],
         analysis: snap.compAnalyses[matchId] || null,
         ddragonVersion: snap.ddragonVersion || '16.2.1',
       };
@@ -199,6 +200,7 @@ export const api = {
     return request<{
       matchId: string;
       enemies: import('../types/analytics').EnemyPlayerSlot[];
+      bans?: import('../types/analytics').DraftBanSlot[];
       analysis: MatchCompEarlyAnalysis | null;
       ddragonVersion: string;
     }>(`/api/matches/${encodeURIComponent(matchId)}/comp-analysis`, {
@@ -211,6 +213,7 @@ export const api = {
     return request<{
       matchId: string;
       enemies: import('../types/analytics').EnemyPlayerSlot[];
+      bans?: import('../types/analytics').DraftBanSlot[];
       analysis: MatchCompEarlyAnalysis;
       ddragonVersion: string;
     }>(`/api/matches/${encodeURIComponent(matchId)}/comp-analysis`, {

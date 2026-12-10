@@ -2,6 +2,7 @@ import { ROLE_LABELS, ROLES } from '../src/types/analytics.ts';
 import type {
   AnalyzedMatch,
   DeathEvent,
+  DraftBanSlot,
   EarlySkirmishEvent,
   EnemyPlayerSlot,
   GoldTimelinePoint,
@@ -16,6 +17,67 @@ import type {
   RosterMember,
   ThrowPoint,
 } from '../src/types/analytics.ts';
+
+let cachedChampionIdMap: Map<number, string> | null = null;
+let cachedChampionIdMapAt = 0;
+
+export async function getChampionIdMap(): Promise<Map<number, string>> {
+  const now = Date.now();
+  if (cachedChampionIdMap && now - cachedChampionIdMapAt < 1000 * 60 * 60 * 6) {
+    return cachedChampionIdMap;
+  }
+  try {
+    const vRes = await fetch('https://ddragon.leagueoflegends.com/api/versions.json');
+    const versions = (await vRes.json()) as string[];
+    const ver = Array.isArray(versions) && versions[0] ? versions[0] : '16.2.1';
+    const cRes = await fetch(
+      `https://ddragon.leagueoflegends.com/cdn/${ver}/data/en_US/champion.json`
+    );
+    const cJson = (await cRes.json()) as {
+      data?: Record<string, { key?: string; id?: string }>;
+    };
+    const map = new Map<number, string>();
+    if (cJson?.data) {
+      Object.values(cJson.data).forEach((entry) => {
+        const numKey = Number(entry.key);
+        if (Number.isFinite(numKey) && entry.id) {
+          map.set(numKey, entry.id);
+        }
+      });
+    }
+    if (map.size > 0) {
+      cachedChampionIdMap = map;
+      cachedChampionIdMapAt = now;
+      return map;
+    }
+  } catch {
+    // Non-fatal: fallback to cached or empty map
+  }
+  return cachedChampionIdMap || new Map<number, string>();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function extractBansFromDetail(detail: any, championIdMap: Map<number, string>): DraftBanSlot[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const teams: any[] = detail?.info?.teams || [];
+  const result: DraftBanSlot[] = [];
+  teams.forEach((team) => {
+    const teamId: 100 | 200 = Number(team?.teamId) === 200 ? 200 : 100;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const bans: any[] = team?.bans || [];
+    bans.forEach((b) => {
+      const championId = Number(b?.championId ?? -1);
+      if (!Number.isFinite(championId) || championId <= 0) return;
+      result.push({
+        championId,
+        championName: championIdMap.get(championId) || `Champ${championId}`,
+        pickTurn: Number(b?.pickTurn || 0),
+        teamId,
+      });
+    });
+  });
+  return result.sort((a, b) => a.pickTurn - b.pickTurn);
+}
 
 const REGION_HOSTS: Record<RegionCode, string> = {
   kr: 'asia.api.riotgames.com',
@@ -414,7 +476,8 @@ export async function syncTeamMatchesFromRiot(params: {
       const timeline = await riotFetch<any>(timelineUrl, params.apiKey);
       await sleep(110);
 
-      const parsed = parseRiotMatchAndTimeline(detail, timeline, rosterByPuuid);
+      const championIdMap = await getChampionIdMap();
+      const parsed = parseRiotMatchAndTimeline(detail, timeline, rosterByPuuid, championIdMap);
       if (parsed) {
         analyzedMatches.push(parsed);
       }
@@ -448,7 +511,8 @@ function parseRiotMatchAndTimeline(
   detail: any,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   timeline: any,
-  rosterByPuuid: Map<string, RosterMember>
+  rosterByPuuid: Map<string, RosterMember>,
+  championIdMap: Map<number, string> = new Map()
 ): AnalyzedMatch | null {
   const info = detail?.info;
   if (Number(info?.queueId) !== 440) return null;
@@ -2042,6 +2106,7 @@ function parseRiotMatchAndTimeline(
     .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
 
   const queueId = Number(info.queueId || 440);
+  const bans = extractBansFromDetail(detail, championIdMap);
   return {
     matchId: detail.metadata.matchId,
     queueId,
@@ -2055,6 +2120,7 @@ function parseRiotMatchAndTimeline(
     compTag: inferCompTag(players.map((p) => p.championName)),
     players,
     enemies: enemySlots,
+    bans,
     deathEvents,
     objectiveWindows,
     earlySkirmishes,
@@ -2068,24 +2134,26 @@ function parseRiotMatchAndTimeline(
 }
 
 /**
- * Lightweight 1-call backfill to fetch the 5 enemy champions & roles for an existing stored match
- * that was synced prior to storing enemies[].
+ * Lightweight 1-call backfill to fetch the 5 enemy champions, roles, and 10 draft bans
+ * for an existing stored match.
  */
-export async function fetchEnemyLineupForMatch(params: {
+export async function fetchDraftBackfillForMatch(params: {
   region: RegionCode;
   matchId: string;
   ourTeamId: 100 | 200;
   apiKey: string;
-}): Promise<EnemyPlayerSlot[]> {
+}): Promise<{ enemies: EnemyPlayerSlot[]; bans: DraftBanSlot[] }> {
   const host = getAllowedRegionHost(params.region);
   const safeId = validateMatchId(params.matchId);
   const matchUrl = `https://${host}/lol/match/v5/matches/${encodeURIComponent(safeId)}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const detail = await riotFetch<any>(matchUrl, params.apiKey);
+  const championIdMap = await getChampionIdMap();
+  const bans = extractBansFromDetail(detail, championIdMap);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const participants: any[] = detail?.info?.participants || [];
   const enemyParts = participants.filter((p) => Number(p.teamId) !== params.ourTeamId);
-  if (enemyParts.length === 0) return [];
+  if (enemyParts.length === 0) return { enemies: [], bans };
 
   const SUPPORT_ITEM_IDS = new Set<number>([
     3865, 3866, 3867, 3869, 3870, 3871, 3876, 3877,
@@ -2165,7 +2233,7 @@ export async function fetchEnemyLineupForMatch(params: {
     enemyParts.reduce((sum, p) => sum + Number(p.totalDamageDealtToChampions || 0), 0)
   );
 
-  return enemyParts
+  const enemies: EnemyPlayerSlot[] = enemyParts
     .map((p) => {
       const kills = Number(p.kills || 0);
       const deaths = Number(p.deaths || 0);
@@ -2206,11 +2274,23 @@ export async function fetchEnemyLineupForMatch(params: {
       };
     })
     .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
+
+  return { enemies, bans };
+}
+
+export async function fetchEnemyLineupForMatch(params: {
+  region: RegionCode;
+  matchId: string;
+  ourTeamId: 100 | 200;
+  apiKey: string;
+}): Promise<EnemyPlayerSlot[]> {
+  const { enemies } = await fetchDraftBackfillForMatch(params);
+  return enemies;
 }
 
 /**
  * Re-fetches detail + timeline for a single existing match so older cached matches
- * immediately gain 4-phase objective situational analysis, enemies[], and missedOpportunities[].
+ * immediately gain 4-phase objective situational analysis, enemies[], bans[], and missedOpportunities[].
  */
 export async function reanalyzeSingleMatchFromRiot(params: {
   region: RegionCode;
@@ -2234,5 +2314,6 @@ export async function reanalyzeSingleMatchFromRiot(params: {
     if (r.puuid) rosterByPuuid.set(r.puuid, r);
   });
 
-  return parseRiotMatchAndTimeline(detail, timeline, rosterByPuuid);
+  const championIdMap = await getChampionIdMap();
+  return parseRiotMatchAndTimeline(detail, timeline, rosterByPuuid, championIdMap);
 }

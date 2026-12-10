@@ -386,3 +386,319 @@ export function getArchetypeRadarData(
     withArchetype: Math.min(100, base[i] + boost[i]),
   }));
 }
+
+// --- Quantitative Draft X-Ray & Power Curve Engine (Zero-API instant metrics) ---
+
+const AP_CHAMPIONS = new Set([
+  'Ahri', 'Akali', 'Amumu', 'Anivia', 'Annie', 'AurelionSol', 'Aurora', 'Azir',
+  'Bard', 'Brand', 'Cassiopeia', 'Chogath', 'Diana', 'Ekko', 'Elise', 'Evelynn',
+  'Fiddlesticks', 'Fizz', 'Galio', 'Gragas', 'Gwen', 'Heimerdinger', 'Hwei',
+  'Ivern', 'Janna', 'Karma', 'Karthus', 'Kassadin', 'Kennen', 'Leblanc', 'Lillia',
+  'Lissandra', 'Lulu', 'Lux', 'Malphite', 'Malzahar', 'Maokai', 'Mel', 'Milio',
+  'Mordekaiser', 'Morgana', 'Nami', 'Neeko', 'Nidalee', 'Nunu', 'Orianna',
+  'Renata', 'Rumble', 'Ryze', 'Sejuani', 'Seraphine', 'Singed', 'Sona', 'Soraka',
+  'Swain', 'Sylas', 'Syndra', 'Taliyah', 'Teemo', 'TwistedFate', 'Veigar',
+  'Velkoz', 'Vex', 'Viktor', 'Vladimir', 'Xerath', 'Yuumi', 'Zac', 'Ziggs',
+  'Zilean', 'Zoe', 'Zyra', 'Alistar', 'Braum', 'Leona', 'Nautilus', 'Rakan',
+  'Rell', 'TahmKench', 'Taric', 'Thresh', 'Blitzcrank',
+]);
+
+const MIXED_CHAMPIONS = new Set([
+  'Corki', 'Ezreal', 'Jax', 'Kaisa', 'Katarina', 'Kayle', 'KogMaw', 'Shaco',
+  'Shyvana', 'Smolder', 'Twitch', 'Udyr', 'Varus', 'Volibear', 'Warwick',
+  'Yone', 'Ornn', 'Shen', 'Skarner', 'Zeri',
+]);
+
+const EARLY_SPIKE_CHAMPIONS = new Set([
+  'Renekton', 'Pantheon', 'Darius', 'Jayce', 'Rumble', 'LeeSin', 'Elise',
+  'Nidalee', 'XinZhao', 'JarvanIV', 'RekSai', 'Draven', 'Lucian', 'Kalista',
+  'Caitlyn', 'Karma', 'Pyke', 'Nautilus', 'Leona', 'Blitzcrank', 'Leblanc',
+  'Talon', 'Qiyana', 'Tristana', 'Kled', 'Olaf', 'Trundle', 'Riven', 'Sett',
+]);
+
+const LATE_SCALING_CHAMPIONS = new Set([
+  'Kayle', 'Kassadin', 'AurelionSol', 'Smolder', 'Jinx', 'KogMaw', 'Vayne',
+  'Aphelios', 'Sivir', 'Twitch', 'Zeri', 'Azir', 'Viktor', 'Orianna', 'Syndra',
+  'Vladimir', 'Veigar', 'Ryze', 'Senna', 'Sona', 'Ornn', 'KSante', 'Sion',
+  'Gwen', 'Jax', 'Fiora', 'Camille', 'Kindred', 'Karthus', 'MasterYi', 'Belveth',
+  'Lillia', 'Hwei', 'Cassiopeia', 'Mundo', 'DrMundo', 'Chogath', 'Gangplank',
+]);
+
+const LONG_RANGE_POKE_CHAMPIONS = new Set([
+  'Jayce', 'Varus', 'Ezreal', 'Xerath', 'Hwei', 'Lux', 'Ziggs', 'Caitlyn',
+  'Jhin', 'Velkoz', 'Zoe', 'Nidalee', 'Corki', 'Karma', 'Ashe', 'Seraphine',
+  'Viktor', 'Azir', 'Orianna', 'Syndra', 'Taliyah', 'Senna', 'Mel', 'Smolder',
+]);
+
+export type DamageProfileType = 'AD' | 'AP' | 'MIXED';
+
+export function resolveChampionDamageType(
+  championName: string,
+  role: Role
+): DamageProfileType {
+  const key = normalizeChampName(championName);
+  if (MIXED_CHAMPIONS.has(key)) return 'MIXED';
+  if (AP_CHAMPIONS.has(key)) return 'AP';
+  if (role === 'MID') return 'AP';
+  return 'AD';
+}
+
+export interface CompXRaySideMetrics {
+  adShare: number; // 0..100
+  apShare: number; // 0..100
+  damageWarning: string | null;
+  axes: {
+    lanePrio: number;
+    frontline: number;
+    engage: number;
+    teamfightDps: number;
+    rangePoke: number;
+    scaling: number;
+  };
+  powerCurve: {
+    early: number; // 0..100 (0~14m)
+    mid: number; // 0..100 (14~25m)
+    late: number; // 0..100 (25m+)
+  };
+  goldenWindowLabel: string;
+  executionDifficulty: 'low' | 'medium' | 'high';
+  executionDifficultyLabel: string;
+  bottlenecks: string[];
+  identity: CompIdentityProfile;
+}
+
+export interface DraftXRayComparison {
+  ally: CompXRaySideMetrics;
+  enemy: CompXRaySideMetrics | null;
+  clockVerdict: string;
+  powerCurveSeries: Array<{
+    phase: string;
+    window: string;
+    ally: number;
+    enemy: number | null;
+  }>;
+  axisComparison: Array<{
+    key: keyof CompXRaySideMetrics['axes'];
+    label: string;
+    ally: number;
+    enemy: number | null;
+  }>;
+}
+
+function clampScore(v: number): number {
+  return Math.max(20, Math.min(98, Math.round(v)));
+}
+
+function computeSideXRay(
+  slots: Array<{ championName: string; role: Role }>
+): CompXRaySideMetrics {
+  const identity = analyzeTeamCompIdentity(slots);
+  const archetypes = slots.map((s) => ({
+    ...s,
+    key: normalizeChampName(s.championName),
+    arch: resolveChampionArchetype(s.championName, s.role),
+    dmg: resolveChampionDamageType(s.championName, s.role),
+  }));
+
+  // Damage share (weight carries more than support)
+  let adWeight = 0;
+  let apWeight = 0;
+  archetypes.forEach((item) => {
+    const roleWeight =
+      item.role === 'ADC' || item.role === 'MID'
+        ? 1.4
+        : item.role === 'TOP' || item.role === 'JUG'
+          ? 1.0
+          : item.arch.id === 'sup_mage'
+            ? 0.9
+            : 0.35;
+    if (item.dmg === 'AD') adWeight += roleWeight;
+    else if (item.dmg === 'AP') apWeight += roleWeight;
+    else {
+      adWeight += roleWeight * 0.5;
+      apWeight += roleWeight * 0.5;
+    }
+  });
+  const totalWeight = Math.max(0.1, adWeight + apWeight);
+  const adShare = Math.round((adWeight / totalWeight) * 100);
+  const apShare = 100 - adShare;
+
+  let damageWarning: string | null = null;
+  if (adShare >= 78) {
+    damageWarning = `AD 비중 ${adShare}% 편중 · 상대 탱커 방어력 아이템 효율 급증 주의`;
+  } else if (apShare >= 78) {
+    damageWarning = `AP 비중 ${apShare}% 편중 · 상대 마법 저항력(헤르메스/대자연) 대응 주의`;
+  }
+
+  const earlyHits = archetypes.filter(
+    (a) =>
+      EARLY_SPIKE_CHAMPIONS.has(a.key) ||
+      ['adc_lane', 'sup_mage', 'jug_bruiser'].includes(a.arch.id)
+  ).length;
+  const lateHits = archetypes.filter(
+    (a) =>
+      LATE_SCALING_CHAMPIONS.has(a.key) ||
+      ['adc_hyper', 'top_tank', 'sup_enchanter'].includes(a.arch.id)
+  ).length;
+  const rangeHits = archetypes.filter(
+    (a) =>
+      LONG_RANGE_POKE_CHAMPIONS.has(a.key) ||
+      ['sup_mage', 'mid_mage', 'top_ranged', 'adc_utility'].includes(a.arch.id)
+  ).length;
+  const hardEngageHits = archetypes.filter((a) =>
+    ['top_tank', 'jug_tank', 'sup_tank', 'sup_catcher'].includes(a.arch.id)
+  ).length;
+  const enchanterHits = archetypes.filter((a) => a.arch.id === 'sup_enchanter').length;
+  const assassinSplitHits = archetypes.filter((a) =>
+    ['mid_assassin', 'top_split', 'jug_carry'].includes(a.arch.id)
+  ).length;
+
+  const lanePrio = clampScore(42 + earlyHits * 11 + rangeHits * 4);
+  const frontline = clampScore(26 + identity.frontlineCount * 22 + (hardEngageHits >= 2 ? 6 : 0));
+  const engage = clampScore(28 + identity.engageCount * 16 + hardEngageHits * 8);
+  const teamfightDps = clampScore(44 + identity.scalingCarryCount * 14 + enchanterHits * 10);
+  const rangePoke = clampScore(30 + rangeHits * 14);
+  const scaling = clampScore(36 + lateHits * 13 + identity.scalingCarryCount * 6 - earlyHits * 2);
+
+  const earlyPower = clampScore(44 + earlyHits * 11 - lateHits * 3);
+  const midPower = clampScore(50 + identity.engageCount * 7 + earlyHits * 4 + lateHits * 3);
+  const latePower = clampScore(38 + lateHits * 13 + identity.scalingCarryCount * 7 - earlyHits * 3);
+
+  let goldenWindowLabel = '전 구간 밸런스형';
+  if (earlyPower - latePower >= 14) {
+    goldenWindowLabel = '초반 급한 조합 (0~20분 스노우볼 필수)';
+  } else if (latePower - earlyPower >= 14) {
+    goldenWindowLabel = '후반 밸류 조합 (25분 이후 기대값 우세)';
+  } else if (midPower >= earlyPower && midPower >= latePower) {
+    goldenWindowLabel = '중반 1~2코어 오브젝트 한타 승부';
+  }
+
+  // Execution difficulty
+  let difficultyScore = 0;
+  if (identity.frontlineCount <= 1) difficultyScore += 2;
+  if (hardEngageHits === 0) difficultyScore += 2;
+  if (assassinSplitHits >= 2) difficultyScore += 1;
+  if (earlyPower - latePower >= 16) difficultyScore += 1;
+  if (adShare >= 78 || apShare >= 78) difficultyScore += 1;
+
+  const executionDifficulty: 'low' | 'medium' | 'high' =
+    difficultyScore >= 4 ? 'high' : difficultyScore >= 2 ? 'medium' : 'low';
+  const executionDifficultyLabel =
+    executionDifficulty === 'high'
+      ? '높음 (한 번 실수 시 복구 까다로움)'
+      : executionDifficulty === 'medium'
+        ? '보통 (조건부 구도 설계 필요)'
+        : '낮음 (직관적이고 안정적인 한타 구도)';
+
+  const bottlenecks: string[] = [];
+  if (identity.frontlineCount <= 1) {
+    bottlenecks.push('앞라인 얇음 (탱커·브루저 1명 이하 — 시야 선점 및 받아치기 필수)');
+  }
+  if (hardEngageHits === 0) {
+    bottlenecks.push('확정 선이니시 부족 (상대 실수 유도 또는 사이드 압박으로 각 창출 필요)');
+  }
+  if (damageWarning) {
+    bottlenecks.push(damageWarning);
+  }
+  if (rangePoke <= 46 && engage <= 56) {
+    bottlenecks.push('사거리·진입 수단 동시 열세 (오브젝트 선합류 없이는 대치전 불리)');
+  }
+
+  return {
+    adShare,
+    apShare,
+    damageWarning,
+    axes: {
+      lanePrio,
+      frontline,
+      engage,
+      teamfightDps,
+      rangePoke,
+      scaling,
+    },
+    powerCurve: {
+      early: earlyPower,
+      mid: midPower,
+      late: latePower,
+    },
+    goldenWindowLabel,
+    executionDifficulty,
+    executionDifficultyLabel,
+    bottlenecks,
+    identity,
+  };
+}
+
+export function analyzeDraftXRay(
+  allySlots: Array<{ championName: string; role: Role }>,
+  enemySlots?: Array<{ championName: string; role: Role }>
+): DraftXRayComparison {
+  const ally = computeSideXRay(allySlots);
+  const enemy =
+    enemySlots && enemySlots.length > 0 ? computeSideXRay(enemySlots) : null;
+
+  let clockVerdict = ally.goldenWindowLabel;
+  if (enemy) {
+    const earlyDiff = ally.powerCurve.early - enemy.powerCurve.early;
+    const lateDiff = ally.powerCurve.late - enemy.powerCurve.late;
+    if (earlyDiff >= 8 && lateDiff <= -8) {
+      clockVerdict = '우리가 급한 팀 · 15~22분 전 오브젝트·골드 격차를 반드시 벌려야 합니다.';
+    } else if (lateDiff >= 8 && earlyDiff <= -8) {
+      clockVerdict = '시간은 우리 편 · 초반 무리한 교전을 피하고 25분 이후 한타로 끌고 가야 유리합니다.';
+    } else if (ally.powerCurve.mid - enemy.powerCurve.mid >= 8) {
+      clockVerdict = '중반 1~2코어 타이밍(14~24분) 오브젝트 한타가 최대 승부처입니다.';
+    } else if (lateDiff >= 6) {
+      clockVerdict = '초반 반반만 가도 후반 밸류에서 앞서는 구도입니다.';
+    } else if (earlyDiff >= 6) {
+      clockVerdict = '초반 라인 주도권과 정글 템포로 먼저 스노우볼을 굴리는 쪽이 유리합니다.';
+    } else {
+      clockVerdict = '초·중·후반 밸류가 팽팽한 정면 승부 · 오브젝트 선합류와 시야 싸움이 핵심입니다.';
+    }
+  }
+
+  const powerCurveSeries = [
+    {
+      phase: '초반',
+      window: '0~14분',
+      ally: ally.powerCurve.early,
+      enemy: enemy ? enemy.powerCurve.early : null,
+    },
+    {
+      phase: '중반',
+      window: '14~25분',
+      ally: ally.powerCurve.mid,
+      enemy: enemy ? enemy.powerCurve.mid : null,
+    },
+    {
+      phase: '후반',
+      window: '25분+',
+      ally: ally.powerCurve.late,
+      enemy: enemy ? enemy.powerCurve.late : null,
+    },
+  ];
+
+  const axisMeta: Array<{ key: keyof CompXRaySideMetrics['axes']; label: string }> = [
+    { key: 'lanePrio', label: '초반 주도권' },
+    { key: 'frontline', label: '앞라인·탱킹' },
+    { key: 'engage', label: '선 이니시' },
+    { key: 'teamfightDps', label: '한타 화력' },
+    { key: 'rangePoke', label: '사거리·포킹' },
+    { key: 'scaling', label: '후반 밸류' },
+  ];
+
+  const axisComparison = axisMeta.map((m) => ({
+    key: m.key,
+    label: m.label,
+    ally: ally.axes[m.key],
+    enemy: enemy ? enemy.axes[m.key] : null,
+  }));
+
+  return {
+    ally,
+    enemy,
+    clockVerdict,
+    powerCurveSeries,
+    axisComparison,
+  };
+}
+

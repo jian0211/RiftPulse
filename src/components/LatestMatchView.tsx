@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
 import { DeathHeatmap } from './DeathHeatmap';
+import { DraftStoryBoard } from './DraftStoryBoard';
 import {
   OBJECTIVE_COORDS,
   RiftCameraMap,
@@ -39,10 +40,7 @@ import {
   computeLatestMatchReport,
   formatSigned,
 } from '../lib/analyticsEngine';
-import {
-  analyzeTeamCompIdentity,
-  resolveChampionArchetype,
-} from '../lib/championArchetypes';
+import { analyzeTeamCompIdentity } from '../lib/championArchetypes';
 import { formatKstDateTime } from '../lib/dateFormat';
 import { evaluatePlayerRoleScorecard } from '../lib/roleBenchmarks';
 import { evaluateMatchFourPillars, PillarStatus } from '../lib/winPillars';
@@ -682,160 +680,8 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       </div>
 
       {/* TAB 1: DRAFT & COMP */}
-      {activeTab === 'draft' && compIdentity && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="rp-card p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#3F6212]">우리 팀 조합 성향</span>
-                <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                  {compIdentity.ourComp.primaryStyle}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {compIdentity.ourComp.tags.map((t) => (
-                  <span
-                    key={t}
-                    className="px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]"
-                  >
-                    {t}
-                  </span>
-                ))}
-              </div>
-              <p className="text-xs text-[#2B372E] leading-relaxed bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl p-3.5">
-                <strong className="text-[#3F6212]">승리 플랜: </strong>
-                {compIdentity.ourComp.winPlanHint}
-              </p>
-            </section>
-
-            <section className="rp-card p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#BE123C]">상대 팀 조합 성향</span>
-                <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#FFE4E6] text-[#BE123C]">
-                  {compIdentity.enemyComp?.primaryStyle || '상대 정보 없음'}
-                </span>
-              </div>
-              {compIdentity.enemyComp ? (
-                <>
-                  <div className="flex flex-wrap gap-1.5">
-                    {compIdentity.enemyComp.tags.map((t) => (
-                      <span
-                        key={t}
-                        className="px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]"
-                      >
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="text-xs text-[#2B372E] leading-relaxed bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl p-3.5">
-                    <strong className="text-[#BE123C]">상대 핵심 경계: </strong>
-                    {compIdentity.enemyComp.winPlanHint}
-                  </p>
-                </>
-              ) : (
-                <p className="text-xs text-[#5A665C]">상대 챔피언 상세 데이터가 없습니다.</p>
-              )}
-            </section>
-          </div>
-
-          {/* 5v5 Lane Matchup & Archetype Table */}
-          <section className="rp-card overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E1E5DC] flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#121A14]">
-                포지션별 5:5 매치업 &amp; 세부 아키타입
-              </h3>
-              <span className="text-xs font-mono text-[#5A665C]">
-                15분 골드차(GD@15) · CS차(CSD@15) 기준
-              </span>
-            </div>
-            <div className="divide-y divide-[#E1E5DC]">
-              {roleScorecards.map(({ player, enemy, scorecard }) => {
-                const enemyArch = enemy
-                  ? resolveChampionArchetype(enemy.championName, enemy.role)
-                  : null;
-                return (
-                  <div
-                    key={player.role}
-                    className="px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 items-center gap-3 hover:bg-[#F7F8F5] transition-colors"
-                  >
-                    <div className="md:col-span-4 flex items-center gap-3">
-                      <span className="w-10 text-xs font-mono font-bold text-[#4D7C0F]">
-                        {ROLE_LABELS[player.role]}
-                      </span>
-                      <ChampionAvatar
-                        championName={player.championName}
-                        ddragonVersion={ddragonVersion}
-                        size="md"
-                        tone="ally"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#121A14] truncate">
-                          {player.displayName}{' '}
-                          <span className="text-[#5A665C] font-normal">
-                            ({player.championName})
-                          </span>
-                        </p>
-                        {scorecard.archetype && (
-                          <span className="inline-block mt-0.5 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                            {scorecard.archetype.shortTag}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="md:col-span-4 flex items-center justify-center gap-4 text-xs font-mono tabular-nums">
-                      <span
-                        className={
-                          player.goldDiff15 >= 0
-                            ? 'text-[#3F6212] font-bold'
-                            : 'text-[#BE123C] font-bold'
-                        }
-                      >
-                        GD@15 {formatSigned(player.goldDiff15)}G
-                      </span>
-                      <span className="text-[#C8D0BF]">|</span>
-                      <span
-                        className={
-                          player.csDiff15 >= 0 ? 'text-[#3F6212] font-semibold' : 'text-[#BE123C] font-semibold'
-                        }
-                      >
-                        CS@15 {formatSigned(player.csDiff15)}
-                      </span>
-                    </div>
-
-                    <div className="md:col-span-4 flex items-center md:justify-end gap-3">
-                      {enemy ? (
-                        <>
-                          <div className="min-w-0 md:text-right">
-                            <p className="text-xs font-bold text-[#121A14] truncate">
-                              {enemy.championName}{' '}
-                              <span className="text-[11px] font-mono text-[#5A665C]">
-                                ({enemy.kills}/{enemy.deaths}/{enemy.assists})
-                              </span>
-                            </p>
-                            {enemyArch && (
-                              <span className="inline-block mt-0.5 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#FFE4E6] text-[#BE123C]">
-                                {enemyArch.shortTag}
-                              </span>
-                            )}
-                          </div>
-                          <ChampionAvatar
-                            championName={enemy.championName}
-                            ddragonVersion={ddragonVersion}
-                            size="md"
-                            tone="enemy"
-                          />
-                        </>
-                      ) : (
-                        <span className="text-xs text-[#8A978C]">상대 정보 없음</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        </div>
+      {activeTab === 'draft' && (
+        <DraftStoryBoard match={match} ddragonVersion={ddragonVersion} />
       )}
 
       {/* TAB 2: CHRONOLOGICAL MAP STORYTELLING & GAME FLOW */}

@@ -990,22 +990,24 @@ export async function askHeadCoach(params: {
 export async function generateMatchCompEarlyAnalysis(params: {
   match: AnalyzedMatch;
   enemies: EnemyPlayerSlot[];
+  memberChampionPools?: Array<{ role: Role; displayName: string; poolSummary: string }>;
 }): Promise<MatchCompEarlyAnalysis> {
   const ai = getGeminiClient();
-  const { match, enemies } = params;
+  const { match, enemies, memberChampionPools } = params;
 
   const enemyByRole = new Map<Role, EnemyPlayerSlot>();
   enemies.forEach((e) => enemyByRole.set(e.role, e));
   const allyByRole = new Map(match.players.map((p) => [p.role, p]));
 
-  const sideLabel = match.ourTeamId === 100 ? '블루 진영(100)' : '레드 진영(200)';
+  const isBlue = match.ourTeamId === 100;
+  const sideLabel = isBlue ? '블루 진영 (선픽 · B1 선점)' : '레드 진영 (후픽 · R5 카운터)';
   const durMin = Math.round(match.gameDurationSec / 60);
 
   const laneLines = ROLES.map((role) => {
     const ally = allyByRole.get(role);
     const enemy = enemyByRole.get(role);
     const allyDesc = ally
-      ? `${ally.displayName} [${ally.championName}] (${ally.kills}/${ally.deaths}/${ally.assists}, 10분 골드 ${formatSigned(ally.goldDiff10)}G / CS ${formatSigned(ally.csDiff10)}, 15분 골드 ${formatSigned(ally.goldDiff15)}G / CS ${formatSigned(ally.csDiff15)}, 방패 ${ally.turretPlates}개, 솔킬 ${ally.soloKills ?? 0})`
+      ? `${ally.displayName} [${ally.championName}] (${ally.kills}/${ally.deaths}/${ally.assists}, 10분 골드 ${formatSigned(ally.goldDiff10)}G / CS ${formatSigned(ally.csDiff10)}, 15분 골드 ${formatSigned(ally.goldDiff15)}G / CS ${formatSigned(ally.csDiff15)}, 방패 ${ally.turretPlates}개, 솔킬 ${ally.soloKills ?? 0}, 고립사 ${ally.isolatedDeaths}, 오브젝트전 데스 ${ally.preObjectiveDeaths})`
       : '정보 없음';
     const enemyDesc = enemy
       ? `[${enemy.championName}] (${enemy.kills}/${enemy.deaths}/${enemy.assists})`
@@ -1013,12 +1015,36 @@ export async function generateMatchCompEarlyAnalysis(params: {
     return `- ${ROLE_LABELS[role]} (${role}): 아군 ${allyDesc}  VS  상대 ${enemyDesc}`;
   }).join('\n');
 
-  const earlyObjectives = match.objectiveWindows
-    .filter((o) => o.timestampSec <= 960)
+  const allyBans = (match.bans || [])
+    .filter((b) => b.teamId === match.ourTeamId)
+    .map((b) => b.championName);
+  const enemyBans = (match.bans || [])
+    .filter((b) => b.teamId !== match.ourTeamId)
+    .map((b) => b.championName);
+  const banSection =
+    allyBans.length > 0 || enemyBans.length > 0
+      ? [
+          `[실제 경기 밴(Ban) 기록]`,
+          `- 우리 팀 밴: ${allyBans.length > 0 ? allyBans.join(', ') : '없음'}`,
+          `- 상대 팀 밴: ${enemyBans.length > 0 ? enemyBans.join(', ') : '없음'}`,
+        ].join('\n')
+      : `[실제 경기 밴 기록]: 미수집 (진영과 10챔피언 구도 중심으로 밴픽 복기 시뮬레이션 진행)`;
+
+  const poolSection =
+    memberChampionPools && memberChampionPools.length > 0
+      ? [
+          `[우리 팀원 실제 주력 챔피언 풀 (대안 픽 What-If 추천 시 우선 참고)]`,
+          ...memberChampionPools.map(
+            (p) => `- ${ROLE_LABELS[p.role]} ${p.displayName}: ${p.poolSummary}`
+          ),
+        ].join('\n')
+      : '';
+
+  const allObjectives = (match.objectiveWindows || [])
     .map((o) => {
       const m = Math.floor(o.timestampSec / 60);
       const s = Math.floor(o.timestampSec % 60);
-      return `${m}:${String(s).padStart(2, '0')} ${o.objectiveType} (${o.securedByUs ? '아군 확보' : '상대 확보'}, 60초전 와드 ${o.allyWardsPlaced60s})`;
+      return `${m}:${String(s).padStart(2, '0')} ${o.objectiveType} (${o.securedByUs ? '아군 확보' : '상대 확보'}, 합류 ${o.allyNearCount ?? 0}v${o.enemyNearCount ?? 0}, 60초전 와드 ${o.allyWardsPlaced60s})`;
     })
     .join(', ');
 
@@ -1029,29 +1055,46 @@ export async function generateMatchCompEarlyAnalysis(params: {
           .map((sk) => {
             const m = Math.floor(sk.timestampSec / 60);
             const s = Math.floor(sk.timestampSec % 60);
-            return `${m}:${String(s).padStart(2, '0')} ${sk.locationZone} (${sk.allyParticipants}v${sk.enemyParticipants}, ${sk.killsForUs}:${sk.killsForEnemy})`;
+            return `${m}:${String(sk.timestampSec % 60).padStart(2, '0')} ${sk.locationZone} (${sk.allyParticipants}v${sk.enemyParticipants}, ${sk.killsForUs}:${sk.killsForEnemy})`;
           })
           .join(' / ')
       : '초반 15분 이내 대규모 교전 없음';
 
+  const totalIsoDeaths = match.players.reduce((s, p) => s + (p.isolatedDeaths || 0), 0);
+  const totalPreObjDeaths = match.players.reduce((s, p) => s + (p.preObjectiveDeaths || 0), 0);
+
   const prompt = [
-    `아래는 우리 팀의 자유랭크 5:5 단일 경기 10챔피언 조합과 실제 초반 15분 결과입니다.`,
-    `LCK 수석 코치 관점에서 "이 5:5 조합을 만났을 때 초반 1~14분을 어떻게 설계하고 풀어가야 하는지"를 실전 중심으로 분석해 주세요.`,
+    `아래는 우리 팀의 자유랭크 5:5 단일 경기 밴픽(10챔피언 + 밴)과 실제 경기 흐름 데이터입니다.`,
+    `LCK 1군 밴픽 수석 코치이자 해설위원처럼, 실제 밴픽 화면을 중계하듯 스토리텔링하고 "이 조합으로 했어야만 한 플레이 vs 실제 실행 여부" 및 "더 좋았을 법한 조합(What-If 대안 픽)"까지 깊이 있게 분석해 주세요.`,
     ``,
     `[경기 개요]`,
     `- 진영: ${sideLabel} | 결과: ${match.win ? '승리' : '패배'} (${durMin}분) | 15분 팀 골드 격차: ${formatSigned(match.goldDiff15)}G`,
-    `- 15분 이전 오브젝트: ${earlyObjectives || '기록 없음'}`,
-    `- 15분 이전 초반 교전: ${earlySkirmishDesc}`,
+    `- 팀 고립 데스 합계: ${totalIsoDeaths}회 | 오브젝트 직전 데스 합계: ${totalPreObjDeaths}회`,
+    `- 오브젝트 타임라인: ${allObjectives || '기록 없음'}`,
+    `- 초반 교전: ${earlySkirmishDesc}`,
     match.throwPoint ? `- 역전 분기점: ${match.throwPoint.summary}` : '',
+    ``,
+    banSection,
     ``,
     `[5:5 라인별 매치업 및 실제 10분/15분 격차]`,
     laneLines,
+    poolSection ? `\n${poolSection}` : '',
     ``,
-    `지침:`,
-    `1. 모든 문장은 챔피언 고유 스킬·사거리·레벨 스파이크(예: 2렙 선푸시, 3렙 갱킹, 6렙 궁 타이밍)·조합 상성에 직접 근거해 구체적으로 작성하세요.`,
-    `2. 뻔한 일반론("CS를 잘 챙겨라", "와드를 박아라")은 금지하고, 이 10개 챔피언 구도에서만 성립하는 정글 첫 동선·강/약사이드·첫 유충(6분) vs 첫 용(5분) 선택·라인별 1:1 매치업 팁을 제시하세요.`,
-    `3. actualVsPlanReview에서는 이상적인 초반 플랜 대비 실제 10분/15분 골드·오브젝트 결과가 어디서 잘 풀렸거나 어긋났는지 1~2문장으로 짚어주세요.`,
-    `4. laneMatchupTips는 반드시 TOP, JUG, MID, ADC, SUP 순서로 정확히 5개를 작성하세요.`,
+    `작성 지침:`,
+    `1. [draftStorySteps] 실제 LCK 밴픽 중계처럼 정확히 5단계로 스토리텔링하세요:`,
+    `   - 1단계 (phaseLabel: "밴 페이즈", turnTag: "BAN 1~10"): 실제 밴 목록(없다면 핵심 견제 구도)을 짚으며 양 팀이 지우려 한 변수 해석`,
+    `   - 2단계 (phaseLabel: "오프닝 · 선픽 구도", turnTag: "B1 · R1-R2"): 블루 선픽과 레드 1·2픽 맞대응의 의도(주도권·플렉스·바텀 시너지 등)`,
+    `   - 3단계 (phaseLabel: "코어 조합 형성", turnTag: "B2-B3 · R3"): 양 팀의 조합 정체성(돌진/포킹/밸류/스플릿)이 굳어지는 핵심 시너지`,
+    `   - 4단계 (phaseLabel: "승부수 · 후픽 카운터", turnTag: "B4-B5 · R4-R5"): 마지막 카운터 카드와 라인 상성 완성, 여기서 생긴 조합의 구멍 또는 승부수`,
+    `   - 5단계 (phaseLabel: "최종 밴픽 판정", turnTag: "FINAL"): 게임 시계(누가 급한 팀인지), 실행 난이도, 승리 조건 총정리`,
+    `   ※ highlightChampions에는 해당 단계에서 언급하는 챔피언의 정확한 영문 ID(예: "Ahri", "LeeSin", "KSante", "Nautilus")를 2~4개 넣으세요.`,
+    `2. [mustDoPlays (정확히 3개) & mustAvoidPlays (정확히 2개)]:`,
+    `   - 이 10개 챔피언 구도에서만 성립하는 "했어야만 한 플레이"와 "절대 피했어야 할 플레이"를 구체적으로 작성하고, 실제 경기 수치(15분 골드차, 오브젝트, 고립사 등)와 대조해 executionStatus(executed/partial/missed)와 actualEvidence를 채우세요.`,
+    `3. [whatIfAlternatives (2~3개)]:`,
+    `   - 우리 조합의 구멍(앞라인, 이니시, AP/AD 밸런스, 사거리, 상대 카운터 대응 등)을 가장 극적으로 메워줄 수 있었던 현실적인 대안 픽을 제안하세요.`,
+    `   - suggestedChampion은 정확한 영문 챔피언 ID(예: "Nautilus", "Orianna", "Ornn", "Maokai")로 적고, 위 팀원 주력 챔피언 풀에 있는 챔프라면 rosterFitNote에 그 근거를 반드시 언급하세요.`,
+    `4. [laneMatchupTips]: 반드시 TOP, JUG, MID, ADC, SUP 순서로 정확히 5개를 작성하세요.`,
+    `5. 뻔한 일반론("CS를 잘 챙겨라", "와드를 박아라")은 절대 금지하고, 챔피언 스킬·사거리·레벨/코어 스파이크에 근거해 날카롭게 작성하세요.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -1063,14 +1106,34 @@ export async function generateMatchCompEarlyAnalysis(params: {
         contents: prompt,
         config: {
           systemInstruction:
-            '당신은 리그 오브 레전드 LCK 1군 밴픽·초반 설계 담당 수석 코치입니다. 5:5 10챔피언 조합을 보고 1~14분 정글 동선, 라인 주도권, 첫 유충/첫 용 설계, 1:1 상성을 날카롭고 간결한 한국어로 제시합니다.',
+            '당신은 리그 오브 레전드 LCK 1군 밴픽 수석 코치 겸 해설위원입니다. 10챔피언 조합과 밴 기록을 보고 실제 밴픽 심리전을 생생하게 스토리텔링하며, 승리 조건(Must-Do/Must-Avoid), 실제 실행 대조, 그리고 더 좋았을 대안 픽(What-If)을 날카롭고 실전적인 한국어로 제시합니다.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               headline: {
                 type: Type.STRING,
-                description: '이 5:5 조합 구도의 핵심 초반 해법을 압축한 1문장 헤드라인',
+                description: '이 5:5 밴픽 구도의 핵심을 압축한 1문장 헤드라인',
+              },
+              draftVerdictBadge: {
+                type: Type.STRING,
+                description: '짧은 밴픽 총평 배지 (예: "후반 밸류 우세 · 실행 난이도 높음")',
+              },
+              draftScoreAlly: {
+                type: Type.INTEGER,
+                description: '우리 팀 조합 완성도 점수 (50~95 사이 정수)',
+              },
+              draftScoreEnemy: {
+                type: Type.INTEGER,
+                description: '상대 팀 조합 완성도 점수 (50~95 사이 정수)',
+              },
+              executionDifficulty: {
+                type: Type.STRING,
+                description: 'low | medium | high',
+              },
+              executionDifficultyNote: {
+                type: Type.STRING,
+                description: '우리 조합 실행 난이도 해설 1문장',
               },
               allyCompIdentity: {
                 type: Type.STRING,
@@ -1086,7 +1149,7 @@ export async function generateMatchCompEarlyAnalysis(params: {
               },
               actualVsPlanReview: {
                 type: Type.STRING,
-                description: '이상적 초반 플랜 대비 이번 경기 실제 10~15분 흐름 평가 (1~2문장)',
+                description: '이상적 밴픽 플랜 대비 이번 경기 실제 흐름 평가 (1~2문장)',
               },
               junglePathingPlan: {
                 type: Type.STRING,
@@ -1108,6 +1171,99 @@ export async function generateMatchCompEarlyAnalysis(params: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
                 description: '1~14분 상대 조합에서 반드시 경계해야 할 핵심 위험 타이밍 2~3가지',
+              },
+              draftStorySteps: {
+                type: Type.ARRAY,
+                description: 'LCK 중계 스타일 5단계 밴픽 스토리텔링',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    stepNumber: { type: Type.INTEGER },
+                    phaseLabel: { type: Type.STRING },
+                    turnTag: { type: Type.STRING },
+                    headline: { type: Type.STRING },
+                    narrative: { type: Type.STRING },
+                    highlightChampions: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    tacticalNote: { type: Type.STRING },
+                    tone: { type: Type.STRING, description: 'ally | enemy | neutral' },
+                  },
+                  required: [
+                    'stepNumber',
+                    'phaseLabel',
+                    'turnTag',
+                    'headline',
+                    'narrative',
+                    'highlightChampions',
+                    'tacticalNote',
+                    'tone',
+                  ],
+                },
+              },
+              mustDoPlays: {
+                type: Type.ARRAY,
+                description: '이 조합으로 반드시 했어야만 한 핵심 플레이 3가지',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    detail: { type: Type.STRING },
+                    executionStatus: { type: Type.STRING, description: 'executed | partial | missed' },
+                    actualEvidence: { type: Type.STRING },
+                  },
+                  required: ['title', 'detail', 'executionStatus', 'actualEvidence'],
+                },
+              },
+              mustAvoidPlays: {
+                type: Type.ARRAY,
+                description: '이 조합으로 절대 피했어야 할 플레이 2가지',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    detail: { type: Type.STRING },
+                    executionStatus: { type: Type.STRING, description: 'executed | partial | missed' },
+                    actualEvidence: { type: Type.STRING },
+                  },
+                  required: ['title', 'detail', 'executionStatus', 'actualEvidence'],
+                },
+              },
+              whatIfAlternatives: {
+                type: Type.ARRAY,
+                description: '더 좋았을 법한 대안 픽 2~3개',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    role: { type: Type.STRING, description: 'TOP | JUG | MID | ADC | SUP' },
+                    originalChampion: { type: Type.STRING },
+                    suggestedChampion: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                    impactSummary: { type: Type.STRING },
+                    rosterFitNote: { type: Type.STRING },
+                  },
+                  required: [
+                    'role',
+                    'originalChampion',
+                    'suggestedChampion',
+                    'reason',
+                    'impactSummary',
+                  ],
+                },
+              },
+              synergyPairs: {
+                type: Type.ARRAY,
+                description: '우리 조합의 핵심 시너지 페어 2개',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    pairLabel: { type: Type.STRING },
+                    champions: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    note: { type: Type.STRING },
+                  },
+                  required: ['pairLabel', 'champions', 'note'],
+                },
               },
               laneMatchupTips: {
                 type: Type.ARRAY,
@@ -1132,6 +1288,11 @@ export async function generateMatchCompEarlyAnalysis(params: {
             },
             required: [
               'headline',
+              'draftVerdictBadge',
+              'draftScoreAlly',
+              'draftScoreEnemy',
+              'executionDifficulty',
+              'executionDifficultyNote',
               'allyCompIdentity',
               'enemyCompIdentity',
               'earlyWinCondition',
@@ -1141,6 +1302,11 @@ export async function generateMatchCompEarlyAnalysis(params: {
               'weakSideSurvivalPlan',
               'firstObjectivePlan',
               'earlyDangerWatchouts',
+              'draftStorySteps',
+              'mustDoPlays',
+              'mustAvoidPlays',
+              'whatIfAlternatives',
+              'synergyPairs',
               'laneMatchupTips',
             ],
           },
@@ -1152,42 +1318,30 @@ export async function generateMatchCompEarlyAnalysis(params: {
     if (!rawText) {
       throw new CoachAgentError(502, 'GEMINI_EMPTY', '조합 분석 응답이 비어 있습니다. 다시 시도해 주세요.');
     }
+
+    const normalizeRole = (raw?: string): Role | null => {
+      const upper = String(raw || '').toUpperCase();
+      if (upper === 'TOP') return 'TOP';
+      if (upper === 'JUG' || upper === 'JUNGLE') return 'JUG';
+      if (upper === 'MID' || upper === 'MIDDLE') return 'MID';
+      if (upper === 'ADC' || upper === 'BOT' || upper === 'BOTTOM') return 'ADC';
+      if (upper === 'SUP' || upper === 'SUPPORT' || upper === 'UTILITY') return 'SUP';
+      return null;
+    };
+
     interface RawLaneTip {
       role?: string;
       advantage?: string;
       advantageLabel?: string;
       earlyTip?: string;
     }
-    const parsed = JSON.parse(rawText) as {
-      headline?: string;
-      allyCompIdentity?: string;
-      enemyCompIdentity?: string;
-      earlyWinCondition?: string;
-      actualVsPlanReview?: string;
-      junglePathingPlan?: string;
-      strongSideTarget?: string;
-      weakSideSurvivalPlan?: string;
-      firstObjectivePlan?: string;
-      earlyDangerWatchouts?: string[];
-      laneMatchupTips?: RawLaneTip[];
-    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const parsed = JSON.parse(rawText) as Record<string, any>;
 
     const rawTipByRole = new Map<Role, RawLaneTip>();
-    (parsed.laneMatchupTips || []).forEach((t) => {
-      const upper = String(t.role || '').toUpperCase();
-      const normalizedRole: Role | null =
-        upper === 'TOP'
-          ? 'TOP'
-          : upper === 'JUG' || upper === 'JUNGLE'
-            ? 'JUG'
-            : upper === 'MID' || upper === 'MIDDLE'
-              ? 'MID'
-              : upper === 'ADC' || upper === 'BOT' || upper === 'BOTTOM'
-                ? 'ADC'
-                : upper === 'SUP' || upper === 'SUPPORT' || upper === 'UTILITY'
-                  ? 'SUP'
-                  : null;
-      if (normalizedRole) rawTipByRole.set(normalizedRole, t);
+    ((parsed.laneMatchupTips || []) as RawLaneTip[]).forEach((t) => {
+      const r = normalizeRole(t.role);
+      if (r) rawTipByRole.set(r, t);
     });
 
     const laneMatchupTips = ROLES.map((role) => {
@@ -1203,15 +1357,111 @@ export async function generateMatchCompEarlyAnalysis(params: {
         allyChampion: allyChamp,
         enemyChampion: enemyChamp,
         advantage: adv as 'ally' | 'even' | 'enemy',
-        advantageLabel: String(tip?.advantageLabel || (adv === 'ally' ? '초반 우세' : adv === 'enemy' ? '초반 열세' : '반반 구도')),
-        earlyTip: String(tip?.earlyTip || '초반 웨이브 주도권과 정글 위치에 맞춰 무리 없는 딜교환을 유지하세요.'),
+        advantageLabel: String(
+          tip?.advantageLabel ||
+            (adv === 'ally' ? '초반 우세' : adv === 'enemy' ? '초반 열세' : '반반 구도')
+        ),
+        earlyTip: String(
+          tip?.earlyTip || '초반 웨이브 주도권과 정글 위치에 맞춰 무리 없는 딜교환을 유지하세요.'
+        ),
       };
     });
+
+    const clampDraftScore = (v: unknown, fallback: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(40, Math.min(98, Math.round(n))) : fallback;
+    };
+
+    const execDiff =
+      parsed.executionDifficulty === 'low' ||
+      parsed.executionDifficulty === 'medium' ||
+      parsed.executionDifficulty === 'high'
+        ? parsed.executionDifficulty
+        : 'medium';
+
+    const normalizeStatus = (s: unknown): 'executed' | 'partial' | 'missed' =>
+      s === 'executed' || s === 'partial' || s === 'missed' ? s : 'partial';
+
+    const draftStorySteps = Array.isArray(parsed.draftStorySteps)
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        parsed.draftStorySteps.slice(0, 6).map((st: any, i: number) => ({
+          stepNumber: Number(st.stepNumber || i + 1),
+          phaseLabel: String(st.phaseLabel || `단계 ${i + 1}`),
+          turnTag: String(st.turnTag || `STEP ${i + 1}`),
+          headline: String(st.headline || ''),
+          narrative: String(st.narrative || ''),
+          highlightChampions: Array.isArray(st.highlightChampions)
+            ? st.highlightChampions.map((c: unknown) => String(c)).filter(Boolean)
+            : [],
+          tacticalNote: String(st.tacticalNote || ''),
+          tone: (st.tone === 'ally' || st.tone === 'enemy' ? st.tone : 'neutral') as
+            | 'ally'
+            | 'enemy'
+            | 'neutral',
+        }))
+      : [];
+
+    const mustDoPlays = Array.isArray(parsed.mustDoPlays)
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        parsed.mustDoPlays.slice(0, 4).map((p: any) => ({
+          title: String(p.title || ''),
+          detail: String(p.detail || ''),
+          executionStatus: normalizeStatus(p.executionStatus),
+          actualEvidence: String(p.actualEvidence || ''),
+        }))
+      : [];
+
+    const mustAvoidPlays = Array.isArray(parsed.mustAvoidPlays)
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        parsed.mustAvoidPlays.slice(0, 3).map((p: any) => ({
+          title: String(p.title || ''),
+          detail: String(p.detail || ''),
+          executionStatus: normalizeStatus(p.executionStatus),
+          actualEvidence: String(p.actualEvidence || ''),
+        }))
+      : [];
+
+    const whatIfAlternatives = Array.isArray(parsed.whatIfAlternatives)
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        parsed.whatIfAlternatives
+          .slice(0, 3)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          .map((w: any) => {
+            const role = normalizeRole(w.role) || 'SUP';
+            return {
+              role,
+              originalChampion: String(
+                w.originalChampion || allyByRole.get(role)?.championName || 'Unknown'
+              ),
+              suggestedChampion: String(w.suggestedChampion || 'Nautilus'),
+              reason: String(w.reason || ''),
+              impactSummary: String(w.impactSummary || ''),
+              rosterFitNote: w.rosterFitNote ? String(w.rosterFitNote) : undefined,
+            };
+          })
+      : [];
+
+    const synergyPairs = Array.isArray(parsed.synergyPairs)
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        parsed.synergyPairs.slice(0, 3).map((sp: any) => ({
+          pairLabel: String(sp.pairLabel || ''),
+          champions: Array.isArray(sp.champions)
+            ? sp.champions.map((c: unknown) => String(c)).filter(Boolean)
+            : [],
+          note: String(sp.note || ''),
+        }))
+      : [];
 
     return {
       matchId: match.matchId,
       createdAt: new Date().toISOString(),
-      headline: String(parsed.headline || '5:5 조합 초반 운영 설계'),
+      draftVersion: 2,
+      headline: String(parsed.headline || '5:5 밴픽 & 조합 스토리텔링 분석'),
+      draftVerdictBadge: String(parsed.draftVerdictBadge || '조합 밸런스 분석'),
+      draftScoreAlly: clampDraftScore(parsed.draftScoreAlly, 75),
+      draftScoreEnemy: clampDraftScore(parsed.draftScoreEnemy, 75),
+      executionDifficulty: execDiff,
+      executionDifficultyNote: String(parsed.executionDifficultyNote || ''),
       allyCompIdentity: String(parsed.allyCompIdentity || ''),
       enemyCompIdentity: String(parsed.enemyCompIdentity || ''),
       earlyWinCondition: String(parsed.earlyWinCondition || ''),
@@ -1221,9 +1471,14 @@ export async function generateMatchCompEarlyAnalysis(params: {
       weakSideSurvivalPlan: String(parsed.weakSideSurvivalPlan || ''),
       firstObjectivePlan: String(parsed.firstObjectivePlan || ''),
       earlyDangerWatchouts: Array.isArray(parsed.earlyDangerWatchouts)
-        ? parsed.earlyDangerWatchouts.slice(0, 3).map((s) => String(s))
+        ? parsed.earlyDangerWatchouts.slice(0, 3).map((s: unknown) => String(s))
         : [],
       laneMatchupTips,
+      draftStorySteps,
+      mustDoPlays,
+      mustAvoidPlays,
+      whatIfAlternatives,
+      synergyPairs,
     };
   } catch (err) {
     handleGeminiError(err);
