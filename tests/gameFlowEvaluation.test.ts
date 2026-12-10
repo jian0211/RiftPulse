@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest';
+import { computeTeamGameFlowDiagnosis } from '../src/lib/gameFlowEvaluation.ts';
+import type { AnalyzedMatch } from '../src/types/analytics.ts';
+
+function makeMatch(overrides: Partial<AnalyzedMatch> = {}): AnalyzedMatch {
+  return {
+    matchId: 'KR_1',
+    queueId: 440,
+    queueLabel: '자유랭크 5:5',
+    gameCreation: Date.now(),
+    gameDurationSec: 1800,
+    win: true,
+    ourTeamId: 100,
+    matchedRosterCount: 5,
+    compTag: '한타 조합',
+    players: [
+      {
+        memberKey: 'm1',
+        isSquadMember: true,
+        role: 'TOP',
+        displayName: 'Top',
+        gameName: 'Top',
+        tagLine: 'KR1',
+        championName: 'Gnar',
+        kills: 4,
+        deaths: 2,
+        assists: 6,
+        win: true,
+        csDiff10: 5,
+        csDiff15: 10,
+        goldDiff10: 300,
+        goldDiff15: 600,
+        xpDiff10: 200,
+        xpDiff15: 400,
+        turretPlates: 2,
+        controlWardsBought: 3,
+        wardsPlaced: 12,
+        wardsKilled: 4,
+        visionScore: 35,
+        vspm: 1.2,
+        trinketSwapSec: 600,
+        isolatedDeaths: 1,
+        preObjectiveDeaths: 0,
+        totalDeaths: 2,
+        firstCoreItemName: 'Trinity Force',
+        firstCoreSec: 720,
+        goldHoardMinutes: 1,
+        goldShare: 20,
+        damageShare: 22,
+        tankShare: 25,
+        damagePerGoldRatio: 1.4,
+        killParticipation: 65,
+        valueDeaths: 1,
+        costlyDeaths: 1,
+        effectiveDamageRatio: 55,
+        teamfightSurvivalRate: 70,
+        damageDealtToTurrets: 5000,
+      },
+      {
+        memberKey: 'm2',
+        isSquadMember: true,
+        role: 'SUP',
+        displayName: 'Sup',
+        gameName: 'Sup',
+        tagLine: 'KR1',
+        championName: 'Nautilus',
+        kills: 1,
+        deaths: 3,
+        assists: 12,
+        win: true,
+        csDiff10: 0,
+        csDiff15: 0,
+        goldDiff10: 100,
+        goldDiff15: 200,
+        xpDiff10: 100,
+        xpDiff15: 200,
+        turretPlates: 2,
+        controlWardsBought: 6,
+        wardsPlaced: 28,
+        wardsKilled: 12,
+        visionScore: 60,
+        vspm: 2.0,
+        trinketSwapSec: 540,
+        isolatedDeaths: 0,
+        preObjectiveDeaths: 1,
+        totalDeaths: 3,
+        firstCoreItemName: 'Locket',
+        firstCoreSec: 780,
+        goldHoardMinutes: 0,
+        goldShare: 12,
+        damageShare: 8,
+        tankShare: 30,
+        damagePerGoldRatio: 0.9,
+        killParticipation: 75,
+        valueDeaths: 2,
+        costlyDeaths: 1,
+        effectiveDamageRatio: 40,
+        teamfightSurvivalRate: 65,
+        damageDealtToTurrets: 2000,
+      },
+    ],
+    deathEvents: [
+      {
+        id: 'd1',
+        timestampSec: 400,
+        victimMemberKey: 'm2',
+        victimRole: 'SUP',
+        victimName: 'Sup',
+        championName: 'Nautilus',
+        x: 7000,
+        y: 7000,
+        zoneLabel: '강가',
+        isIsolated: false,
+        nearObjective: false,
+      },
+    ],
+    objectiveWindows: [
+      {
+        timestampSec: 900,
+        objectiveType: 'DRAGON',
+        securedByUs: true,
+        allyWardsPlaced60s: 4,
+        allyWardsCleared60s: 2,
+        enemyWardsPlaced60s: 2,
+        allyNearCount: 4,
+        enemyNearCount: 3,
+        setupPhase: { status: 'advantage', label: '선시야 우세', summary: '우세' },
+        aftermathRating: 'clean_reset',
+      },
+    ],
+    earlySkirmishes: [
+      {
+        timestampSec: 480,
+        locationZone: '바위게',
+        allyParticipants: 3,
+        enemyParticipants: 2,
+        allyRoles: ['TOP', 'JUG', 'MID'],
+        allyMemberKeys: ['m1'],
+        wonSkirmish: true,
+        killsForUs: 2,
+        killsForEnemy: 0,
+      },
+    ],
+    goldTimeline: [{ minute: 15, teamGoldDiff: 1200 }],
+    goldDiff15: 1200,
+    throwPoint: null,
+    missedOpportunities: [],
+    note: '',
+    source: 'riot',
+    ...overrides,
+  };
+}
+
+describe('computeTeamGameFlowDiagnosis', () => {
+  it('handles empty match list gracefully', () => {
+    const res = computeTeamGameFlowDiagnosis([]);
+    expect(res.analyzedCount).toBe(0);
+    expect(res.stages).toHaveLength(0);
+    expect(res.recommendations).toHaveLength(0);
+  });
+
+  it('evaluates all 5 sequential stages as good for strong matches', () => {
+    const res = computeTeamGameFlowDiagnosis([makeMatch()]);
+    expect(res.stages.map((s) => s.id)).toEqual([
+      'early_lane',
+      'vision_control',
+      'objective_setup',
+      'risk_management',
+      'teamfight_closing',
+    ]);
+    expect(res.goodCount).toBe(5);
+    expect(res.weakCount).toBe(0);
+    expect(res.recommendations).toHaveLength(3);
+  });
+
+  it('prioritizes weak stages first in recommendations', () => {
+    const weakVisionAndRiskMatch = makeMatch({
+      win: false,
+      goldDiff15: 400,
+      objectiveWindows: [
+        {
+          timestampSec: 900,
+          objectiveType: 'DRAGON',
+          securedByUs: false,
+          allyWardsPlaced60s: 0,
+          allyWardsCleared60s: 0,
+          enemyWardsPlaced60s: 4,
+          allyNearCount: 2,
+          enemyNearCount: 4,
+          setupPhase: { status: 'blind', label: '블라인드', summary: '시야 없음' },
+          aftermathRating: 'wipe_collapse',
+        },
+      ],
+      throwPoint: {
+        minute: 22,
+        peakLeadGold: 3000,
+        dropGold: 3500,
+        summary: '바론 앞 역전',
+      },
+    });
+    // Increase pre-objective deaths to trigger weak risk_management (> 6)
+    weakVisionAndRiskMatch.players[0].preObjectiveDeaths = 7;
+    weakVisionAndRiskMatch.players[0].isolatedDeaths = 8;
+
+    const res = computeTeamGameFlowDiagnosis([weakVisionAndRiskMatch]);
+    const visionStage = res.stages.find((s) => s.id === 'vision_control');
+    const riskStage = res.stages.find((s) => s.id === 'risk_management');
+    expect(visionStage?.status).toBe('weak');
+    expect(riskStage?.status).toBe('weak');
+
+    // Top recommendations should come from weak stages
+    const recStatuses = res.recommendations.map((r) => r.stageStatus);
+    expect(recStatuses[0]).toBe('weak');
+    expect(recStatuses[1]).toBe('weak');
+  });
+});

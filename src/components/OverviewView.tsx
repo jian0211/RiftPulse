@@ -1,62 +1,44 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Bot,
-  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CircleDot,
   Compass,
+  Layers,
   MessageSquare,
-  Plus,
   RefreshCw,
   Sparkles,
-  Trash2,
   TrendingUp,
   Users,
 } from 'lucide-react';
 import {
   computeTeamCoachingBriefing,
-  DIFFICULTY_LABELS,
   formatSigned,
 } from '../lib/analyticsEngine';
 import { formatKstDateTime } from '../lib/dateFormat';
 import {
-  ActionItem,
+  computeTeamGameFlowDiagnosis,
+  GameFlowStageId,
+  GameFlowStatus,
+} from '../lib/gameFlowEvaluation';
+import {
   AiCoachReport,
   AnalyzedMatch,
-  DifficultyLevel,
-  MetricKey,
   RosterMember,
   TeamCoachingHorizon,
-  TeamVoiceCallPromise,
 } from '../types/analytics';
 import type { MatchTab } from './LatestMatchView';
 
 interface OverviewViewProps {
   matches: AnalyzedMatch[];
   roster: RosterMember[];
-  actions: ActionItem[];
   aiReport: AiCoachReport | null;
   generatingAiReport: boolean;
   onRefreshAiReport: () => Promise<void>;
-  onAddTeamPromise: (promise: {
-    metricKey: MetricKey;
-    difficulty: DifficultyLevel;
-    title: string;
-    currentValue: string;
-    goalValue: string;
-    howToExecute: string;
-  }) => Promise<void>;
-  onCreateCustomAction: (payload: {
-    title: string;
-    targetScope: string;
-    targetName: string;
-    difficulty: DifficultyLevel;
-    goalValue: string;
-    howToExecute: string;
-  }) => Promise<void>;
-  onToggleAction: (actionId: string, nextStatus: 'open' | 'done') => Promise<void>;
-  onDeleteAction: (actionId: string) => Promise<void>;
   onInspectMatch: (matchId: string, tab?: MatchTab) => void;
   onSelectMember: (memberKey: string) => void;
   onGoToSync: () => void;
@@ -74,17 +56,24 @@ function formatMinSec(sec: number): string {
   return `${m}분`;
 }
 
+function flowStatusBadgeClass(status: GameFlowStatus): string {
+  if (status === 'good') return 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]';
+  if (status === 'warn') return 'bg-[#FEF9C3] text-[#A16207] border-[#FDE047]';
+  return 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]';
+}
+
+function flowStatusAccentColor(status: GameFlowStatus): string {
+  if (status === 'good') return 'text-[#3F6212]';
+  if (status === 'warn') return 'text-[#A16207]';
+  return 'text-[#BE123C]';
+}
+
 export const OverviewView: React.FC<OverviewViewProps> = ({
   matches,
   roster,
-  actions,
   aiReport,
   generatingAiReport,
   onRefreshAiReport,
-  onAddTeamPromise,
-  onCreateCustomAction,
-  onToggleAction,
-  onDeleteAction,
   onInspectMatch,
   onSelectMember,
   onGoToSync,
@@ -93,20 +82,37 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onGoToPrinciples,
 }) => {
   const [horizon, setHorizon] = useState<TeamCoachingHorizon>('recent5');
-  const [pinningKey, setPinningKey] = useState<string | null>(null);
   const [expandedCardKeys, setExpandedCardKeys] = useState<Record<string, boolean>>({});
-  const [expandedActionIds, setExpandedActionIds] = useState<Record<string, boolean>>({});
-  const [showCustomForm, setShowCustomForm] = useState(false);
-  const [customTitle, setCustomTitle] = useState('');
-  const [customDifficulty, setCustomDifficulty] = useState<DifficultyLevel>('easy');
-  const [customGoal, setCustomGoal] = useState('');
-  const [customHow, setCustomHow] = useState('');
-  const [savingCustom, setSavingCustom] = useState(false);
+  const [selectedStageId, setSelectedStageId] = useState<GameFlowStageId | null>(null);
+  const [recSource, setRecSource] = useState<'flow' | 'ai'>('flow');
+
+  const sortedMatches = useMemo(
+    () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
+    [matches]
+  );
+  const scopedMatches = useMemo(
+    () => (horizon === 'recent5' ? sortedMatches.slice(0, 5) : sortedMatches),
+    [sortedMatches, horizon]
+  );
 
   const briefing = useMemo(
     () => computeTeamCoachingBriefing(matches, roster, horizon),
     [matches, roster, horizon]
   );
+
+  const flowDiagnosis = useMemo(
+    () => computeTeamGameFlowDiagnosis(scopedMatches, sortedMatches),
+    [scopedMatches, sortedMatches]
+  );
+
+  const activeStage = useMemo(() => {
+    if (flowDiagnosis.stages.length === 0) return null;
+    if (selectedStageId) {
+      const found = flowDiagnosis.stages.find((s) => s.id === selectedStageId);
+      if (found) return found;
+    }
+    return flowDiagnosis.weakestStage || flowDiagnosis.stages[0];
+  }, [flowDiagnosis, selectedStageId]);
 
   const aiTeam = aiReport?.teamBriefing || null;
   const isAiBacked = Boolean(aiTeam?.bannerTitle);
@@ -153,78 +159,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }));
   }, [aiTeam, briefing.growthPoints]);
 
-  const activeVoicePromises: TeamVoiceCallPromise[] = useMemo(() => {
-    if (aiTeam?.voiceCallPromises && aiTeam.voiceCallPromises.length > 0) {
-      return aiTeam.voiceCallPromises.map((v, idx) => ({
-        key: `ai_voice_${idx}`,
-        timingTag: v.timingTag,
-        title: v.title,
-        voiceScript: v.voiceScript,
-        whyNow: v.whyNow,
-        currentValue: `AI 감독 진단 (${aiReport?.matchCount || briefing.analyzedMatchCount}경기)`,
-        goalValue: v.goalValue,
-        metricKey: idx === 0 ? 'objective_vision_60s' : 'lead_conversion_throw',
-        difficulty: v.difficulty,
-      }));
+  const aiVoiceRecommendations = useMemo(() => {
+    if (!aiTeam?.voiceCallPromises || aiTeam.voiceCallPromises.length === 0) {
+      return [];
     }
-    return briefing.voiceCallPromises;
-  }, [aiTeam, aiReport?.matchCount, briefing.analyzedMatchCount, briefing.voiceCallPromises]);
-
-  const teamActions = useMemo(
-    () => actions.filter((a) => a.targetScope === 'TEAM'),
-    [actions]
-  );
-  const completedTeamCount = teamActions.filter((a) => a.status === 'done').length;
-  const pinnedTeamTitles = useMemo(
-    () => new Set(teamActions.map((a) => a.title.trim())),
-    [teamActions]
-  );
+    return aiTeam.voiceCallPromises.map((v, idx) => ({
+      key: `ai_rec_${idx}`,
+      timingTag: v.timingTag,
+      title: v.title,
+      currentVsGoal: `목표 ${v.goalValue}`,
+      voiceScript: v.voiceScript,
+      whyNow: v.whyNow,
+    }));
+  }, [aiTeam]);
 
   const toggleCardDetail = (key: string) => {
     setExpandedCardKeys((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const toggleActionDetail = (id: string) => {
-    setExpandedActionIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const handlePinVoicePromise = async (promise: TeamVoiceCallPromise) => {
-    setPinningKey(promise.key);
-    try {
-      await onAddTeamPromise({
-        metricKey: promise.metricKey,
-        difficulty: promise.difficulty,
-        title: promise.title,
-        currentValue: promise.currentValue,
-        goalValue: promise.goalValue,
-        howToExecute: `${promise.timingTag} · ${promise.voiceScript}`,
-      });
-    } finally {
-      setPinningKey(null);
-    }
-  };
-
-  const handleSubmitCustomTeamPromise = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customTitle.trim()) return;
-    setSavingCustom(true);
-    try {
-      await onCreateCustomAction({
-        title: customTitle.trim(),
-        targetScope: 'TEAM',
-        targetName: '팀 전체',
-        difficulty: customDifficulty,
-        goalValue: customGoal.trim() || '다음 3경기 연속 실행',
-        howToExecute:
-          customHow.trim() || '픽창 및 경기 시작 전 팀 보이스로 함께 확인 후 실행',
-      });
-      setCustomTitle('');
-      setCustomGoal('');
-      setCustomHow('');
-      setShowCustomForm(false);
-    } finally {
-      setSavingCustom(false);
-    }
   };
 
   if (briefing.analyzedMatchCount === 0) {
@@ -267,8 +217,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   );
   const visionBarPct = Math.max(4, Math.min(100, briefing.objectiveVisionRate));
   const effDmgPct = Math.max(4, Math.min(100, briefing.teamEffectiveDmgRatio));
-  const checklistPct =
-    teamActions.length > 0 ? Math.round((completedTeamCount / teamActions.length) * 100) : 0;
 
   return (
     <div className="space-y-6">
@@ -672,6 +620,207 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </aside>
       </section>
 
+      {/* === L1.5: 5-STAGE LOL GAME FLOW DIAGNOSIS === */}
+      {flowDiagnosis.stages.length > 0 && (
+        <section className="rp-card p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-[#E1E5DC]">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#ECFCCB] text-[#4D7C0F] flex items-center justify-center shrink-0 mt-0.5">
+                <Layers className="w-4 h-4" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm sm:text-base font-bold text-[#121A14]">
+                    경기 흐름별 우리 팀 진단
+                  </h3>
+                  <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#F2F4F0] text-[#5A665C] border border-[#E1E5DC]">
+                    {horizon === 'recent5'
+                      ? `최근 ${flowDiagnosis.analyzedCount}경기`
+                      : `전체 ${flowDiagnosis.analyzedCount}경기`}
+                  </span>
+                </div>
+                <p className="text-xs text-[#5A665C] leading-relaxed">
+                  {flowDiagnosis.headline}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold tabular-nums">
+                <span className="px-2 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
+                  잘함 {flowDiagnosis.goodCount}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#FEF9C3] text-[#A16207]">
+                  보통 {flowDiagnosis.warnCount}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C]">
+                  보완 {flowDiagnosis.weakCount}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onGoToPrinciples}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#4D7C0F] hover:text-[#365314] cursor-pointer whitespace-nowrap"
+              >
+                <span>평가 기준</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 5 Sequential Stage Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {flowDiagnosis.stages.map((stage) => {
+              const isSelected = activeStage?.id === stage.id;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() => setSelectedStageId(stage.id)}
+                  className={`text-left rounded-2xl p-3.5 border transition-all flex flex-col justify-between gap-2.5 cursor-pointer ${
+                    isSelected
+                      ? 'bg-white border-[#132118] ring-2 ring-[#84CC16]/35 shadow-sm'
+                      : 'bg-[#F7F8F5] border-[#E1E5DC] hover:bg-white hover:border-[#C8D0BF]'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-mono text-[11px] font-bold text-[#5A665C]">
+                        0{stage.order} · {stage.phaseLabel}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap shrink-0 ${flowStatusBadgeClass(
+                          stage.status
+                        )}`}
+                      >
+                        {stage.status === 'good' ? (
+                          <CheckCircle2 className="w-3 h-3" />
+                        ) : stage.status === 'warn' ? (
+                          <CircleDot className="w-3 h-3" />
+                        ) : (
+                          <AlertTriangle className="w-3 h-3" />
+                        )}
+                        {stage.statusLabel}
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-bold text-[#121A14] leading-snug">
+                      {stage.title}
+                    </h4>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#E1E5DC] space-y-0.5">
+                    <p className="text-[11px] text-[#5A665C] truncate">
+                      {stage.primaryLabel}
+                    </p>
+                    <p
+                      className={`text-lg font-extrabold font-mono tabular-nums tracking-tight leading-tight ${flowStatusAccentColor(
+                        stage.status
+                      )}`}
+                    >
+                      {stage.primaryValue}
+                    </p>
+                    <p className="text-[10px] font-mono tabular-nums text-[#748276] truncate">
+                      기준 {stage.targetLabel}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected Stage Detail Breakdown */}
+          {activeStage && (
+            <div className="rp-card-subtle p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold text-[#3F6212]">
+                      0{activeStage.order}단계 상세
+                    </span>
+                    <span className="text-sm font-bold text-[#121A14]">
+                      {activeStage.title} ({activeStage.phaseLabel})
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${flowStatusBadgeClass(
+                        activeStage.status
+                      )}`}
+                    >
+                      {activeStage.statusLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#2B372E] leading-relaxed">
+                    {activeStage.summary}
+                  </p>
+                </div>
+
+                {latestMatchId && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectMatch(latestMatchId, activeStage.replayTab)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white hover:bg-[#ECFCCB] border border-[#E1E5DC] hover:border-[#BEF264] text-xs font-semibold text-[#121A14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>최근 경기에서 확인</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#4D7C0F]" />
+                  </button>
+                )}
+              </div>
+
+              {/* Sub-Metrics Grid */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {activeStage.subMetrics.map((sub) => (
+                  <div
+                    key={sub.label}
+                    className="bg-white rounded-xl border border-[#E1E5DC] px-3.5 py-2.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-medium text-[#5A665C] truncate">
+                        {sub.label}
+                      </span>
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          sub.met ? 'bg-[#84CC16]' : 'bg-[#E11D48]'
+                        }`}
+                        title={sub.met ? '기준 충족' : '보완 필요'}
+                      />
+                    </div>
+                    <p className="text-sm font-extrabold font-mono tabular-nums text-[#121A14]">
+                      {sub.value}
+                    </p>
+                    <p className="text-[10px] font-mono tabular-nums text-[#748276]">
+                      목표 {sub.target}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Win vs Loss Evidence Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#E1E5DC] text-xs">
+                <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                  <span className="text-[#5A665C]">
+                    승리 판 평균{' '}
+                    <strong className="text-[#3F6212]">{activeStage.winAvgDisplay}</strong>
+                  </span>
+                  <span className="text-[#5A665C]">
+                    패배 판 평균{' '}
+                    <strong className="text-[#BE123C]">{activeStage.lossAvgDisplay}</strong>
+                  </span>
+                </div>
+                {activeStage.metWinRate !== null && activeStage.missWinRate !== null && (
+                  <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-[11px]">
+                    <span className="px-2 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212] font-bold">
+                      기준 충족 시 승률 {activeStage.metWinRate}% ({activeStage.metSample})
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] font-bold">
+                      미달 시 {activeStage.missWinRate}% ({activeStage.missSample})
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* === L1 + L2/L3: CORE STRENGTHS vs WEAKNESSES (Editorial Bento) === */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Strengths */}
@@ -863,265 +1012,156 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
-      {/* === L1 + L2: VOICE-CALL PROMISES + SHARED CHECKLIST === */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Left 7 Cols: Next-Game 3 Voice-Call Promises */}
-        <div className="xl:col-span-7 rp-card p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E1E5DC]">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-[#132118] text-[#84CC16] flex items-center justify-center shrink-0">
-                <MessageSquare className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#121A14]">
-                  다음 판 보이스 콜 약속 3가지
-                </h3>
-                <p className="text-[11px] text-[#5A665C]">인게임 보이스로 바로 외칠 수 있는 실행 문구</p>
-              </div>
+      {/* === L2: GAME-FLOW GROUNDED NEXT-GAME RECOMMENDATIONS (NO CHECKLIST) === */}
+      <section className="rp-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E1E5DC]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#132118] text-[#84CC16] flex items-center justify-center shrink-0">
+              <MessageSquare className="w-4 h-4" />
             </div>
+            <div>
+              <h3 className="text-sm font-bold text-[#121A14]">
+                경기 흐름 기반 다음 판 추천 가이드
+              </h3>
+              <p className="text-[11px] text-[#5A665C]">
+                위 5단계 진단에서 보완 우선순위가 높은 구간을 기준으로 바로 실행할 보이스 콜과 행동을 추천합니다
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {aiVoiceRecommendations.length > 0 && (
+              <div className="flex items-center gap-1 p-1 rounded-full bg-[#F2F4F0] border border-[#E1E5DC]">
+                <button
+                  type="button"
+                  onClick={() => setRecSource('flow')}
+                  className={`px-3 py-1 text-[11px] font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                    recSource === 'flow'
+                      ? 'bg-[#132118] text-[#F7FAF7]'
+                      : 'text-[#5A665C] hover:text-[#121A14]'
+                  }`}
+                >
+                  5단계 흐름 추천
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecSource('ai')}
+                  className={`px-3 py-1 text-[11px] font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                    recSource === 'ai'
+                      ? 'bg-[#132118] text-[#F7FAF7]'
+                      : 'text-[#5A665C] hover:text-[#121A14]'
+                  }`}
+                >
+                  AI 감독 제안
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={onGoToCoach}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A665C] hover:text-[#4D7C0F] cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A665C] hover:text-[#4D7C0F] cursor-pointer whitespace-nowrap"
             >
               <Bot className="w-3.5 h-3.5" />
-              <span>AI 진단 근거</span>
+              <span>AI 감독실</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
 
-          <div className="space-y-3">
-            {activeVoicePromises.map((promise, idx) => {
-              const isPinned = pinnedTeamTitles.has(promise.title.trim());
-              return (
-                <div
-                  key={promise.key}
-                  className="rp-card-subtle p-4 space-y-2.5 hover:border-[#C8D0BF] transition-colors"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="font-mono font-bold text-[#3F6212] bg-[#ECFCCB] px-2 py-0.5 rounded-full text-[11px]">
-                          0{idx + 1}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-[#FEF9C3] text-[#A16207] font-semibold text-[11px]">
-                          {promise.timingTag}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-white border border-[#E1E5DC] text-[#5A665C] font-mono text-[11px]">
-                          목표 {promise.goalValue}
-                        </span>
-                      </div>
-                      <h4 className="text-sm font-bold text-[#121A14] leading-snug">
-                        {promise.title}
-                      </h4>
-                    </div>
+        {recSource === 'ai' && aiVoiceRecommendations.length > 0 ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+            {aiVoiceRecommendations.map((rec, idx) => (
+              <div
+                key={rec.key}
+                className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-mono font-bold text-[#3F6212] bg-[#ECFCCB] px-2 py-0.5 rounded-full text-[11px]">
+                      0{idx + 1}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FEF9C3] text-[#A16207] font-semibold text-[11px]">
+                      {rec.timingTag}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-[#E1E5DC] text-[#5A665C] font-mono text-[11px]">
+                      {rec.currentVsGoal}
+                    </span>
+                  </div>
 
+                  <h4 className="text-sm font-bold text-[#121A14] leading-snug">
+                    {rec.title}
+                  </h4>
+
+                  <div className="bg-white border border-[#E1E5DC] rounded-xl px-3.5 py-2.5 text-xs font-medium text-[#121A14] leading-relaxed">
+                    “{rec.voiceScript}”
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[#5A665C] leading-relaxed pt-2 border-t border-[#E1E5DC]">
+                  {rec.whyNow}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+            {flowDiagnosis.recommendations.map((rec, idx) => (
+              <div
+                key={rec.key}
+                className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-mono font-bold text-[#3F6212] bg-[#ECFCCB] px-2 py-0.5 rounded-full text-[11px]">
+                      TOP {idx + 1}
+                    </span>
                     <button
                       type="button"
-                      disabled={isPinned || pinningKey === promise.key}
-                      onClick={() => handlePinVoicePromise(promise)}
-                      className={`px-3.5 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isPinned
-                          ? 'bg-[#ECFCCB] text-[#3F6212] border border-[#BEF264] cursor-default'
-                          : 'bg-[#132118] hover:bg-[#1B2F22] text-[#F7FAF7]'
-                      }`}
+                      onClick={() => setSelectedStageId(rec.stageId)}
+                      className={`px-2 py-0.5 rounded-full border text-[11px] font-bold cursor-pointer ${flowStatusBadgeClass(
+                        rec.stageStatus
+                      )}`}
                     >
-                      {isPinned
-                        ? '✓ 등록됨'
-                        : pinningKey === promise.key
-                          ? '등록 중...'
-                          : '체크리스트 추가'}
+                      0{rec.stageOrder} {rec.stageTitle} · {rec.stageStatusLabel}
                     </button>
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-[#E1E5DC] text-[#5A665C] text-[11px] font-medium">
+                      {rec.timingTag}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-bold text-[#121A14] leading-snug">
+                      {rec.title}
+                    </h4>
+                    <p className="text-[11px] font-mono tabular-nums text-[#5A665C]">
+                      {rec.currentVsGoal}
+                    </p>
                   </div>
 
                   <div className="bg-white border border-[#E1E5DC] rounded-xl px-3.5 py-2.5 text-xs font-medium text-[#121A14] leading-relaxed">
-                    “{promise.voiceScript}”
+                    “{rec.voiceScript}”
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </div>
 
-        {/* Right 5 Cols: Compact Shared Team Checklist */}
-        <div className="xl:col-span-5 rp-card p-5 sm:p-6 flex flex-col gap-4">
-          <div className="space-y-3 pb-3 border-b border-[#E1E5DC]">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-[#121A14]">
-                  팀 공유 체크리스트
-                </h3>
-                <span className="font-mono text-xs font-bold tabular-nums px-2 py-0.5 rounded-full bg-[#132118] text-[#84CC16]">
-                  {completedTeamCount}/{teamActions.length}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCustomForm((v) => !v)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-full border border-[#C8D0BF] hover:border-[#132118] bg-[#F7F8F5] hover:bg-white text-[#121A14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>직접 추가</span>
-              </button>
-            </div>
-
-            {/* Hatched Progress Bar */}
-            <div className="h-2 w-full rounded-full overflow-hidden rp-hatch-bar border border-[#E1E5DC]">
-              <div
-                className="h-full rounded-full bg-[#84CC16] transition-all duration-300"
-                style={{ width: `${checklistPct}%` }}
-              />
-            </div>
-          </div>
-
-          {showCustomForm && (
-            <form
-              onSubmit={handleSubmitCustomTeamPromise}
-              className="rp-card-subtle p-3.5 space-y-2.5"
-            >
-              <input
-                type="text"
-                value={customTitle}
-                onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder="예: 첫 유충 40초 전 미드·탑 라인 먼저 밀기"
-                className="w-full px-3 py-2 text-xs bg-white border border-[#D5DDD0] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                required
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={customDifficulty}
-                  onChange={(e) => setCustomDifficulty(e.target.value as DifficultyLevel)}
-                  className="px-2.5 py-1.5 text-xs bg-white border border-[#D5DDD0] rounded-xl text-[#121A14] focus:outline-none focus:border-[#4D7C0F]"
-                >
-                  <option value="easy">1단계 · 바로 실행</option>
-                  <option value="medium">2단계 · 습관 교정</option>
-                  <option value="hard">3단계 · 팀 운영</option>
-                </select>
-                <input
-                  type="text"
-                  value={customGoal}
-                  onChange={(e) => setCustomGoal(e.target.value)}
-                  placeholder="목표 (예: 3경기 연속)"
-                  className="px-2.5 py-1.5 text-xs bg-white border border-[#D5DDD0] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                />
-              </div>
-              <input
-                type="text"
-                value={customHow}
-                onChange={(e) => setCustomHow(e.target.value)}
-                placeholder="인게임 보이스 콜 문구 또는 실행 방법"
-                className="w-full px-3 py-1.5 text-xs bg-white border border-[#D5DDD0] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-              />
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowCustomForm(false)}
-                  className="px-3 py-1.5 text-xs font-medium text-[#5A665C] hover:text-[#121A14] cursor-pointer"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingCustom}
-                  className="px-4 py-1.5 text-xs font-bold rounded-full bg-[#132118] hover:bg-[#1B2F22] text-[#F7FAF7] cursor-pointer disabled:opacity-50"
-                >
-                  {savingCustom ? '저장 중...' : '약속 저장'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {teamActions.length === 0 ? (
-            <div className="rp-card-subtle p-6 text-center space-y-1.5">
-              <p className="text-xs font-bold text-[#121A14]">
-                등록된 팀 약속이 없습니다
-              </p>
-              <p className="text-xs text-[#5A665C]">
-                왼쪽 보이스 콜 약속에서 &apos;체크리스트 추가&apos;를 눌러 보세요.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2 overflow-y-auto max-h-[380px] pr-0.5">
-              {teamActions.map((act) => {
-                const done = act.status === 'done';
-                const isExpanded = Boolean(expandedActionIds[act.id]);
-                return (
-                  <div
-                    key={act.id}
-                    className={`rounded-2xl border px-3.5 py-3 space-y-2 transition-colors ${
-                      done
-                        ? 'bg-[#F7F8F5] border-[#E1E5DC] opacity-65'
-                        : 'bg-[#F7F8F5] border-[#E1E5DC] hover:border-[#C8D0BF]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleAction(act.id, done ? 'open' : 'done')}
-                        aria-label={done ? '미완료로 변경' : '완료 표시'}
-                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                          done
-                            ? 'bg-[#84CC16] border-[#84CC16] text-[#121A14]'
-                            : 'bg-white border-[#C8D0BF] hover:border-[#4D7C0F]'
-                        }`}
-                      >
-                        {done && <Check className="w-3 h-3 stroke-[3]" />}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleActionDetail(act.id)}
-                        className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 cursor-pointer"
-                      >
-                        <span
-                          className={`text-xs font-bold truncate ${
-                            done ? 'line-through text-[#5A665C]' : 'text-[#121A14]'
-                          }`}
-                        >
-                          {act.title}
+                <div className="pt-2.5 border-t border-[#E1E5DC] space-y-2">
+                  <p className="text-[11px] text-[#5A665C] leading-relaxed">
+                    {rec.whyNow}
+                  </p>
+                  <ul className="space-y-1 text-xs text-[#2B372E]">
+                    {rec.actionSteps.map((step, sIdx) => (
+                      <li key={sIdx} className="flex items-start gap-1.5 leading-relaxed">
+                        <span className="font-mono text-[10px] font-bold text-[#4D7C0F] shrink-0 mt-0.5">
+                          0{sIdx + 1}
                         </span>
-                        <span className="text-[11px] font-mono tabular-nums text-[#5A665C] shrink-0">
-                          {act.goalValue}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleActionDetail(act.id)}
-                        aria-label="상세 보기"
-                        className="p-0.5 text-[#5A665C] hover:text-[#121A14] shrink-0 cursor-pointer"
-                      >
-                        {isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onDeleteAction(act.id)}
-                        aria-label="삭제"
-                        className="p-0.5 text-[#8A978C] hover:text-[#E11D48] shrink-0 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {isExpanded && (
-                      <div className="pl-7 pt-2 border-t border-[#E1E5DC] space-y-1 text-xs">
-                        <p className="text-[#2B372E] leading-relaxed">{act.howToExecute}</p>
-                        <p className="font-mono tabular-nums text-[11px] text-[#5A665C]">
-                          {DIFFICULTY_LABELS[act.difficulty]}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

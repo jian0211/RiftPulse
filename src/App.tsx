@@ -860,14 +860,9 @@ export default function App() {
               <OverviewView
                 matches={filteredMatches}
                 roster={workspace.team.roster}
-                actions={workspace.actions}
                 aiReport={coachReport}
                 generatingAiReport={generatingCoachReport}
                 onRefreshAiReport={handleRefreshCoachReport}
-                onAddTeamPromise={handleAddTeamPromise}
-                onCreateCustomAction={handleCreateCustomAction}
-                onToggleAction={handleToggleAction}
-                onDeleteAction={handleDeleteAction}
                 onInspectMatch={(matchId, tab = 'flow') => {
                   setSelectedMatchId(matchId);
                   setReplayInitialTab(tab);
