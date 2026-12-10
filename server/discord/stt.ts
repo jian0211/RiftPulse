@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { getDiscordAiApiKey as readDiscordAiApiKey, getSttModels } from '../config/env.ts';
 import type { AudioSegmentInput, SttProvider, TranscribedSegment } from './types.ts';
 import {
   createSilence16kMono,
@@ -6,17 +7,6 @@ import {
   pcm16kMonoDurationMs,
   wipeAudioBuffer,
 } from './wavUtils.ts';
-
-/**
- * Free-tier capable Google AI Studio models for speech-to-text, in priority order.
- * - gemini-3.5-transcribe: Dedicated STT model (Free Tier eligible)
- * - gemini-3.8-flash / gemini-3.5-flash-lite: Multimodal fallback (Free Tier eligible)
- */
-const STT_MODELS = [
-  'gemini-3.5-transcribe',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-] as const;
 
 const LOL_KOREAN_GLOSSARY = [
   '노플', '노텔', '노궁', '노스펠', '점멸', '텔', '텔포', '귀환', '집',
@@ -28,7 +18,7 @@ const LOL_KOREAN_GLOSSARY = [
 ].join(', ');
 
 export function getDiscordAiApiKey(): string | null {
-  return process.env.DISCORD_AI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || null;
+  return readDiscordAiApiKey();
 }
 
 export function getDiscordGeminiClient(): GoogleGenAI {
@@ -214,7 +204,7 @@ export class GeminiBatchSttProvider implements SttProvider {
   ): Promise<Array<{ index: number; text: string }>> {
     let lastErr: unknown;
 
-    for (const model of STT_MODELS) {
+    for (const model of getSttModels()) {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const response = await ai.models.generateContent({

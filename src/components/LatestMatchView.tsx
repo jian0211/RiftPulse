@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import {
   Activity,
   ArrowUpRight,
@@ -104,7 +105,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   matches,
   roster,
   actions,
-  ddragonVersion = '16.2.1',
+  ddragonVersion = DEFAULT_DDRAGON_VERSION,
   selectedMatchId,
   initialTab = 'flow',
   onSelectMatch,

@@ -10,6 +10,7 @@ import {
   RosterMember,
   TeamInfo,
 } from '../types/analytics';
+import { DEFAULT_DDRAGON_VERSION } from './constants';
 
 export const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
 
@@ -194,7 +195,7 @@ export const api = {
         enemies: match?.enemies || [],
         bans: match?.bans || [],
         analysis: snap.compAnalyses[matchId] || null,
-        ddragonVersion: snap.ddragonVersion || '16.2.1',
+        ddragonVersion: snap.ddragonVersion || DEFAULT_DDRAGON_VERSION,
       };
     }
     return request<{

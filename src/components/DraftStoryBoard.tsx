@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import {
   CartesianGrid,
   Line,
@@ -155,7 +156,7 @@ function buildFallbackStorySteps(
 
 export const DraftStoryBoard: React.FC<DraftStoryBoardProps> = ({
   match,
-  ddragonVersion = '16.2.1',
+  ddragonVersion = DEFAULT_DDRAGON_VERSION,
 }) => {
   const [analysis, setAnalysis] = useState<MatchCompEarlyAnalysis | null>(null);
   const [resolvedEnemies, setResolvedEnemies] = useState<EnemyPlayerSlot[]>(

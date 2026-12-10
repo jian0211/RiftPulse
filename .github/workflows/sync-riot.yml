@@ -20,9 +20,7 @@ on:
         default: '25'
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: 'riot-sync'
@@ -31,6 +29,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       db_changed: ${{ steps.commit.outputs.db_changed }}
     steps:
@@ -41,6 +41,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
       - name: Verify RIOT_API_KEY secret
         env:
@@ -51,8 +52,8 @@ jobs:
             exit 1
           fi
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+      - name: Install dependencies (locked)
+        run: npm ci
 
       - name: Sync latest matches from Riot API
         env:
@@ -65,13 +66,13 @@ jobs:
       - name: Commit updated SQLite database
         id: commit
         run: |
-          if git diff --quiet data/; then
+          if git diff --quiet data/riftpulse.db; then
             echo "No database changes detected."
             echo "db_changed=false" >> "$GITHUB_OUTPUT"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add data/
+            git add data/riftpulse.db
             git commit -m "chore: sync latest Riot matches"
             git pull --rebase origin main
             git push

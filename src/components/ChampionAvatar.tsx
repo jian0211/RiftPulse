@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 
 interface ChampionAvatarProps {
   championName: string;
@@ -44,7 +45,7 @@ const TONE_BORDER: Record<'ally' | 'enemy' | 'neutral', string> = {
 
 export const ChampionAvatar: React.FC<ChampionAvatarProps> = ({
   championName,
-  ddragonVersion = '16.2.1',
+  ddragonVersion = DEFAULT_DDRAGON_VERSION,
   size = 'md',
   tone = 'neutral',
   className = '',

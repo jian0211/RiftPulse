@@ -9,4 +9,5 @@ coverage/
 public/snapshot.json
 data/*.local.db*
 data/discord-comms.local.db*
-
+data/*.db-wal
+data/*.db-shm

@@ -14,6 +14,7 @@ import {
   MapWardPin,
   ObjectiveVisionWindow,
 } from '../types/analytics';
+import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import { normalizeDdragonChampionId } from './ChampionAvatar';
 
 // Official Riot Match-V5 Summoner's Rift coordinate domain (1:1 parity with Data Dragon map11.png)
@@ -101,7 +102,7 @@ function toneHex(tone?: 'lime' | 'warn' | 'danger'): string {
 }
 
 export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
-  ddragonVersion = '16.2.1',
+  ddragonVersion = DEFAULT_DDRAGON_VERSION,
   focusTarget = null,
   deathEvents = [],
   objectiveWindows = [],

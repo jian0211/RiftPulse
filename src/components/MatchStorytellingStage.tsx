@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import {
   Area,
   AreaChart,
@@ -119,7 +120,7 @@ function buildFallbackSnapshots(
 
 export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   match,
-  ddragonVersion = '16.2.1',
+  ddragonVersion = DEFAULT_DDRAGON_VERSION,
   onMatchUpgraded,
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);

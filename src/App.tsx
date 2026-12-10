@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Crosshair,
@@ -12,12 +12,31 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { AnalysisPrinciplesView } from './components/AnalysisPrinciplesView';
-import { IndividualView } from './components/IndividualView';
-import { LatestMatchView, MatchTab } from './components/LatestMatchView';
-import { OverviewView } from './components/OverviewView';
-import { TeamRosterView } from './components/TeamRosterView';
-import { TrendsAndCoachView } from './components/TrendsAndCoachView';
+import type { MatchTab } from './components/LatestMatchView';
+
+const AnalysisPrinciplesView = lazy(() =>
+  import('./components/AnalysisPrinciplesView').then((m) => ({
+    default: m.AnalysisPrinciplesView,
+  }))
+);
+const IndividualView = lazy(() =>
+  import('./components/IndividualView').then((m) => ({ default: m.IndividualView }))
+);
+const LatestMatchView = lazy(() =>
+  import('./components/LatestMatchView').then((m) => ({ default: m.LatestMatchView }))
+);
+const OverviewView = lazy(() =>
+  import('./components/OverviewView').then((m) => ({ default: m.OverviewView }))
+);
+const TeamRosterView = lazy(() =>
+  import('./components/TeamRosterView').then((m) => ({ default: m.TeamRosterView }))
+);
+const TrendsAndCoachView = lazy(() =>
+  import('./components/TrendsAndCoachView').then((m) => ({ default: m.TrendsAndCoachView }))
+);
+
+const GITHUB_REPO = import.meta.env.VITE_GITHUB_REPO || 'jian0211/RiftPulse';
+const GITHUB_SYNC_WORKFLOW_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/sync-riot.yml`;
 import {
   api,
   ApiError,
@@ -92,6 +111,18 @@ function findMemberByUrlParam(
   );
 }
 
+function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'> {
+  if (
+    rawView === 'replay' ||
+    rawView === 'trends' ||
+    rawView === 'principles' ||
+    rawView === 'roster'
+  ) {
+    return rawView;
+  }
+  return 'overview';
+}
+
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceBundle | null>(null);
   const [loading, setLoading] = useState(true);
@@ -115,18 +146,6 @@ export default function App() {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
   };
-
-function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'> {
-  if (
-    rawView === 'replay' ||
-    rawView === 'trends' ||
-    rawView === 'principles' ||
-    rawView === 'roster'
-  ) {
-    return rawView;
-  }
-  return 'overview';
-}
 
   const syncUrlToState = useCallback(
     (target: { view?: NavView; memberKey?: string | null }) => {
@@ -705,7 +724,7 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
                 <span>새로고침</span>
               </button>
               <a
-                href="https://github.com/jian0211/RiftPulse/actions/workflows/sync-riot.yml"
+                href={GITHUB_SYNC_WORKFLOW_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="GitHub Actions에서 Riot API 최신 경기 동기화를 수동 실행합니다 (Run workflow)."
@@ -830,122 +849,130 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
             )}
           </div>
 
-          {activeView === 'overview' && (
-            <OverviewView
-              matches={filteredMatches}
-              roster={workspace.team.roster}
-              actions={workspace.actions}
-              aiReport={coachReport}
-              generatingAiReport={generatingCoachReport}
-              onRefreshAiReport={handleRefreshCoachReport}
-              onAddTeamPromise={handleAddTeamPromise}
-              onCreateCustomAction={handleCreateCustomAction}
-              onToggleAction={handleToggleAction}
-              onDeleteAction={handleDeleteAction}
-              onInspectMatch={(matchId, tab = 'flow') => {
-                setSelectedMatchId(matchId);
-                setReplayInitialTab(tab);
-                navigateToTeamView('replay');
-              }}
-              onSelectMember={(mk) => navigateToMember(mk)}
-              onGoToSync={() => navigateToTeamView('roster')}
-              onGoToCoach={() => {
-                setTrendsSubTab('coach');
-                navigateToTeamView('trends');
-              }}
-              onGoToTrends={() => {
-                setTrendsSubTab('trends');
-                navigateToTeamView('trends');
-              }}
-              onGoToPrinciples={() => navigateToTeamView('principles')}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="rp-card py-20 text-center text-xs font-medium text-[#5A665C]">
+                화면을 불러오는 중...
+              </div>
+            }
+          >
+            {activeView === 'overview' && (
+              <OverviewView
+                matches={filteredMatches}
+                roster={workspace.team.roster}
+                actions={workspace.actions}
+                aiReport={coachReport}
+                generatingAiReport={generatingCoachReport}
+                onRefreshAiReport={handleRefreshCoachReport}
+                onAddTeamPromise={handleAddTeamPromise}
+                onCreateCustomAction={handleCreateCustomAction}
+                onToggleAction={handleToggleAction}
+                onDeleteAction={handleDeleteAction}
+                onInspectMatch={(matchId, tab = 'flow') => {
+                  setSelectedMatchId(matchId);
+                  setReplayInitialTab(tab);
+                  navigateToTeamView('replay');
+                }}
+                onSelectMember={(mk) => navigateToMember(mk)}
+                onGoToSync={() => navigateToTeamView('roster')}
+                onGoToCoach={() => {
+                  setTrendsSubTab('coach');
+                  navigateToTeamView('trends');
+                }}
+                onGoToTrends={() => {
+                  setTrendsSubTab('trends');
+                  navigateToTeamView('trends');
+                }}
+                onGoToPrinciples={() => navigateToTeamView('principles')}
+              />
+            )}
 
-          {activeView === 'replay' && (
-            <LatestMatchView
-              matches={filteredMatches}
-              roster={workspace.team.roster}
-              actions={workspace.actions}
-              ddragonVersion={workspace.team.ddragonVersion}
-              selectedMatchId={selectedMatchId}
-              initialTab={replayInitialTab}
-              onSelectMatch={setSelectedMatchId}
-              onSelectMember={(mk) => navigateToMember(mk)}
-              onAddTeamPromise={handleAddTeamPromise}
-              onSaveNote={handleSaveMatchNote}
-              onMatchUpgraded={(upgraded) => {
-                setWorkspace((prev) => {
-                  if (!prev) return prev;
-                  return {
-                    ...prev,
-                    matches: prev.matches.map((m) =>
-                      m.matchId === upgraded.matchId ? upgraded : m
-                    ),
-                  };
-                });
-              }}
-              onGoToSync={() => navigateToTeamView('roster')}
-            />
-          )}
+            {activeView === 'replay' && (
+              <LatestMatchView
+                matches={filteredMatches}
+                roster={workspace.team.roster}
+                actions={workspace.actions}
+                ddragonVersion={workspace.team.ddragonVersion}
+                selectedMatchId={selectedMatchId}
+                initialTab={replayInitialTab}
+                onSelectMatch={setSelectedMatchId}
+                onSelectMember={(mk) => navigateToMember(mk)}
+                onAddTeamPromise={handleAddTeamPromise}
+                onSaveNote={handleSaveMatchNote}
+                onMatchUpgraded={(upgraded) => {
+                  setWorkspace((prev) => {
+                    if (!prev) return prev;
+                    return {
+                      ...prev,
+                      matches: prev.matches.map((m) =>
+                        m.matchId === upgraded.matchId ? upgraded : m
+                      ),
+                    };
+                  });
+                }}
+                onGoToSync={() => navigateToTeamView('roster')}
+              />
+            )}
 
-          {activeView === 'trends' && (
-            <TrendsAndCoachView
-              summary={summary}
-              matches={filteredMatches}
-              roster={workspace.team.roster}
-              actions={workspace.actions}
-              syncing={syncing}
-              syncError={syncError}
-              externalReport={coachReport}
-              initialSubTab={trendsSubTab}
-              onReportUpdated={setCoachReport}
-              onAccumulateMatches={handleAccumulateMatches}
-              onAddCoachAction={handleAddCoachAction}
-              onSelectMember={(mk) => navigateToMember(mk)}
-            />
-          )}
+            {activeView === 'trends' && (
+              <TrendsAndCoachView
+                summary={summary}
+                matches={filteredMatches}
+                roster={workspace.team.roster}
+                actions={workspace.actions}
+                syncing={syncing}
+                syncError={syncError}
+                externalReport={coachReport}
+                initialSubTab={trendsSubTab}
+                onReportUpdated={setCoachReport}
+                onAccumulateMatches={handleAccumulateMatches}
+                onAddCoachAction={handleAddCoachAction}
+                onSelectMember={(mk) => navigateToMember(mk)}
+              />
+            )}
 
-          {activeView === 'principles' && (
-            <AnalysisPrinciplesView
-              matches={filteredMatches}
-              onGoToLatestMatch={() => navigateToTeamView('replay')}
-            />
-          )}
+            {activeView === 'principles' && (
+              <AnalysisPrinciplesView
+                matches={filteredMatches}
+                onGoToLatestMatch={() => navigateToTeamView('replay')}
+              />
+            )}
 
-          {activeView === 'individual' && (
-            <IndividualView
-              summary={summary}
-              matches={filteredMatches}
-              roster={workspace.team.roster}
-              actions={workspace.actions}
-              ddragonVersion={workspace.team.ddragonVersion}
-              selectedMemberKey={selectedMemberKey}
-              aiReport={coachReport}
-              generatingAiReport={generatingCoachReport}
-              onRefreshAiReport={handleRefreshCoachReport}
-              onSelectMember={(mk) => navigateToMember(mk)}
-              onCopyMemberLink={handleCopyMemberLink}
-              onAddPersonalMission={handleAddPersonalMission}
-              onToggleAction={handleToggleAction}
-              onDeleteAction={handleDeleteAction}
-              onInspectMatch={(matchId) => {
-                setSelectedMatchId(matchId);
-                navigateToTeamView('replay');
-              }}
-            />
-          )}
+            {activeView === 'individual' && (
+              <IndividualView
+                summary={summary}
+                matches={filteredMatches}
+                roster={workspace.team.roster}
+                actions={workspace.actions}
+                ddragonVersion={workspace.team.ddragonVersion}
+                selectedMemberKey={selectedMemberKey}
+                aiReport={coachReport}
+                generatingAiReport={generatingCoachReport}
+                onRefreshAiReport={handleRefreshCoachReport}
+                onSelectMember={(mk) => navigateToMember(mk)}
+                onCopyMemberLink={handleCopyMemberLink}
+                onAddPersonalMission={handleAddPersonalMission}
+                onToggleAction={handleToggleAction}
+                onDeleteAction={handleDeleteAction}
+                onInspectMatch={(matchId) => {
+                  setSelectedMatchId(matchId);
+                  navigateToTeamView('replay');
+                }}
+              />
+            )}
 
-          {activeView === 'roster' && (
-            <TeamRosterView
-              team={workspace.team}
-              summary={summary}
-              onSaveRoster={handleSaveRoster}
-              onSyncRiot={handleSyncRiot}
-              syncing={syncing}
-              syncError={syncError}
-              syncSuccessMsg={syncSuccessMsg}
-            />
-          )}
+            {activeView === 'roster' && (
+              <TeamRosterView
+                team={workspace.team}
+                summary={summary}
+                onSaveRoster={handleSaveRoster}
+                onSyncRiot={handleSyncRiot}
+                syncing={syncing}
+                syncError={syncError}
+                syncSuccessMsg={syncSuccessMsg}
+              />
+            )}
+          </Suspense>
         </main>
 
         {/* Bottom Breadcrumb & Match Status Footer */}

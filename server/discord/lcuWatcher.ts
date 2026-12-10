@@ -2,6 +2,7 @@ import fs from 'fs';
 import https from 'https';
 import os from 'os';
 import path from 'path';
+import { getLcuLockfilePath } from '../config/env.ts';
 
 export type LcuGameflowPhase =
   | 'None'
@@ -22,7 +23,7 @@ export type LcuGameflowPhase =
 
 export type LcuChatCommandType = 'start' | 'stop' | 'review';
 
-interface LockfileCredentials {
+export interface LockfileCredentials {
   processName: string;
   pid: number;
   port: number;
@@ -56,12 +57,19 @@ export interface LcuWatcherCallbacks {
   onConnectionChange?: (connected: boolean) => void;
 }
 
-const POLL_INTERVAL_MS = 3500;
+export interface LcuWatcherDeps {
+  readLockfile?: () => LockfileCredentials | null;
+  getJson?: <T>(creds: LockfileCredentials, endpoint: string) => Promise<T | null>;
+  pollIntervalMs?: number;
+}
+
+const DEFAULT_POLL_INTERVAL_MS = 3500;
+const MAX_LCU_RESPONSE_BYTES = 1024 * 1024; // 1MB cap on local LCU JSON payloads
 const END_PHASES = new Set<string>(['PreEndOfGame', 'EndOfGame', 'WaitingForStats']);
 
 function getCandidateLockfilePaths(): string[] {
   const candidates: string[] = [];
-  const envPath = process.env.LCU_LOCKFILE_PATH?.trim();
+  const envPath = getLcuLockfilePath();
   if (envPath) {
     candidates.push(envPath);
   }
@@ -83,7 +91,7 @@ function getCandidateLockfilePaths(): string[] {
   return candidates.filter(Boolean);
 }
 
-function readLockfile(): LockfileCredentials | null {
+function defaultReadLockfile(): LockfileCredentials | null {
   for (const filePath of getCandidateLockfilePaths()) {
     try {
       if (!fs.existsSync(filePath)) continue;
@@ -109,7 +117,7 @@ function readLockfile(): LockfileCredentials | null {
 /**
  * Strictly local (127.0.0.1) Read-Only GET request against the League Client Update (LCU) API.
  */
-function lcuGetJson<T>(creds: LockfileCredentials, endpoint: string): Promise<T | null> {
+function defaultLcuGetJson<T>(creds: LockfileCredentials, endpoint: string): Promise<T | null> {
   return new Promise((resolve) => {
     const auth = Buffer.from(`riot:${creds.password}`).toString('base64');
     const req = https.request(
@@ -132,8 +140,20 @@ function lcuGetJson<T>(creds: LockfileCredentials, endpoint: string): Promise<T 
           return;
         }
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        let totalBytes = 0;
+        let overflowed = false;
+        res.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_LCU_RESPONSE_BYTES) {
+            overflowed = true;
+            req.destroy();
+            resolve(null);
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('end', () => {
+          if (overflowed) return;
           try {
             const text = Buffer.concat(chunks).toString('utf8');
             resolve(JSON.parse(text) as T);
@@ -171,10 +191,15 @@ function parseLcuChatCommand(body: string): LcuChatCommandType | null {
  * Watches the local League of Legends Client (LCU) in Read-Only mode:
  * 1. Detects gameflow phase transitions (InProgress -> auto start, EndOfGame -> auto stop & review)
  * 2. Detects quick chat commands (!시작, !종료, !회고) typed in LoL Lobby / Party / Champ Select chat
+ * Uses a strict re-entrancy guard (isPolling) so slow callbacks never overlap across timer ticks.
  */
 export class LocalLcuWatcher {
   private readonly callbacks: LcuWatcherCallbacks;
+  private readonly readLockfileFn: () => LockfileCredentials | null;
+  private readonly getJsonFn: <T>(creds: LockfileCredentials, endpoint: string) => Promise<T | null>;
+  private readonly pollIntervalMs: number;
   private timer: NodeJS.Timeout | null = null;
+  private isPolling = false;
   private connected = false;
   private lastPhase: LcuGameflowPhase | null = null;
   private wasInProgress = false;
@@ -183,8 +208,11 @@ export class LocalLcuWatcher {
   private localUserPid: string | null = null;
   private localSummonerId: number | null = null;
 
-  constructor(callbacks: LcuWatcherCallbacks) {
+  constructor(callbacks: LcuWatcherCallbacks, deps: LcuWatcherDeps = {}) {
     this.callbacks = callbacks;
+    this.readLockfileFn = deps.readLockfile ?? defaultReadLockfile;
+    this.getJsonFn = deps.getJson ?? defaultLcuGetJson;
+    this.pollIntervalMs = deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   }
 
   isConnected(): boolean {
@@ -199,7 +227,8 @@ export class LocalLcuWatcher {
     if (this.timer) return;
     this.timer = setInterval(() => {
       void this.poll();
-    }, POLL_INTERVAL_MS);
+    }, this.pollIntervalMs);
+    this.timer.unref?.();
     void this.poll();
   }
 
@@ -223,54 +252,63 @@ export class LocalLcuWatcher {
     }
   }
 
-  private async poll(): Promise<void> {
-    const creds = readLockfile();
-    if (!creds) {
-      this.setConnected(false);
-      return;
-    }
-
-    const phase = await lcuGetJson<LcuGameflowPhase>(creds, '/lol-gameflow/v1/gameflow-phase');
-    if (typeof phase !== 'string') {
-      this.setConnected(false);
-      return;
-    }
-
-    this.setConnected(true);
-
-    // 1. Detect game start / end transitions
-    if (phase !== this.lastPhase) {
-      const prev = this.lastPhase;
-      this.lastPhase = phase;
-
-      if (phase === 'InProgress' && !this.wasInProgress) {
-        this.wasInProgress = true;
-        try {
-          await this.callbacks.onGameStart();
-        } catch (err) {
-          console.error('[LCU Watcher] onGameStart 오류:', err);
-        }
-      } else if (END_PHASES.has(phase) && (this.wasInProgress || prev === 'InProgress')) {
-        this.wasInProgress = false;
-        try {
-          await this.callbacks.onGameEnd();
-        } catch (err) {
-          console.error('[LCU Watcher] onGameEnd 오류:', err);
-        }
-      } else if (phase === 'None' || phase === 'Lobby') {
-        this.wasInProgress = false;
+  async poll(): Promise<void> {
+    if (this.isPolling) return;
+    this.isPolling = true;
+    try {
+      const creds = this.readLockfileFn();
+      if (!creds) {
+        this.setConnected(false);
+        return;
       }
-    }
 
-    // 2. Poll LoL Client Lobby / Party / ChampSelect chat for quick commands (Read-Only, local player only)
-    await this.pollClientChatCommands(creds);
+      const phase = await this.getJsonFn<LcuGameflowPhase>(
+        creds,
+        '/lol-gameflow/v1/gameflow-phase'
+      );
+      if (typeof phase !== 'string') {
+        this.setConnected(false);
+        return;
+      }
+
+      this.setConnected(true);
+
+      // 1. Detect game start / end transitions
+      if (phase !== this.lastPhase) {
+        const prev = this.lastPhase;
+        this.lastPhase = phase;
+
+        if (phase === 'InProgress' && !this.wasInProgress) {
+          this.wasInProgress = true;
+          try {
+            await this.callbacks.onGameStart();
+          } catch (err) {
+            console.error('[LCU Watcher] onGameStart 오류:', err);
+          }
+        } else if (END_PHASES.has(phase) && (this.wasInProgress || prev === 'InProgress')) {
+          this.wasInProgress = false;
+          try {
+            await this.callbacks.onGameEnd();
+          } catch (err) {
+            console.error('[LCU Watcher] onGameEnd 오류:', err);
+          }
+        } else if (phase === 'None' || phase === 'Lobby') {
+          this.wasInProgress = false;
+        }
+      }
+
+      // 2. Poll LoL Client Lobby / Party / ChampSelect chat for quick commands (Read-Only, local player only)
+      await this.pollClientChatCommands(creds);
+    } finally {
+      this.isPolling = false;
+    }
   }
 
   private async ensureLocalChatIdentity(creds: LockfileCredentials): Promise<boolean> {
     if (this.localUserPid || this.localSummonerId !== null) {
       return true;
     }
-    const me = await lcuGetJson<LcuChatMe>(creds, '/lol-chat/v1/me');
+    const me = await this.getJsonFn<LcuChatMe>(creds, '/lol-chat/v1/me');
     if (!me) return false;
     if (typeof me.pid === 'string' && me.pid.trim()) {
       this.localUserPid = me.pid.trim();
@@ -296,7 +334,10 @@ export class LocalLcuWatcher {
     const hasIdentity = await this.ensureLocalChatIdentity(creds);
     if (!hasIdentity) return;
 
-    const conversations = await lcuGetJson<LcuConversation[]>(creds, '/lol-chat/v1/conversations');
+    const conversations = await this.getJsonFn<LcuConversation[]>(
+      creds,
+      '/lol-chat/v1/conversations'
+    );
     if (!Array.isArray(conversations) || conversations.length === 0) return;
 
     const targetConvs = conversations.filter((c) =>
@@ -304,7 +345,7 @@ export class LocalLcuWatcher {
     );
 
     for (const conv of targetConvs) {
-      const messages = await lcuGetJson<LcuChatMessage[]>(
+      const messages = await this.getJsonFn<LcuChatMessage[]>(
         creds,
         `/lol-chat/v1/conversations/${encodeURIComponent(conv.id)}/messages`
       );

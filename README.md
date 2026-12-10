@@ -1,59 +1,105 @@
 # RiftPulse
 
-5인 팀 및 개인 성장을 위한 Riot API 기반 리그 오브 레전드 정밀 분석 대시보드입니다.
+고정 스쿼드(6인 로스터 · 3인+ 자유랭크)를 위한 **Riot Match-V5 정밀 분석 대시보드 · AI 감독 · 디스코드 3분 보이스 회고** 도구입니다.
 
-## 라이브 대시보드 (GitHub Pages)
+- **라이브 대시보드**: https://jian0211.github.io/RiftPulse/
 
-- **대시보드 바로가기**: https://jian0211.github.io/RiftPulse/
-- 저장소의 `data/riftpulse.db` 데이터를 정적 스냅샷으로 빌드해 별도 서버 없이 GitHub Pages에서 바로 확인할 수 있습니다.
+---
 
-## Riot 전적 자동·수동 동기화 (GitHub Actions)
+## 실행 모드별 지원 기능
 
-1. GitHub 저장소의 **Settings → Secrets and variables → Actions → New repository secret**에서 아래 시크릿을 등록합니다.
-   - Name: `RIOT_API_KEY`
-   - Secret: Riot Developer Portal에서 발급받은 API 키
-2. **자동 동기화**: [`.github/workflows/sync-riot.yml`](.github/workflows/sync-riot.yml)이 6시간마다(한국시간 03:00, 09:00, 15:00, 21:00) 최신 자유랭크 경기를 가져와 `data/riftpulse.db`를 갱신하고 GitHub Pages를 자동 재배포합니다.
-3. **수동 동기화**: 게임 직후 바로 갱신하고 싶다면 대시보드 우측 상단의 **`Riot 동기화 (Actions)`** 버튼(또는 GitHub Actions의 `Sync Riot Matches & Update Pages` → `Run workflow`)을 실행한 뒤, 약 1분 후 **`스냅샷 새로고침`** 버튼을 누르면 최신 경기가 반영됩니다.
+| 기능 | GitHub Pages (정적) | 로컬 실행 (`npm run dev`) | 봇 단독 (`npm run bot`) |
+|---|:---:|:---:|:---:|
+| 대시보드 · 경기 리플레이 · 개인 성장 · 저장된 AI 리포트 조회 | ✅ | ✅ | — |
+| 실시간 AI 감독 채팅 · 새 리포트/심층 복기 생성 | ❌ | ✅ | — |
+| 즉시 Riot 전적 동기화 · 로스터/메모/과제 수정 | ❌ *(Actions 대체)* | ✅ | — |
+| 디스코드 3분 보이스 회고 · 롤 클라이언트(LCU) 자동 녹음 | ❌ | ✅ | ✅ |
 
-> 참고: Riot Development API Key는 24시간마다 만료되므로 만료 시 GitHub Secrets의 `RIOT_API_KEY`를 갱신해 주세요.
+---
 
-## 로컬 실행
+## 아키텍처 요약
+
+```mermaid
+flowchart LR
+  subgraph Public["자동 전적 파이프라인 (GitHub Actions · 6시간 주기)"]
+    Riot["Riot Match-V5 / Timeline"] -->|sync-riot| MainDB[("data/riftpulse.db")]
+    MainDB -->|export-snapshot| Pages["GitHub Pages"]
+  end
+
+  subgraph Local["로컬 실행 (127.0.0.1:3000)"]
+    Web["웹 대시보드 + AI 감독"] <--> MainDB
+    LoL["롤 클라이언트 (LCU)"] --> Bot["Discord 봇 + 보이스 녹음"]
+    Bot -->|Gemini STT| LocalDB[("data/discord-comms.local.db<br/>(로컬 전용 · Git 제외)")]
+    LocalDB & MainDB --> Review["3분 보이스 회고 카드"]
+  end
+```
+
+---
+
+## 빠른 시작 (로컬 실행)
+
+**사전 요구사항**: Node.js 22+
 
 ```bash
-npm install --legacy-peer-deps
+npm ci
 cp .env.example .env
-# .env에 RIOT_API_KEY 설정 후 실행
+# .env에 필요한 API 키 설정 후 실행
 npm run dev
 ```
 
-## 스크립트
+- 기본 접속 주소는 `http://127.0.0.1:3000`입니다. (외부/LAN 노출이 필요할 때만 `.env`에 `HOST=0.0.0.0` 설정)
+- `.env`에 `DISCORD_BOT_TOKEN`이 있으면 웹 대시보드, 디스코드 봇, LCU 감지가 함께 실행됩니다.
+
+---
+
+## 주요 스크립트
 
 ```bash
-npm run sync:riot    # Riot API에서 최신 경기 동기화 (로컬 .env의 RIOT_API_KEY 사용)
-npm run build:pages  # 정적 스냅샷 추출 + GitHub Pages용 빌드
+npm run dev          # 로컬 웹 대시보드 (+ DISCORD_BOT_TOKEN 설정 시 봇 동시 실행)
+npm run bot          # 디스코드 보이스 봇만 단독 실행
+npm run sync:riot    # Riot API에서 최신 자유랭크 경기 동기화
+npm run build:pages  # 정적 스냅샷 추출(PUUID·비공개 데이터 제외) + GitHub Pages 빌드
+npm run lint         # TypeScript 타입 검사
+npm test             # Vitest 단위 테스트 실행
 ```
 
-## 디스코드 커뮤니케이션 AI 봇 (3분 보이스 회고)
+---
 
-게임 중 디스코드 음성 채널에서 팀원별 콜을 무음으로 기록하고, 게임 종료 시 **보이스 대화 × Riot 매치 타임라인**을 교차 분석해 친근한 팀 메이트 코치 톤으로 3분 회고 카드를 올려줍니다.
+## 환경 변수 (`.env`)
 
-### 1. 환경 변수 설정 (`.env`)
-- `DISCORD_BOT_TOKEN`: Discord Developer Portal에서 발급한 봇 토큰 (권한: `Send Messages`, `Embed Links`, `Connect`, `Speak` + `applications.commands` / `!시작` 채팅 단축키 사용 시 Bot 설정에서 `Message Content Intent` 켜기)
-- `DISCORD_GUILD_ID` *(선택)*: 팀 디스코드 서버 ID (입력 시 슬래시 명령어가 즉시 등록됨)
-- `DISCORD_TEXT_CHANNEL_ID` *(선택)*: LCU 자동 녹음 완료 시 3분 회고를 올릴 기본 텍스트 채널 ID
-- `DISCORD_AI_API_KEY` *(선택)*: **결제 미연결 Google AI Studio 무료 프로젝트**에서 발급한 별도 키 (미설정 시 `GEMINI_API_KEY` 사용)
-- `RIOT_API_KEY`: Riot 매치 타임라인 자동 연동용
+| 변수명 | 용도 | 비고 |
+|---|---|---|
+| `RIOT_API_KEY` | Riot 전적 · 타임라인 동기화 | 개발자 키는 24시간마다 갱신 필요 |
+| `GEMINI_API_KEY` | 웹 AI 감독 · 조합/심층 복기 | Google AI Studio 발급 |
+| `DISCORD_BOT_TOKEN` | 디스코드 보이스 봇 | 권한: `Connect`, `Speak`, `Send Messages`, `Embed Links` |
+| `DISCORD_GUILD_ID` | 허용할 팀 디스코드 서버 ID *(권장)* | 슬래시 명령어 즉시 등록 + 다중 서버 오작동 방지 |
+| `DISCORD_ALLOWED_USER_IDS` | 봇 관리 허용 유저 ID 목록 *(권장)* | 쉼표 구분 (`/auto`, 타인 `/link` 관리 권한) |
+| `DISCORD_AI_API_KEY` | 봇 STT · 3분 회고 전용 무료 키 *(선택)* | 미설정 시 `GEMINI_API_KEY` 폴백 |
+| `DISCORD_TEXT_CHANNEL_ID` | LCU 자동 회고 기본 텍스트 채널 ID *(선택)* | 미설정 시 최근 사용 채널 자동 기억 |
+| `HOST` / `ADMIN_API_TOKEN` | 로컬 바인딩 / 쓰기 API 토큰 *(선택)* | 기본 `127.0.0.1`, 토큰 설정 시 `X-Admin-Token` 요구 |
 
-### 2. 실행 (웹 + 봇 한 번에 실행)
-```bash
-npm run dev   # .env에 DISCORD_BOT_TOKEN이 있으면 웹 대시보드 + 디스코드 봇 + LCU 감지가 함께 실행됩니다.
-npm run bot   # 디스코드 봇만 단독 실행할 때
-```
+---
 
-### 3. 사용 방법 (3가지 중 편한 방식 사용)
-- **롤 클라이언트(LCU) 완전 자동화**: 로컬에서 롤을 켜두면 **인게임 진입 시 자동 녹음 시작 → 게임 종료 시 자동 3분 회고 포스팅** (`/auto` 또는 `!자동켜기`/`!자동끄기`로 제어). 로비/밴픽 채팅창에 `!시작`, `!종료`, `!회고`를 쳐도 바로 동작합니다.
-- **디스코드 채팅 단축키**: `!시작` (`!녹음`), `!종료` (`!끝`), `!회고`, `!상태`, `!자동켜기`, `!자동끄기`
-- **디스코드 슬래시 명령어**: `/rec start`, `/rec stop`, `/review`, `/auto`, `/link`, `/links`, `/status`
-  - *(팀원 계정 연결은 `/link`로 혼자 대신 묶어줄 수 있고, 안 묶어도 디스코드 닉네임으로 자동 추론됩니다.)*
+## 디스코드 3분 보이스 회고 사용법
 
+게임 중 음성 채널 콜을 무음으로 기록하고, 종료 시 **보이스 대화 × Riot 매치 타임라인**을 교차 분석해 회고 카드를 올려줍니다.
 
+- **LCU 자동화**: 롤을 켜두면 인게임 진입 시 자동 시작 → 게임 종료 시 자동 회고 (`/auto`, `!자동켜기`/`!자동끄기`). 롤 로비/밴픽 채팅의 `!시작`, `!종료`, `!회고`도 지원합니다.
+- **디스코드 채팅 단축키**: `!시작`, `!종료`, `!회고`, `!상태`, `!자동켜기`, `!자동끄기` *(Bot 설정에서 `Message Content Intent` 필요)*
+- **슬래시 명령어**: `/rec start`, `/rec stop`, `/review`, `/auto`, `/link`, `/links`, `/status` *(미연결 시 닉네임 자동 추론)*
+
+---
+
+## GitHub Actions 자동 · 수동 동기화
+
+1. 저장소 **Settings → Secrets and variables → Actions**에 `RIOT_API_KEY` 시크릿을 등록합니다.
+2. [`.github/workflows/sync-riot.yml`](.github/workflows/sync-riot.yml)이 6시간마다(KST 03:00, 09:00, 15:00, 21:00) 최신 자유랭크 경기를 수집해 `data/riftpulse.db`를 갱신하고 GitHub Pages를 재배포합니다.
+3. 게임 직후 갱신하려면 대시보드의 **`Riot 동기화`** 버튼(또는 Actions → `Run workflow`) 실행 후 약 1분 뒤 **`새로고침`**을 눌러주세요.
+
+---
+
+## 데이터 · 프라이버시
+
+- **공개 스냅샷 (`public/snapshot.json`)**: 빌드 시 팀원 `puuid`는 항상 제거되며, 감독실 채팅(`coach_messages`)과 경기 메모(`note`)도 기본 제외됩니다.
+- **보이스 데이터 (`data/discord-comms.local.db`)**: `.gitignore`에 포함되어 로컬 PC에만 저장되며 GitHub에 올라가지 않습니다.
+- **원본 음성 처리**: 로컬 파일로 저장하지 않고, 텍스트 변환(STT)을 위해 Google Gemini API로 일시 전송한 뒤 메모리에서 즉시 폐기합니다.

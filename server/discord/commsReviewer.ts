@@ -2,6 +2,7 @@ import { Type } from '@google/genai';
 import { EmbedBuilder } from 'discord.js';
 import { ROLE_LABELS } from '../../src/types/analytics.ts';
 import type { AnalyzedMatch } from '../../src/types/analytics.ts';
+import { getReviewModels } from '../config/env.ts';
 import { getDiscordGeminiClient } from './stt.ts';
 import {
   findBestMatchingRiotMatch,
@@ -13,8 +14,6 @@ import {
   updateVoiceSession,
 } from './store.ts';
 import type { CommsReview, SpeakerBalanceItem, VoiceSession, VoiceUtterance } from './types.ts';
-
-const REVIEW_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'] as const;
 
 const OBJECTIVE_LABELS: Record<string, string> = {
   VOID_GRUB: '공허 유충',
@@ -248,7 +247,7 @@ export async function generateCommsReviewForSession(
   } | null = null;
 
   let lastErr: unknown;
-  for (const model of REVIEW_MODELS) {
+  for (const model of getReviewModels()) {
     try {
       const response = await ai.models.generateContent({
         model,

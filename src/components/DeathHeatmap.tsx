@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { formatSecToMinSec, OBJECTIVE_LABELS } from '../lib/analyticsEngine';
+import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import { DeathEvent, ROLE_LABELS, RosterMember } from '../types/analytics';
 import { RiftCameraMap, RiftFocusTarget } from './RiftCameraMap';
 
@@ -14,7 +15,7 @@ interface DeathHeatmapProps {
 export const DeathHeatmap: React.FC<DeathHeatmapProps> = ({
   events,
   roster = [],
-  ddragonVersion = '16.2.1',
+  ddragonVersion = DEFAULT_DDRAGON_VERSION,
   compact = false,
   lockedMemberKey,
 }) => {

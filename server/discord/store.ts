@@ -1,9 +1,15 @@
 import crypto from 'crypto';
-import { db } from '../db.ts';
-import { discordDb } from './discordDb.ts';
-import { FIXED_SQUAD_ROSTER } from '../roster.ts';
-import { syncTeamMatchesFromRiot } from '../riotAnalyzer.ts';
-import type { AnalyzedMatch, RegionCode, RosterMember } from '../../src/types/analytics.ts';
+import type Database from 'better-sqlite3';
+import type { AnalyzedMatch } from '../../src/types/analytics.ts';
+import { getDefaultLcuAutoRecord } from '../config/env.ts';
+import { FIXED_TEAM_ID } from '../config/roster.ts';
+import {
+  findMatchesInTimeWindow,
+  getActiveTeamRoster as getMainActiveTeamRoster,
+  getParsedMatch,
+} from '../db/repositories/index.ts';
+import { syncSquadMatches } from '../services/riotSyncService.ts';
+import { discordDb as defaultDiscordDb } from './discordDb.ts';
 import type {
   CommsReview,
   DiscordMemberLink,
@@ -12,13 +18,22 @@ import type {
   VoiceUtterance,
 } from './types.ts';
 
-export const DEFAULT_TEAM_ID = 'fixed-squad-6';
+export const DEFAULT_TEAM_ID = FIXED_TEAM_ID;
+
+export const getActiveTeamRoster = getMainActiveTeamRoster;
 
 interface LinkRow {
   discord_user_id: string;
   team_id: string;
   member_key: string;
   discord_username: string;
+  updated_at: string;
+}
+
+interface GuildSettingsRow {
+  guild_id: string;
+  text_channel_id: string | null;
+  auto_record_enabled: number;
   updated_at: string;
 }
 
@@ -50,17 +65,11 @@ interface UtteranceRow {
   created_at: string;
 }
 
-interface TeamRow {
-  id: string;
-  region: string;
-  roster_json: string;
-}
-
-interface MatchRow {
-  match_id: string;
-  game_creation: number;
-  game_duration_sec: number;
-  payload_json: string;
+export interface GuildSettings {
+  guildId: string;
+  textChannelId: string | null;
+  autoRecordEnabled: boolean;
+  updatedAt: string;
 }
 
 function toLink(row: LinkRow): DiscordMemberLink {
@@ -105,57 +114,100 @@ function toUtterance(row: UtteranceRow): VoiceUtterance {
   };
 }
 
-export function getActiveTeamRoster(teamId = DEFAULT_TEAM_ID): {
-  teamId: string;
-  region: RegionCode;
-  roster: RosterMember[];
-} {
-  const row = db
-    .prepare('SELECT id, region, roster_json FROM teams WHERE id = ?')
-    .get(teamId) as TeamRow | undefined;
+export function getGuildSettings(
+  guildId: string,
+  conn: Database.Database = defaultDiscordDb
+): GuildSettings {
+  const row = conn
+    .prepare(
+      'SELECT guild_id, text_channel_id, auto_record_enabled, updated_at FROM guild_settings WHERE guild_id = ?'
+    )
+    .get(guildId) as GuildSettingsRow | undefined;
 
   if (!row) {
     return {
-      teamId,
-      region: 'kr',
-      roster: FIXED_SQUAD_ROSTER,
+      guildId,
+      textChannelId: null,
+      autoRecordEnabled: getDefaultLcuAutoRecord(),
+      updatedAt: '',
     };
   }
 
-  try {
-    const parsed = JSON.parse(row.roster_json) as RosterMember[];
-    return {
-      teamId: row.id,
-      region: (row.region as RegionCode) || 'kr',
-      roster: Array.isArray(parsed) && parsed.length > 0 ? parsed : FIXED_SQUAD_ROSTER,
-    };
-  } catch {
-    return {
-      teamId: row.id,
-      region: (row.region as RegionCode) || 'kr',
-      roster: FIXED_SQUAD_ROSTER,
-    };
-  }
+  return {
+    guildId: row.guild_id,
+    textChannelId: row.text_channel_id,
+    autoRecordEnabled: row.auto_record_enabled !== 0,
+    updatedAt: row.updated_at,
+  };
 }
 
-export function upsertDiscordMemberLink(params: {
-  discordUserId: string;
-  memberKey: string;
-  discordUsername: string;
-  teamId?: string;
-}): DiscordMemberLink {
+export function upsertGuildSettings(
+  guildId: string,
+  patch: Partial<{ textChannelId: string | null; autoRecordEnabled: boolean }>,
+  conn: Database.Database = defaultDiscordDb
+): GuildSettings {
+  const current = getGuildSettings(guildId, conn);
+  const textChannelId =
+    patch.textChannelId !== undefined ? patch.textChannelId : current.textChannelId;
+  const autoRecordEnabled =
+    patch.autoRecordEnabled !== undefined
+      ? patch.autoRecordEnabled
+      : current.autoRecordEnabled;
+  const now = new Date().toISOString();
+
+  conn
+    .prepare(`
+      INSERT INTO guild_settings (guild_id, text_channel_id, auto_record_enabled, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(guild_id) DO UPDATE SET
+        text_channel_id = excluded.text_channel_id,
+        auto_record_enabled = excluded.auto_record_enabled,
+        updated_at = excluded.updated_at
+    `)
+    .run(guildId, textChannelId, autoRecordEnabled ? 1 : 0, now);
+
+  return {
+    guildId,
+    textChannelId,
+    autoRecordEnabled,
+    updatedAt: now,
+  };
+}
+
+export function upsertDiscordMemberLink(
+  params: {
+    discordUserId: string;
+    memberKey: string;
+    discordUsername: string;
+    teamId?: string;
+  },
+  conn: Database.Database = defaultDiscordDb
+): DiscordMemberLink {
   const teamId = params.teamId ?? DEFAULT_TEAM_ID;
   const now = new Date().toISOString();
-  discordDb.prepare(`
-    INSERT INTO discord_member_links (
-      discord_user_id, team_id, member_key, discord_username, updated_at
-    ) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(discord_user_id) DO UPDATE SET
-      team_id = excluded.team_id,
-      member_key = excluded.member_key,
-      discord_username = excluded.discord_username,
-      updated_at = excluded.updated_at
-  `).run(params.discordUserId, teamId, params.memberKey, params.discordUsername, now);
+
+  const tx = conn.transaction(() => {
+    // Release any previous owner of this member_key slot before assigning the new user
+    conn
+      .prepare(
+        'DELETE FROM discord_member_links WHERE team_id = ? AND member_key = ? AND discord_user_id != ?'
+      )
+      .run(teamId, params.memberKey, params.discordUserId);
+
+    conn
+      .prepare(`
+        INSERT INTO discord_member_links (
+          discord_user_id, team_id, member_key, discord_username, updated_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(discord_user_id) DO UPDATE SET
+          team_id = excluded.team_id,
+          member_key = excluded.member_key,
+          discord_username = excluded.discord_username,
+          updated_at = excluded.updated_at
+      `)
+      .run(params.discordUserId, teamId, params.memberKey, params.discordUsername, now);
+  });
+  tx();
 
   return {
     discordUserId: params.discordUserId,
@@ -166,8 +218,11 @@ export function upsertDiscordMemberLink(params: {
   };
 }
 
-export function listDiscordMemberLinks(teamId = DEFAULT_TEAM_ID): DiscordMemberLink[] {
-  const rows = discordDb
+export function listDiscordMemberLinks(
+  teamId = DEFAULT_TEAM_ID,
+  conn: Database.Database = defaultDiscordDb
+): DiscordMemberLink[] {
+  const rows = conn
     .prepare(
       'SELECT discord_user_id, team_id, member_key, discord_username, updated_at FROM discord_member_links WHERE team_id = ? ORDER BY updated_at DESC'
     )
@@ -175,8 +230,11 @@ export function listDiscordMemberLinks(teamId = DEFAULT_TEAM_ID): DiscordMemberL
   return rows.map(toLink);
 }
 
-export function getDiscordMemberLink(discordUserId: string): DiscordMemberLink | null {
-  const row = discordDb
+export function getDiscordMemberLink(
+  discordUserId: string,
+  conn: Database.Database = defaultDiscordDb
+): DiscordMemberLink | null {
+  const row = conn
     .prepare(
       'SELECT discord_user_id, team_id, member_key, discord_username, updated_at FROM discord_member_links WHERE discord_user_id = ?'
     )
@@ -184,33 +242,51 @@ export function getDiscordMemberLink(discordUserId: string): DiscordMemberLink |
   return row ? toLink(row) : null;
 }
 
-export function createVoiceSession(params: {
-  guildId: string;
-  voiceChannelId: string;
-  textChannelId: string;
-  startedByDiscordId: string;
-  teamId?: string;
-}): VoiceSession {
+export function getDiscordMemberLinkByMemberKey(
+  memberKey: string,
+  teamId = DEFAULT_TEAM_ID,
+  conn: Database.Database = defaultDiscordDb
+): DiscordMemberLink | null {
+  const row = conn
+    .prepare(
+      'SELECT discord_user_id, team_id, member_key, discord_username, updated_at FROM discord_member_links WHERE team_id = ? AND member_key = ?'
+    )
+    .get(teamId, memberKey) as LinkRow | undefined;
+  return row ? toLink(row) : null;
+}
+
+export function createVoiceSession(
+  params: {
+    guildId: string;
+    voiceChannelId: string;
+    textChannelId: string;
+    startedByDiscordId: string;
+    teamId?: string;
+  },
+  conn: Database.Database = defaultDiscordDb
+): VoiceSession {
   const id = `vs_${crypto.randomBytes(6).toString('hex')}`;
   const teamId = params.teamId ?? DEFAULT_TEAM_ID;
   const startedAt = Date.now();
   const createdAt = new Date(startedAt).toISOString();
 
-  discordDb.prepare(`
-    INSERT INTO voice_sessions (
-      id, team_id, guild_id, voice_channel_id, text_channel_id,
-      started_by_discord_id, started_at, ended_at, match_id, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'recording', ?)
-  `).run(
-    id,
-    teamId,
-    params.guildId,
-    params.voiceChannelId,
-    params.textChannelId,
-    params.startedByDiscordId,
-    startedAt,
-    createdAt
-  );
+  conn
+    .prepare(`
+      INSERT INTO voice_sessions (
+        id, team_id, guild_id, voice_channel_id, text_channel_id,
+        started_by_discord_id, started_at, ended_at, match_id, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'recording', ?)
+    `)
+    .run(
+      id,
+      teamId,
+      params.guildId,
+      params.voiceChannelId,
+      params.textChannelId,
+      params.startedByDiscordId,
+      startedAt,
+      createdAt
+    );
 
   return {
     id,
@@ -233,7 +309,8 @@ export function updateVoiceSession(
     endedAt: number;
     matchId: string | null;
     status: VoiceSessionStatus;
-  }>
+  }>,
+  conn: Database.Database = defaultDiscordDb
 ): void {
   const sets: string[] = [];
   const values: unknown[] = [];
@@ -253,18 +330,24 @@ export function updateVoiceSession(
   if (sets.length === 0) return;
 
   values.push(sessionId);
-  discordDb.prepare(`UPDATE voice_sessions SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+  conn.prepare(`UPDATE voice_sessions SET ${sets.join(', ')} WHERE id = ?`).run(...values);
 }
 
-export function getVoiceSession(sessionId: string): VoiceSession | null {
-  const row = discordDb
+export function getVoiceSession(
+  sessionId: string,
+  conn: Database.Database = defaultDiscordDb
+): VoiceSession | null {
+  const row = conn
     .prepare('SELECT * FROM voice_sessions WHERE id = ?')
     .get(sessionId) as SessionRow | undefined;
   return row ? toSession(row) : null;
 }
 
-export function getLatestVoiceSession(guildId: string): VoiceSession | null {
-  const row = discordDb
+export function getLatestVoiceSession(
+  guildId: string,
+  conn: Database.Database = defaultDiscordDb
+): VoiceSession | null {
+  const row = conn
     .prepare('SELECT * FROM voice_sessions WHERE guild_id = ? ORDER BY started_at DESC LIMIT 1')
     .get(guildId) as SessionRow | undefined;
   return row ? toSession(row) : null;
@@ -281,18 +364,19 @@ export function insertVoiceUtterances(
     durationMs: number;
     gameTimeSec?: number | null;
     text: string;
-  }>
+  }>,
+  conn: Database.Database = defaultDiscordDb
 ): void {
   if (utterances.length === 0) return;
   const now = new Date().toISOString();
-  const stmt = discordDb.prepare(`
+  const stmt = conn.prepare(`
     INSERT INTO voice_utterances (
       session_id, discord_user_id, member_key, speaker_name,
       started_at, ended_at, duration_ms, game_time_sec, text, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const tx = discordDb.transaction((items: typeof utterances) => {
+  const tx = conn.transaction((items: typeof utterances) => {
     for (const u of items) {
       stmt.run(
         sessionId,
@@ -311,34 +395,52 @@ export function insertVoiceUtterances(
   tx(utterances);
 }
 
-export function getSessionUtterances(sessionId: string): VoiceUtterance[] {
-  const rows = discordDb
+export function getSessionUtterances(
+  sessionId: string,
+  conn: Database.Database = defaultDiscordDb
+): VoiceUtterance[] {
+  const rows = conn
     .prepare('SELECT * FROM voice_utterances WHERE session_id = ? ORDER BY started_at ASC')
     .all(sessionId) as UtteranceRow[];
   return rows.map(toUtterance);
 }
 
-export function updateUtterancesGameTime(sessionId: string, baseGameStartMs: number): void {
-  discordDb.prepare(`
-    UPDATE voice_utterances
-    SET game_time_sec = MAX(0, CAST(ROUND((started_at - ?) / 1000.0) AS INTEGER))
-    WHERE session_id = ?
-  `).run(baseGameStartMs, sessionId);
+export function updateUtterancesGameTime(
+  sessionId: string,
+  baseGameStartMs: number,
+  conn: Database.Database = defaultDiscordDb
+): void {
+  conn
+    .prepare(`
+      UPDATE voice_utterances
+      SET game_time_sec = MAX(0, CAST(ROUND((started_at - ?) / 1000.0) AS INTEGER))
+      WHERE session_id = ?
+    `)
+    .run(baseGameStartMs, sessionId);
 }
 
-export function saveCommsReview(review: CommsReview, teamId = DEFAULT_TEAM_ID): void {
-  discordDb.prepare(`
-    INSERT INTO comms_reviews (session_id, team_id, match_id, review_json, created_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(session_id) DO UPDATE SET
-      match_id = excluded.match_id,
-      review_json = excluded.review_json,
-      created_at = excluded.created_at
-  `).run(review.sessionId, teamId, review.matchId, JSON.stringify(review), review.generatedAt);
+export function saveCommsReview(
+  review: CommsReview,
+  teamId = DEFAULT_TEAM_ID,
+  conn: Database.Database = defaultDiscordDb
+): void {
+  conn
+    .prepare(`
+      INSERT INTO comms_reviews (session_id, team_id, match_id, review_json, created_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        match_id = excluded.match_id,
+        review_json = excluded.review_json,
+        created_at = excluded.created_at
+    `)
+    .run(review.sessionId, teamId, review.matchId, JSON.stringify(review), review.generatedAt);
 }
 
-export function getCommsReview(sessionId: string): CommsReview | null {
-  const row = discordDb
+export function getCommsReview(
+  sessionId: string,
+  conn: Database.Database = defaultDiscordDb
+): CommsReview | null {
+  const row = conn
     .prepare('SELECT review_json FROM comms_reviews WHERE session_id = ?')
     .get(sessionId) as { review_json: string } | undefined;
   if (!row) return null;
@@ -350,74 +452,18 @@ export function getCommsReview(sessionId: string): CommsReview | null {
 }
 
 /**
- * Sync recent matches from Riot API (if RIOT_API_KEY is configured) and store them in RiftPulse DB.
+ * Delegates directly to the shared riotSyncService (Single Source of Truth with mutex & schema checks).
  */
 export async function syncRecentMatchesIfPossible(
   teamId = DEFAULT_TEAM_ID
 ): Promise<{ syncedCount: number; error?: string }> {
-  const apiKey = process.env.RIOT_API_KEY?.trim();
-  if (!apiKey) {
-    return { syncedCount: 0, error: 'RIOT_API_KEY가 설정되어 있지 않습니다.' };
-  }
-
-  const { region, roster } = getActiveTeamRoster(teamId);
   try {
-    const existingRows = db
-      .prepare('SELECT match_id FROM matches WHERE team_id = ?')
-      .all(teamId) as Array<{ match_id: string }>;
-    const existingIds = new Set(existingRows.map((r) => r.match_id));
-
-    const { matches, updatedRoster } = await syncTeamMatchesFromRiot({
-      apiKey,
-      region,
-      roster,
-      existingMatchIds: existingIds,
+    const res = await syncSquadMatches({
+      teamId,
       matchCount: 5,
-      batchLimit: 3,
+      batchLimit: 5,
     });
-
-    if (matches.length > 0) {
-      const now = new Date().toISOString();
-      const stmt = db.prepare(`
-        INSERT INTO matches (
-          team_id, match_id, queue_id, game_creation, game_duration_sec,
-          win, matched_roster_count, payload_json, note, source, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(team_id, match_id) DO UPDATE SET
-          queue_id = excluded.queue_id,
-          game_creation = excluded.game_creation,
-          game_duration_sec = excluded.game_duration_sec,
-          win = excluded.win,
-          matched_roster_count = excluded.matched_roster_count,
-          payload_json = excluded.payload_json
-      `);
-      const tx = db.transaction((items: AnalyzedMatch[]) => {
-        for (const m of items) {
-          stmt.run(
-            teamId,
-            m.matchId,
-            m.queueId,
-            m.gameCreation,
-            m.gameDurationSec,
-            m.win ? 1 : 0,
-            m.matchedRosterCount,
-            JSON.stringify(m),
-            m.note || '',
-            m.source,
-            now
-          );
-        }
-      });
-      tx(matches);
-
-      db.prepare('UPDATE teams SET roster_json = ?, last_synced_at = ? WHERE id = ?').run(
-        JSON.stringify(updatedRoster),
-        now,
-        teamId
-      );
-    }
-
-    return { syncedCount: matches.length };
+    return { syncedCount: res.syncedCount };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { syncedCount: 0, error: msg };
@@ -434,19 +480,16 @@ export function findBestMatchingRiotMatch(session: VoiceSession): AnalyzedMatch 
   const minCreation = sessionStart - 20 * 60 * 1000;
   const maxCreation = sessionEnd + 10 * 60 * 1000;
 
-  const rows = db
-    .prepare(
-      `SELECT match_id, game_creation, game_duration_sec, payload_json
-       FROM matches
-       WHERE team_id = ? AND game_creation BETWEEN ? AND ?
-       ORDER BY game_creation DESC
-       LIMIT 10`
-    )
-    .all(session.teamId, minCreation, maxCreation) as MatchRow[];
+  const rows = findMatchesInTimeWindow({
+    teamId: session.teamId,
+    minCreation,
+    maxCreation,
+    limit: 10,
+  });
 
   if (rows.length === 0) return null;
 
-  let bestRow: MatchRow | null = null;
+  let bestRow = rows[0];
   let bestScore = -Infinity;
 
   for (const row of rows) {
@@ -465,7 +508,6 @@ export function findBestMatchingRiotMatch(session: VoiceSession): AnalyzedMatch 
     }
   }
 
-  if (!bestRow) return null;
   try {
     return JSON.parse(bestRow.payload_json) as AnalyzedMatch;
   } catch {
@@ -474,13 +516,5 @@ export function findBestMatchingRiotMatch(session: VoiceSession): AnalyzedMatch 
 }
 
 export function getMatchById(teamId: string, matchId: string): AnalyzedMatch | null {
-  const row = db
-    .prepare('SELECT payload_json FROM matches WHERE team_id = ? AND match_id = ?')
-    .get(teamId, matchId) as { payload_json: string } | undefined;
-  if (!row) return null;
-  try {
-    return JSON.parse(row.payload_json) as AnalyzedMatch;
-  } catch {
-    return null;
-  }
+  return getParsedMatch(matchId, teamId);
 }
