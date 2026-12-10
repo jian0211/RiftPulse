@@ -299,11 +299,11 @@ export const CumulativeRoleMasteryCard: React.FC<CumulativeRoleMasteryCardProps>
     <section className="rp-card overflow-hidden">
       {/* Header */}
       <div className="p-5 sm:px-6 border-b border-[#E1E5DC] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-[#3F6212] bg-[#ECFCCB] px-2.5 py-0.5 rounded-full">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>포지션 필수 기준 누적 숙련도</span>
+              <span>2계층 역할 누적 숙련도 (기본 60 + 특화 40)</span>
             </span>
             <span className="text-[#121A14] font-semibold">
               {ROLE_LABELS[mastery.role]} ({mastery.roleTitle})
@@ -312,11 +312,12 @@ export const CumulativeRoleMasteryCard: React.FC<CumulativeRoleMasteryCardProps>
             <span className="font-mono tabular-nums text-[#5A665C]">
               {mastery.games}경기 집계
               {mastery.enemyComparedGames > 0
-                ? ` (상대 맞라이너 대조 ${mastery.enemyComparedGames}경기)`
+                ? ` (맞라이너 대조 ${mastery.enemyComparedGames}경기)`
                 : ''}
             </span>
           </div>
-          <div className="flex flex-wrap items-baseline gap-3">
+
+          <div className="flex flex-wrap items-center gap-2.5">
             <span
               className={`font-mono tabular-nums text-2xl font-extrabold ${scoreColorClass(mastery.avgScore)}`}
             >
@@ -325,18 +326,47 @@ export const CumulativeRoleMasteryCard: React.FC<CumulativeRoleMasteryCardProps>
             <span className="font-mono text-sm font-bold px-2.5 py-0.5 rounded-full bg-[#132118] text-[#84CC16]">
               {mastery.grade}등급
             </span>
-            <span className="text-xs text-[#5A665C]">
-              가장 탄탄한 의무{' '}
-              <span className="text-[#3F6212] font-bold">
-                {mastery.strongestDuty.label}
+            {mastery.avgCoreScore !== undefined && mastery.avgArchetypeScore !== undefined && (
+              <span className="text-xs font-mono tabular-nums px-2.5 py-0.5 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14] font-semibold">
+                기본 {mastery.avgCoreScore}/60 · 특화 {mastery.avgArchetypeScore}/40
               </span>
-              {' · '}
-              최우선 보완 의무{' '}
-              <span className="text-[#BE123C] font-bold">
-                {mastery.weakestDuty.label}
+            )}
+            {mastery.guardrailCapCount !== undefined && mastery.guardrailCapCount > 0 && (
+              <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#FEF9C3] border border-[#FDE047] text-[#A16207]">
+                ⚠ Guardrail(B 상한) {mastery.guardrailCapCount}/{mastery.games}경기
               </span>
-            </span>
+            )}
           </div>
+
+          <p className="text-xs text-[#5A665C]">
+            가장 탄탄한 의무{' '}
+            <span className="text-[#3F6212] font-bold">
+              {mastery.strongestDuty.label}
+            </span>
+            {' · '}
+            최우선 보완 의무{' '}
+            <span className="text-[#BE123C] font-bold">
+              {mastery.weakestDuty.label}
+            </span>
+          </p>
+
+          {/* Archetype Breakdown Pills */}
+          {mastery.archetypeBreakdown && mastery.archetypeBreakdown.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {mastery.archetypeBreakdown.map((arch) => (
+                <span
+                  key={arch.archetypeId}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[11px] text-[#121A14]"
+                >
+                  <span className="font-bold">{arch.label}</span>
+                  <span className="font-mono tabular-nums text-[#5A665C]">{arch.games}판</span>
+                  <span className={`font-mono font-extrabold tabular-nums ${scoreColorClass(arch.avgScore)}`}>
+                    {arch.avgScore}점({arch.grade})
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Role Switcher when member played multiple positions */}
@@ -363,12 +393,12 @@ export const CumulativeRoleMasteryCard: React.FC<CumulativeRoleMasteryCardProps>
         )}
       </div>
 
-      {/* 5-Row Cumulative Role Duty Table */}
+      {/* 2-Layer Cumulative Role Duty Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-[#E1E5DC] bg-[#F7F8F5] text-[11px] text-[#5A665C]">
-              <th className="py-2.5 px-5 font-semibold">포지션 필수 항목</th>
+              <th className="py-2.5 px-5 font-semibold">2계층 역할 항목</th>
               <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">내 평균</th>
               <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">표준 목표</th>
               <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
@@ -383,14 +413,36 @@ export const CumulativeRoleMasteryCard: React.FC<CumulativeRoleMasteryCardProps>
               const isNegDiff = d.avgDiffDisplay?.startsWith('-');
               const isPosDiff = d.avgDiffDisplay?.startsWith('+');
               const isLowerBetter =
-                d.key.includes('deaths') || d.key.includes('surv') || d.key.includes('preobj');
+                d.key.includes('deaths') ||
+                d.key.includes('isolated') ||
+                d.key.includes('costly') ||
+                d.key.includes('preobj') ||
+                d.key.includes('risk');
               const diffGood = isLowerBetter ? isNegDiff : isPosDiff;
               const diffBad = isLowerBetter ? isPosDiff : isNegDiff;
 
               return (
                 <tr key={d.key} className="hover:bg-[#F7F8F5] transition-colors align-top">
                   <td className="py-3 px-5">
-                    <p className="font-bold text-[#121A14]">{d.label}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {d.tier && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
+                            d.tier === 'core'
+                              ? 'bg-[#132118] text-[#84CC16]'
+                              : 'bg-[#ECFCCB] text-[#3F6212]'
+                          }`}
+                        >
+                          {d.tier === 'core' ? '기본 의무' : '아키타입 특화'}
+                        </span>
+                      )}
+                      <p className="font-bold text-[#121A14]">{d.label}</p>
+                      {d.sampleGames !== undefined && d.sampleGames < mastery.games && (
+                        <span className="text-[10px] font-mono text-[#8A978C]">
+                          ({d.sampleGames}판)
+                        </span>
+                      )}
+                    </div>
                     {d.status !== 'pass' && (
                       <p className="text-[11px] text-[#5A665C] mt-0.5 leading-relaxed">
                         {d.coachingHint}

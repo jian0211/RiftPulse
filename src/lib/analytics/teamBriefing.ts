@@ -12,6 +12,10 @@ import type {
   TeamPhaseCoachingItem,
   TeamVoiceCallPromise,
 } from '../../types/analytics.ts';
+import {
+  computeTeamFourPillarSummary,
+  evaluateMatchFourPillars,
+} from '../winPillars.ts';
 import { formatSigned } from './formatters.ts';
 import { getGoldAtMinute, getMatchTeamImpact } from './matchDiagnosis.ts';
 import { computeTeamAnalytics } from './teamAnalytics.ts';
@@ -28,6 +32,7 @@ export function computeTeamCoachingBriefing(
 
   const scopedSummary = computeTeamAnalytics(scopedMatches, roster);
   const overallSummary = computeTeamAnalytics(sorted, roster);
+  const fourPillarSummary = computeTeamFourPillarSummary(scopedMatches);
 
   if (analyzedMatchCount === 0) {
     return {
@@ -42,6 +47,10 @@ export function computeTeamCoachingBriefing(
       avgGoldDiff15: 0,
       objectiveVisionRate: 0,
       objectiveSecureRate: 0,
+      avgObjNumAdv: null,
+      avgPreObjDeaths: 0,
+      avgTfSurvival: 0,
+      fourPillarThreePlusRate: 0,
       teamValueDeathRate: 0,
       teamEffectiveDmgRatio: 0,
       bannerTitle: '데이터 분석 대기 · 자유랭크 경기를 동기화하면 팀 코칭이 시작됩니다',
@@ -183,6 +192,8 @@ export function computeTeamCoachingBriefing(
       oneLineSummary = '강팀 압박 속 중반 시야·합류 보완 과제 발견';
     }
 
+    const fourPillarsEval = evaluateMatchFourPillars(m);
+
     return {
       matchId: m.matchId,
       gameCreation: m.gameCreation,
@@ -198,6 +209,7 @@ export function computeTeamCoachingBriefing(
       laneSpread15,
       isAsymmetric,
       objectiveSecureRate,
+      fourPillarPassCount: fourPillarsEval.passCount,
       valueDeathRate: impact.valueDeathRate,
       effectiveDamageRatio: impact.effectiveDamageRatio,
       throwOccurred: Boolean(m.throwPoint),
@@ -268,18 +280,18 @@ export function computeTeamCoachingBriefing(
 
   const strongSideHeadline =
     strongSideConversionScore >= 65
-      ? '유리한 라인 주도권을 오브젝트와 시야로 잘 굴리는 스노우볼 감각'
-      : '라인전 우위 대비 오브젝트 선시야·합류 전환율을 높이면 폭발적 성장 가능';
+      ? '유리한 라인 주도권을 오브젝트 선합류와 확보로 잘 굴리는 스노우볼 감각'
+      : '라인전 우위 대비 오브젝트 선합류·확보 전환율을 높이면 폭발적 성장 가능';
 
   const strongSideCoaching =
     strongSideMatchCount === 0
-      ? '최근 경기에서는 뚜렷한 강사이드 우위가 적었지만, 유리한 매치업을 잡았을 때 60초 전 선시야로 첫 유충·드래곤을 빠르게 잠그는 루틴을 미리 맞춰두면 스노우볼 속도가 확 달라집니다.'
+      ? '최근 경기에서는 뚜렷한 강사이드 우위가 적었지만, 유리한 매치업을 잡았을 때 웨이브를 먼저 밀고 3인이 먼저 강가로 합류해 첫 유충·드래곤을 잠그는 루틴을 맞춰두면 스노우볼 속도가 확 달라집니다.'
       : strongSideConversionScore >= 65
-        ? `우리가 강했던 라인이 나온 ${strongSideMatchCount}경기에서 오브젝트 확보율 ${strongSideObjSecureRate}% · 60초 전 시야 준비율 ${strongSideObjVisionRate}%로 주도권을 팀 이득으로 잘 환전했습니다.`
-        : `우리가 강했던 라인이 나온 ${strongSideMatchCount}경기에서도 오브젝트 60초 전 시야 준비가 ${strongSideObjVisionRate}% · 확보율 ${strongSideObjSecureRate}%에 머물렀습니다. 강사이드가 라인을 먼저 민 직후 3인이 함께 강가 시야를 잠그면 같은 라인전 우위로도 승률이 훨씬 높아집니다.`;
+        ? `우리가 강했던 라인이 나온 ${strongSideMatchCount}경기에서 오브젝트 확보율 ${strongSideObjSecureRate}%로 주도권을 팀 이득으로 잘 환전했습니다.`
+        : `우리가 강했던 라인이 나온 ${strongSideMatchCount}경기에서도 오브젝트 확보율이 ${strongSideObjSecureRate}%에 머물렀습니다. 강사이드가 웨이브를 먼저 민 직후 3인이 함께 강가로 선합류하면 같은 라인전 우위로도 승률이 훨씬 높아집니다.`;
 
   const strongSideVoiceCue =
-    '“우리 라인 주도권 있어! 웨이브 먼저 박고 1분 전에 유충/용 강가 와드 같이 지우자!”';
+    '“우리 라인 주도권 있어! 웨이브 먼저 박고 30초 전에 유충/용 강가로 먼저 합류하자!”';
 
   const asymmetry: TeamLaneAsymmetryAnalysis = {
     asymmetricMatchCount,
@@ -462,12 +474,18 @@ export function computeTeamCoachingBriefing(
     ) / analyzedMatchCount
   );
   const midScore =
-    (scopedSummary.objectiveVisionScoreRate >= 60
+    (scopedSummary.objectiveSecureRate >= 52 &&
+    (fourPillarSummary.avgObjNumAdv === null || fourPillarSummary.avgObjNumAdv >= 0)
       ? 1
-      : scopedSummary.objectiveVisionScoreRate < 45
+      : scopedSummary.objectiveSecureRate < 45 ||
+          (fourPillarSummary.avgObjNumAdv !== null && fourPillarSummary.avgObjNumAdv < -0.2)
         ? -1
         : 0) +
-    (avgTeamIsoDeaths <= 3.5 ? 1 : avgTeamIsoDeaths >= 5.5 ? -1 : 0);
+    (avgTeamPreObjDeaths <= 4 && avgTeamIsoDeaths <= 3.5
+      ? 1
+      : avgTeamPreObjDeaths >= 5 || avgTeamIsoDeaths >= 5.5
+        ? -1
+        : 0);
   const midStatus: 'strength' | 'balanced' | 'growth' =
     midScore >= 1 ? 'strength' : midScore <= -1 ? 'growth' : 'balanced';
 
@@ -487,6 +505,11 @@ export function computeTeamCoachingBriefing(
     balanced: '안정 · 성장 중',
     growth: '핵심 성장 구간',
   };
+
+  const midNumAdvDisplay =
+    fourPillarSummary.avgObjNumAdv !== null
+      ? `${fourPillarSummary.avgObjNumAdv >= 0 ? '+' : ''}${fourPillarSummary.avgObjNumAdv.toFixed(2)}명`
+      : `${scopedSummary.objectiveSecureRate}%`;
 
   const phases: TeamPhaseCoachingItem[] = [
     {
@@ -530,7 +553,7 @@ export function computeTeamCoachingBriefing(
       growthPoint:
         scopedSummary.avgGoldDiff15 < 0
           ? '15분 전 불리한 라인 싸움에 억지 합류하기보다, 유리한 라인(강사이드) 쪽 유충·바위게로 3인 동선을 모으면 초반 손실이 절반 이하로 줄어듭니다.'
-          : '초반에 잡은 소규모 교전 승리를 바로 포탑 방패나 첫 유충/용 시야 선점으로 연결하는 후속 콜을 더하면 스노우볼이 훨씬 커집니다.',
+          : '초반에 잡은 소규모 교전 승리를 바로 포탑 방패나 첫 유충/용 선합류로 연결하는 후속 콜을 더하면 스노우볼이 훨씬 커집니다.',
     },
     {
       phaseKey: 'mid',
@@ -540,33 +563,38 @@ export function computeTeamCoachingBriefing(
       statusLabel: statusLabelMap[midStatus],
       headline:
         midStatus === 'strength'
-          ? '오브젝트 선시야와 팀 합류 리듬이 빛나는 핵심 강점 구간'
+          ? '오브젝트 선합류 인원 우세와 팀 리듬이 빛나는 핵심 강점 구간'
           : midStatus === 'balanced'
-            ? '오브젝트 60초 전 시야 루틴만 정교해지면 확실한 우위 구간'
-            : '오브젝트 1분 전 선시야와 고립 데스 차단으로 승률 급상승 구간',
+            ? '오브젝트 선합류 타이밍과 직전 데스 억제만 맞추면 확실한 우위 구간'
+            : '오브젝트 선합류 인원 우세 확보와 직전 데스 차단으로 승률 급상승 구간',
       metrics: [
         {
-          label: '60초 전 시야 선점',
-          value: `${scopedSummary.objectiveVisionScoreRate}%`,
+          label: fourPillarSummary.avgObjNumAdv !== null ? '오브젝트 합류차' : '오브젝트 확보율',
+          value: midNumAdvDisplay,
         },
         {
           label: '15→25분 골드 흐름',
           value: `${formatSigned(midGoldSwingAvg)}G`,
         },
         {
-          label: '팀 고립 데스',
-          value: `${avgTeamIsoDeaths}회/판`,
+          label: '오브젝트 직전 데스',
+          value: `${avgTeamPreObjDeaths}회/판`,
         },
       ],
       didWell:
         scopedSummary.objectiveSecureRate >= 52
-          ? `중반 주요 오브젝트 확보율 ${scopedSummary.objectiveSecureRate}% · 제어와드 경기당 ${scopedSummary.avgControlWardsPerGame}개로 팀 단위 시야·교전 집중력을 보여주었습니다.`
+          ? `중반 주요 오브젝트 확보율 ${scopedSummary.objectiveSecureRate}%${
+              fourPillarSummary.avgObjNumAdv !== null
+                ? ` · 합류 인원차 ${midNumAdvDisplay}`
+                : ''
+            }로 팀 단위 선합류·교전 집중력을 보여주었습니다.`
           : midGoldSwingAvg >= 0
             ? `15분에서 25분 사이 팀 골드를 평균 ${formatSigned(midGoldSwingAvg)}G 끌어올리며 중반 운영 전환력을 입증했습니다.`
             : `중반 교전에서 팀원 간 스킬 연계와 오브젝트 경합 의지가 꾸준히 유지되었습니다.`,
       growthPoint:
-        scopedSummary.objectiveVisionScoreRate < 55
-          ? `오브젝트 60초 전 시야 준비율(${scopedSummary.objectiveVisionScoreRate}%)을 65%까지 올리고, 용·전령 1분 전엔 서폿·정글 2인이 먼저 시야를 여는 약속만 지켜도 한타 난이도가 확 낮아집니다.`
+        (fourPillarSummary.avgObjNumAdv !== null && fourPillarSummary.avgObjNumAdv < 0) ||
+        avgTeamPreObjDeaths > 4
+          ? `오브젝트 45초 전 단독 잘림(${avgTeamPreObjDeaths}회/판)을 4회 이하로 줄이고, 용·전령 30초 전엔 아군 3~4인이 먼저 모여 수적 우세(${midNumAdvDisplay})를 만드는 약속만 지켜도 한타 난이도가 확 낮아집니다.`
           : `팀 고립 데스(경기당 ${avgTeamIsoDeaths}회)를 3회 이하로 낮추기 위해, 사이드 웨이브를 밀 때 아군 본대 위치를 먼저 확인하는 5초 체크 콜을 추천합니다.`,
     },
     {
@@ -630,14 +658,18 @@ export function computeTeamCoachingBriefing(
         '허수 포킹이나 의미 없는 데스보다 팀 전체 이득으로 이어지는 교전 비율이 높습니다. 불리한 구도에서도 한타 한 번으로 역전할 저력이 충분합니다.',
     });
   }
-  if (scopedSummary.objectiveSecureRate >= 52) {
+  if (scopedSummary.objectiveSecureRate >= 52 || (fourPillarSummary.avgObjNumAdv ?? -1) >= 0) {
+    const numAdvLabel =
+      fourPillarSummary.avgObjNumAdv !== null
+        ? `합류 인원차 ${fourPillarSummary.avgObjNumAdv >= 0 ? '+' : ''}${fourPillarSummary.avgObjNumAdv.toFixed(2)}명`
+        : '오브젝트 합류 우세';
     strengths.push({
       key: 'team_str_obj',
-      category: '오브젝트 장악력',
-      title: '주요 오브젝트 타이밍에 팀 전력이 모이는 높은 확보율',
-      evidence: `오브젝트 확보율 ${scopedSummary.objectiveSecureRate}% · 60초 전 시야 ${scopedSummary.objectiveVisionScoreRate}%`,
+      category: '② 오브젝트 합류 설계',
+      title: '주요 오브젝트 타이밍에 먼저 인원을 모아 수적 우세로 확보',
+      evidence: `오브젝트 확보율 ${scopedSummary.objectiveSecureRate}% · ${numAdvLabel}`,
       coachingNote:
-        '라인전 변수가 큰 자유랭크에서 오브젝트를 꾸준히 챙기는 팀 습관은 장기 승률을 지켜주는 가장 든든한 버팀목입니다.',
+        '라인전 변수가 큰 자유랭크에서 먼저 합류해 수적 우세로 오브젝트를 챙기는 습관은 장기 승률을 지켜주는 핵심 기둥입니다.',
     });
   }
   if (behindCount > 0 && (behindWins > 0 || behindAvgGoldSwing15to25 >= 0)) {
@@ -652,146 +684,147 @@ export function computeTeamCoachingBriefing(
   }
   if (strengths.length < 2) {
     strengths.push({
-      key: 'team_str_base_vision',
-      category: '팀 시야 의식',
-      title: '경기당 꾸준한 제어와드 투자로 협곡 정보를 공유하는 팀 기본기',
-      evidence: `팀 제어와드 경기당 ${scopedSummary.avgControlWardsPerGame}개 · 최근 ${analyzedMatchCount}경기 ${wins}승 ${losses}패`,
+      key: 'team_str_tf_survival',
+      category: '④ 한타 생존 · 마무리',
+      title: '교전에서 끝까지 살아남아 포탑·오브젝트로 연결하는 팀 집중력',
+      evidence: `팀 한타 생존율 ${fourPillarSummary.avgTfSurvival}% · 유효 딜 ${fourPillarSummary.avgEffDmgRatio}%`,
       coachingNote:
-        '시야 투자의 토대가 이미 만들어져 있어, 와드를 박는 타이밍을 오브젝트 60초 전으로만 맞추면 즉시 체감 성장이 나타납니다.',
+        '한타 생존율 60% 이상을 유지하면 킬 교환 직후 곧바로 포탑과 바론으로 게임을 닫을 수 있습니다.',
     });
   }
   if (strengths.length < 2) {
     strengths.push({
       key: 'team_str_base_lane',
-      category: '초반 체급 잠재력',
+      category: '① 초반 기반 잠재력',
       title: '강사이드 라인을 중심으로 주도권을 만들어내는 초반 성장 가능성',
-      evidence: `15분 평균 팀 골드 ${formatSigned(scopedSummary.avgGoldDiff15)}G · 강사이드 전환 점수 ${strongSideConversionScore}점`,
+      evidence: `15분 평균 팀 골드 ${formatSigned(scopedSummary.avgGoldDiff15)}G · 14분 전 데스 ${fourPillarSummary.avgEarlyDeaths14m}회`,
       coachingNote:
-        '한 라인이라도 우위를 잡았을 때 팀 전체가 그 쪽으로 리소스를 모으는 설계만 더해지면 승률이 빠르게 올라갑니다.',
+        '초반 15분 골드를 0G 이상으로 버티며 유리한 라인의 턴을 오브젝트로 모으면 승률이 빠르게 올라갑니다.',
     });
   }
 
-  // Growth Points (strictly team-level & encouraging)
-  if (scopedSummary.objectiveVisionScoreRate < 62) {
+  // Growth Points (strictly 4-Pillar aligned — NO excluded noise metrics)
+  if (
+    (fourPillarSummary.avgObjNumAdv !== null && fourPillarSummary.avgObjNumAdv < 0.2) ||
+    scopedSummary.objectiveSecureRate < 55
+  ) {
+    const numAdvText =
+      fourPillarSummary.avgObjNumAdv !== null
+        ? `${fourPillarSummary.avgObjNumAdv >= 0 ? '+' : ''}${fourPillarSummary.avgObjNumAdv.toFixed(2)}명`
+        : '-';
     growthPoints.push({
-      key: 'team_grow_obj_vision',
-      category: '오브젝트 60초 전 선시야',
-      title: '용·유충 1분 전에 2~3인이 먼저 강가 시야를 잠그는 선점 루틴',
-      evidence: `현재 60초 전 시야 준비율 ${scopedSummary.objectiveVisionScoreRate}% → 목표 65%+`,
+      key: 'team_grow_obj_numadv',
+      category: '② 오브젝트 선합류 인원 우세',
+      title: '용·유충 40~60초 전 웨이브 정리 후 상대보다 먼저 인원 모으기',
+      evidence: `현재 합류 인원차 ${numAdvText} · 확보율 ${scopedSummary.objectiveSecureRate}% → 목표 아군 ≥ 상대`,
       coachingNote:
-        '상대보다 기량이 조금 밀리는 판일수록 어두운 강가에 늦게 들어가지 않고 1분 먼저 자리를 잡는 것만으로 한타 승률이 극적으로 바뀝니다.',
+        '단순 와드 개수보다 오브젝트 시작 전 먼저 모여 수적 우세를 만드는 것이 우리 팀 승패를 압도적으로 가릅니다.',
+    });
+  }
+  if (avgTeamPreObjDeaths > 4 || aheadThrowCount > 0) {
+    growthPoints.push({
+      key: 'team_grow_risk_preobj',
+      category: '③ 리스크 관리 · 직전 데스 억제',
+      title: '오브젝트 1분 전 단독 시야 체크·사이드 전진 금지로 4회 이하 억제',
+      evidence: `오브젝트 직전 데스 ${avgTeamPreObjDeaths}회/판 · 손해 데스 ${fourPillarSummary.avgCostlyDeaths}회/판`,
+      coachingNote:
+        '오브젝트 직전 잘림을 경기당 4회 이하로만 막아도 유리한 판 굳히기와 역전 방어가 동시에 안정됩니다.',
+    });
+  }
+  if (fourPillarSummary.avgTfSurvival < 60) {
+    growthPoints.push({
+      key: 'team_grow_tf_survival',
+      category: '④ 한타 생존율 · 마무리',
+      title: '한타 생존율 60%+ 유지 및 승리 직후 포탑·바론 즉시 전환',
+      evidence: `현재 팀 한타 생존율 ${fourPillarSummary.avgTfSurvival}% (목표 ≥ 60%) · 유효 딜 ${fourPillarSummary.avgEffDmgRatio}%`,
+      coachingNote:
+        '한타에서 살아서 나와야 포탑과 바론으로 게임을 닫을 수 있습니다. 무리한 추격보다 생존 후 철거 전환을 우선하세요.',
     });
   }
   if (avgTeamIsoDeaths >= 3.5 || weakSideAvgIsolatedDeaths >= 1.2) {
     growthPoints.push({
       key: 'team_grow_weakside_iso',
-      category: '약사이드 보호 · 고립 차단',
+      category: '③ 약사이드 보호 · 고립 차단',
       title: '상대가 강한 라인(약사이드)과 중반 사이드 단독 전진 시 5초 위치 체크',
       evidence: `팀 고립 데스 경기당 ${avgTeamIsoDeaths}회 · 약사이드 고립 ${weakSideAvgIsolatedDeaths}회`,
       coachingNote:
         '약사이드에서 1~2번의 고립 데스만 줄여도 반대편 강사이드가 벌어온 골드가 온전히 스노우볼로 이어집니다.',
     });
   }
-  if (aheadThrowCount > 0 || avgTeamPreObjDeaths >= 1.5) {
-    growthPoints.push({
-      key: 'team_grow_closing',
-      category: '유리한 판 굳히기 템포',
-      title: '오브젝트 45초 전 단독 진입 금지로 역전 빌미 원천 차단',
-      evidence: `오브젝트 직전 데스 경기당 ${avgTeamPreObjDeaths}회 · 리드 경기 분기점 ${aheadThrowCount}회`,
-      coachingNote:
-        '초반에 유리하게 열어둔 판을 지키는 힘은 개인 피지컬이 아니라 "오브젝트 전 45초 합류"라는 한 마디 팀 콜에서 완성됩니다.',
-    });
-  }
-  if (asymmetricMatchCount > 0 && strongSideConversionScore < 72) {
-    growthPoints.push({
-      key: 'team_grow_strongside',
-      category: '강사이드 스노우볼 전환',
-      title: '유리한 라인이 웨이브를 밀자마자 3인 유충·전령·드래곤 턴으로 환전',
-      evidence: `비대칭 매치업 ${asymmetricMatchCount}/${analyzedMatchCount}경기 · 강사이드 전환 점수 ${strongSideConversionScore}점`,
-      coachingNote:
-        '티어 격차가 있는 자유랭크에서는 약한 라인을 억지로 돕기보다, 우리가 강한 라인의 턴을 100% 오브젝트로 바꾸는 팀 전략이 가장 강력합니다.',
-    });
-  }
   if (growthPoints.length < 2) {
     growthPoints.push({
       key: 'team_grow_focus_fire',
-      category: '한타 타겟 집중 콜',
+      category: '④ 한타 타겟 집중 콜',
       title: '교전 시작 3초 전 1순위 타겟 지정으로 킬 직결 유효 딜 극대화',
-      evidence: `현재 팀 유효 딜 ${teamEffectiveDmgRatio}% · 가치 데스 ${teamValueDeathRate}%`,
+      evidence: `현재 팀 유효 딜 ${teamEffectiveDmgRatio}% · 한타 생존율 ${fourPillarSummary.avgTfSurvival}%`,
       coachingNote:
-        '같은 화력이라도 한 대상을 먼저 끊어내는 콜을 맞추면, 상대 팀 평균 티어가 높아도 한타 교환비에서 충분히 앞설 수 있습니다.',
+        '같은 화력이라도 한 대상을 먼저 끊어내고 살아남는 콜을 맞추면 교전 후 오브젝트 전환력이 크게 올라갑니다.',
     });
   }
 
-  // --- 5. Next-Game 3 In-Game Voice-Call Promises (Linked to Team Checklist) ---
+  // --- 5. Next-Game 3 In-Game Voice-Call Promises (4-Pillar Aligned) ---
   const voiceCandidates: Array<TeamVoiceCallPromise & { score: number }> = [
     {
-      key: 'voice_obj_60s',
-      timingTag: '오브젝트 60초 전',
-      title: '오브젝트 60초 전 서폿·정글 선시야 + 미드 웨이브 선푸시 콜',
+      key: 'voice_obj_numadv',
+      timingTag: '오브젝트 40~60초 전',
+      title: '오브젝트 50초 전 웨이브 선푸시 → 수적 우세 선합류 콜',
       voiceScript:
-        '“용/유충 1분 남았어! 미드 먼저 밀고 서폿·정글 같이 강가 제어와드 2개 먼저 박자!”',
-      whyNow: `최근 ${analyzedMatchCount}경기 60초 전 시야 준비율 ${scopedSummary.objectiveVisionScoreRate}% · 선시야만 잡아도 한타 진입 우위 확보`,
-      currentValue: `${scopedSummary.objectiveVisionScoreRate}%`,
-      goalValue: '65% 이상',
-      metricKey: 'objective_vision_60s',
+        '“용/유충 50초 전! 라인 먼저 박고 상대보다 먼저 4명 모여서 인원 우세 잡고 시작하자!”',
+      whyNow: `최근 ${analyzedMatchCount}경기 오브젝트 확보율 ${scopedSummary.objectiveSecureRate}% · 합류 인원 우세가 승률을 가장 크게 가름`,
+      currentValue:
+        fourPillarSummary.avgObjNumAdv !== null
+          ? `인원차 ${fourPillarSummary.avgObjNumAdv >= 0 ? '+' : ''}${fourPillarSummary.avgObjNumAdv.toFixed(2)}명`
+          : `확보율 ${scopedSummary.objectiveSecureRate}%`,
+      goalValue: '합류 인원 우세(아군 ≥ 상대)',
+      metricKey: 'early_skirmish_join',
       difficulty: 'easy',
-      score: 100 - scopedSummary.objectiveVisionScoreRate + 20,
+      score:
+        (fourPillarSummary.avgObjNumAdv !== null
+          ? Math.max(0, (0.5 - fourPillarSummary.avgObjNumAdv) * 45)
+          : 25) +
+        (100 - scopedSummary.objectiveSecureRate),
+    },
+    {
+      key: 'voice_risk_preobj',
+      timingTag: '오브젝트 1분 전 · 전 구간',
+      title: '오브젝트 직전 단독 시야 체크 금지 · 팀 직전 데스 4회 이하 억제',
+      voiceScript:
+        '“오브젝트 1분 전이다! 혼자 부시·사이드 절대 가지 말고 5명 동선 묶어서 같이 움직이자!”',
+      whyNow: `경기당 오브젝트 직전 데스 ${avgTeamPreObjDeaths}회 · 손해 데스 ${fourPillarSummary.avgCostlyDeaths}회 억제 필요`,
+      currentValue: `직전 데스 ${avgTeamPreObjDeaths}회`,
+      goalValue: '팀 직전 데스 ≤ 4회',
+      metricKey: 'fatal_deaths',
+      difficulty: 'easy',
+      score: avgTeamPreObjDeaths * 16 + aheadThrowCount * 30,
+    },
+    {
+      key: 'voice_combat_closing',
+      timingTag: '12분+ 한타 · 마무리',
+      title: '한타 생존율 60%+ 유지 후 귀환 대신 포탑·오브젝트 즉시 전환',
+      voiceScript:
+        '“무리하게 1명 더 쫓지 말고 살아서 나와! 바로 미드 포탑/바론으로 돌리자!”',
+      whyNow: `현재 팀 한타 생존율 ${fourPillarSummary.avgTfSurvival}% · 유효 딜 ${fourPillarSummary.avgEffDmgRatio}%`,
+      currentValue: `생존율 ${fourPillarSummary.avgTfSurvival}%`,
+      goalValue: '한타 생존율 ≥ 60%',
+      metricKey: 'gold_efficiency_kp',
+      difficulty: 'medium',
+      score: Math.max(0, 68 - fourPillarSummary.avgTfSurvival) * 2.2 + 20,
     },
     {
       key: 'voice_weakside_cover',
-      timingTag: '라인 비대칭 · 약사이드 시',
-      title: '상대가 강한 약사이드는 버티고, 강사이드 3인 턴으로 교환 콜',
+      timingTag: '라인 비대칭 · 0~14분',
+      title: '약사이드는 14분 데스 억제, 강사이드 3인 턴으로 오브젝트 교환 콜',
       voiceScript:
-        '“여기 상대가 세서 타워 끼고 버틸게! 정글·서폿은 유리한 반대편에서 유충·포탑 방패 굴려줘!”',
-      whyNow: `최근 라인 15분 최대 격차 평균 ${avgLaneSpread15}G · 약사이드 고립 데스(${weakSideAvgIsolatedDeaths}회) 차단이 핵심`,
-      currentValue: `약사이드 고립 ${weakSideAvgIsolatedDeaths}회`,
-      goalValue: '약사이드 고립 0~1회 + 반대편 이득 교환',
-      metricKey: 'fatal_deaths',
+        '“여기 상대가 세서 타워 끼고 안 죽을게! 정글·서폿은 유리한 반대편 유충/포탑 굴려줘!”',
+      whyNow: `15분 평균 ${formatSigned(scopedSummary.avgGoldDiff15)}G · 14분 전 팀 데스 ${fourPillarSummary.avgEarlyDeaths14m}회 관리 핵심`,
+      currentValue: `14분 전 데스 ${fourPillarSummary.avgEarlyDeaths14m}회`,
+      goalValue: '15분 ≥ 0G · 14분 데스 ≤ 10',
+      metricKey: 'lane_diff_15',
       difficulty: 'medium',
       score:
-        (asymmetricMatchCount > 0 ? 45 : 20) +
-        weakSideAvgIsolatedDeaths * 22 +
-        (100 - weakSideResilienceScore) * 0.4,
-    },
-    {
-      key: 'voice_lead_closing',
-      timingTag: '유리한 판 · 15분 이후',
-      title: '유리할수록 오브젝트 45초 전 단독 행동 금지 · 5인 묶음 굳히기 콜',
-      voiceScript:
-        '“우리 유리해, 급하게 잘릴 필요 없어! 오브젝트 45초 전엔 무조건 5명 같이 시야 잡고 기다리자!”',
-      whyNow: `오브젝트 직전 데스 경기당 ${avgTeamPreObjDeaths}회 · 리드 경기 분기점 ${aheadThrowCount}회 방지`,
-      currentValue: `직전 데스 ${avgTeamPreObjDeaths}회`,
-      goalValue: '오브젝트 직전 데스 1회 이하',
-      metricKey: 'lead_conversion_throw',
-      difficulty: 'medium',
-      score: aheadThrowCount * 35 + avgTeamPreObjDeaths * 18 + (aheadCount > 0 ? 15 : 0),
-    },
-    {
-      key: 'voice_behind_defense',
-      timingTag: '불리한 판 · 강팀 상대 시',
-      title: '불리할 때 어두운 사이드 차단 · 2차 포탑 시야선 역이니시 콜',
-      voiceScript:
-        '“불리하니까 어두운 사이드 혼자 나가지 말고, 2차 포탑 앞 와드선 지키면서 상대 들어올 때 한 번에 받아치자!”',
-      whyNow: `열세 출발 ${behindCount}경기 · 팀 고립 데스 ${avgTeamIsoDeaths}회를 줄이면 2코어 역전 각 극대화`,
-      currentValue: `고립 데스 ${avgTeamIsoDeaths}회/판`,
-      goalValue: '팀 고립 데스 3회 이하',
-      metricKey: 'death_heatmap',
-      difficulty: 'easy',
-      score: (behindCount > 0 ? 32 : 10) + avgTeamIsoDeaths * 12,
-    },
-    {
-      key: 'voice_strongside_snowball',
-      timingTag: '강사이드 우위 · 6~14분',
-      title: '유리한 라인 웨이브 선푸시 → 3인 합류로 첫 유충·전령 확정 콜',
-      voiceScript:
-        '“우리 라인 선턴 잡았어! 지금 웨이브 박고 3명이서 유충/전령 바로 치자!”',
-      whyNow: `강사이드 전환 점수 ${strongSideConversionScore}점 · 라인 우위를 팀 오브젝트로 즉시 환전`,
-      currentValue: `확보율 ${strongSideObjSecureRate}%`,
-      goalValue: '강사이드 경기 오브젝트 65%+',
-      metricKey: 'early_skirmish_join',
-      difficulty: 'easy',
-      score: 100 - strongSideConversionScore + (strongSideMatchCount > 0 ? 15 : 0),
+        (asymmetricMatchCount > 0 ? 40 : 18) +
+        Math.max(0, fourPillarSummary.avgEarlyDeaths14m - 8) * 8 +
+        weakSideAvgIsolatedDeaths * 14,
     },
   ];
 
@@ -806,22 +839,22 @@ export function computeTeamCoachingBriefing(
       ? `최근 ${analyzedMatchCount}경기`
       : `전체 자유랭크 ${analyzedMatchCount}경기`;
 
-  let bannerTitle = `데이터 분석 결과 · ${scopeLabel} 팀 합류력을 바탕으로 한 단계 도약 중인 성장 스쿼드`;
-  let bannerSummary = `${scopeLabel} ${wins}승 ${losses}패(승률 ${winRate}%) 흐름 속에서 킬 직결 유효 딜 ${teamEffectiveDmgRatio}% · 가치 데스 ${teamValueDeathRate}%의 실속 있는 팀 교전을 보여주고 있습니다. ${growthPoints[0]?.category || '오브젝트 60초 전 시야'} 팀 콜만 맞추면 티어 격차가 큰 자유랭크에서도 안정적으로 승률을 끌어올릴 잠재력이 큽니다.`;
-  let growthDirectionTag = growthPoints[0]?.category || '팀 시야 · 합류 루틴';
+  let bannerTitle = `4대 승리 기둥 진단 · ${scopeLabel} 평균 ${fourPillarSummary.avgPassCount}/4 충족 (${wins}승 ${losses}패)`;
+  let bannerSummary = `${scopeLabel} 4대 기둥 3개↑ 충족률 ${fourPillarSummary.threePlusRate}% · 팀 한타 생존율 ${fourPillarSummary.avgTfSurvival}% · 오브젝트 직전 데스 ${avgTeamPreObjDeaths}회입니다. ${growthPoints[0]?.category || '② 오브젝트 선합류 인원 우세'} 기준만 채우면 안정적으로 승률을 끌어올릴 수 있습니다.`;
+  let growthDirectionTag = growthPoints[0]?.category || '② 오브젝트 선합류';
 
   if (winRate >= 60 && aheadThrowCount === 0) {
-    bannerTitle = `데이터 분석 결과 · 강사이드 주도권과 팀 합류가 맞물린 '상승 궤도 스쿼드'`;
-    bannerSummary = `${scopeLabel} ${wins}승 ${losses}패(승률 ${winRate}%)로 흐름이 매우 좋습니다. 오브젝트 확보율 ${scopedSummary.objectiveSecureRate}% · 킬 직결 유효 딜 ${teamEffectiveDmgRatio}%를 유지하면서, 강팀을 만났을 때의 약사이드 버티기 콜까지 다듬으면 연승을 이어갈 수 있습니다.`;
+    bannerTitle = `4대 승리 기둥 충족 · 강사이드 주도권과 선합류가 맞물린 '상승 궤도 스쿼드'`;
+    bannerSummary = `${scopeLabel} ${wins}승 ${losses}패(승률 ${winRate}%) · 4대 기둥 3개↑ 충족률 ${fourPillarSummary.threePlusRate}%입니다. 오브젝트 확보율 ${scopedSummary.objectiveSecureRate}% · 한타 생존율 ${fourPillarSummary.avgTfSurvival}%를 팀 표준 루틴으로 고정하세요.`;
   } else if (aheadCount >= 2 && aheadThrowCount > 0) {
-    bannerTitle = `데이터 분석 결과 · 초반 설계력은 이미 탄탄, '중후반 굳히기 콜'만 맞추면 즉시 연승 궤도`;
-    bannerSummary = `${scopeLabel} 중 ${aheadCount}판에서 초반 주도권을 잡을 만큼 팀 초반 저력이 확인되었습니다. 유리했던 판의 오브젝트 직전 데스(${aheadAvgPreObjDeaths}회)만 팀 콜로 막아내면 지금 경기력 그대로도 승률이 크게 뛸 잠재력이 큽니다.`;
+    bannerTitle = `초반 기반(①)은 탄탄 · 리스크 관리(③) 콜만 맞추면 즉시 연승 궤도`;
+    bannerSummary = `${scopeLabel} 중 ${aheadCount}판에서 15분 리드를 잡았지만 리드 경기 중 ${aheadThrowCount}판에서 역전 분기가 나왔습니다. 오브젝트 직전 데스(${avgTeamPreObjDeaths}회)를 4회 이하로만 억제해도 굳히기 승률이 급상승합니다.`;
   } else if (behindCount >= Math.ceil(analyzedMatchCount / 2)) {
-    bannerTitle = `데이터 분석 결과 · 강한 상대를 만난 구간에서도 끝까지 반격 각을 찾는 '회복력 성장 구간'`;
-    bannerSummary = `${scopeLabel} 중 ${behindCount}판이 초반 열세로 시작할 만큼 만만치 않은 자유랭크 매치업이었지만, 팀 킬 직결 유효 딜 ${teamEffectiveDmgRatio}% · 가치 데스 ${teamValueDeathRate}%로 한타 저력을 입증했습니다. 약사이드 버티기와 60초 전 시야선 방어 콜을 맞추면 강팀 상대로도 역전 승률을 높일 수 있습니다.`;
+    bannerTitle = `초반 열세 구간 · 리스크 관리(③)와 한타 생존(④)으로 반격 각 확보`;
+    bannerSummary = `${scopeLabel} 중 ${behindCount}판이 15분 열세로 출발했으나 팀 유효 딜 ${teamEffectiveDmgRatio}% · 한타 생존율 ${fourPillarSummary.avgTfSurvival}%로 반격 저력을 보였습니다. 오브젝트 직전 단독 잘림을 끊고 수적 우세 교전만 선택하세요.`;
   } else if (asymmetricMatchCount >= Math.ceil(analyzedMatchCount / 2)) {
-    bannerTitle = `데이터 분석 결과 · 라인 격차 비대칭이 큰 자유랭크에서 '강·약사이드 운영'으로 도약할 시점`;
-    bannerSummary = `${scopeLabel} 중 ${asymmetricMatchCount}경기에서 라인별 15분 골드 격차가 1,100G 이상 벌어졌습니다. 개인 라인전 부담을 덜고 "약사이드는 버티고, 강사이드 턴을 오브젝트로 환전"하는 팀 공식만 통일하면 승률이 안정적으로 상승합니다.`;
+    bannerTitle = `비대칭 라인전 구간 · 약사이드 생존(①)과 오브젝트 선합류(②)로 도약할 시점`;
+    bannerSummary = `${scopeLabel} 중 ${asymmetricMatchCount}경기에서 라인 격차가 크게 벌어졌습니다. 약사이드는 14분 전 데스를 억제하고, 강사이드 턴을 수적 우세 오브젝트로 환전하는 팀 공식을 통일하세요.`;
   }
 
   return {
@@ -836,6 +869,10 @@ export function computeTeamCoachingBriefing(
     avgGoldDiff15: scopedSummary.avgGoldDiff15,
     objectiveVisionRate: scopedSummary.objectiveVisionScoreRate,
     objectiveSecureRate: scopedSummary.objectiveSecureRate,
+    avgObjNumAdv: fourPillarSummary.avgObjNumAdv,
+    avgPreObjDeaths: fourPillarSummary.avgPreObjDeaths,
+    avgTfSurvival: fourPillarSummary.avgTfSurvival,
+    fourPillarThreePlusRate: fourPillarSummary.threePlusRate,
     teamValueDeathRate,
     teamEffectiveDmgRatio,
     bannerTitle,

@@ -196,9 +196,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const visibleStripMatches = briefing.recentMatches.slice(0, 5);
   const latestMatchId = visibleStripMatches[0]?.matchId || matches[0]?.matchId || '';
 
-  // Micro-visualization helpers
+  // Micro-visualization helpers (4 Win Pillars)
   const winRingCircumference = 2 * Math.PI * 16;
   const winRingDash = Math.max(0, Math.min(100, briefing.winRate)) / 100 * winRingCircumference;
+  const pillarThreePlusRate = briefing.fourPillarThreePlusRate ?? 0;
 
   return (
     <div className="space-y-6">
@@ -210,7 +211,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[11px] font-bold tracking-wide px-2.5 py-1 rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                TEAM TELEMETRY
+                TEAM TELEMETRY · 4 WIN PILLARS
               </span>
               <span className="text-xs font-mono tabular-nums text-[#5A665C]">
                 {horizon === 'recent5'
@@ -245,15 +246,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
 
-          {/* 3 Pulse KPIs: Win Rate + Strongest / Weakest Game-Flow Stage */}
+          {/* 3 Pulse KPIs: Win Rate & 4-Pillar Fulfillment + Strongest / Weakest Game-Flow Stage */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            {/* KPI 01: Win Rate with Radial Ring */}
+            {/* KPI 01: Win Rate & 4-Pillar 3+ Fulfillment Rate */}
             <div className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <p className="text-xs font-medium text-[#5A665C]">
                     <span className="font-mono text-[11px] text-[#4D7C0F] mr-1.5">01</span>
-                    {horizon === 'recent5' ? '최근 팀 성적' : '누적 팀 성적'}
+                    {horizon === 'recent5' ? '최근 성적 · 4대 기둥' : '누적 성적 · 4대 기둥'}
                   </p>
                   <div className="flex items-baseline gap-2.5">
                     <span className="text-2xl sm:text-[28px] font-extrabold text-[#121A14] font-mono tabular-nums tracking-tight leading-none">
@@ -288,9 +289,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E1E5DC] text-xs">
                 <span className="text-[#5A665C] font-mono tabular-nums truncate">
+                  기둥 3개↑{' '}
+                  <strong className={pillarThreePlusRate >= 50 ? 'text-[#3F6212]' : 'text-[#BE123C]'}>
+                    {pillarThreePlusRate}%
+                  </strong>
                   {horizon === 'recent5' && briefing.totalFlexMatchCount > briefing.analyzedMatchCount
-                    ? `전체 대비 ${formatSigned(briefing.winRateDeltaFromAll, 1)}%p`
-                    : '자유랭크 5:5'}
+                    ? ` · 전체比 ${formatSigned(briefing.winRateDeltaFromAll, 1)}%p`
+                    : ''}
                 </span>
                 <button
                   type="button"
@@ -398,6 +403,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
               {visibleStripMatches.map((m) => {
                 const dateLabel = formatShortDate(m.gameCreation).split(' ')[0] || '';
+                const pillarPass = m.fourPillarPassCount;
                 return (
                   <button
                     key={m.matchId}
@@ -421,9 +427,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           {dateLabel}
                         </span>
                       </div>
-                      <span className="text-[11px] font-mono tabular-nums text-[#5A665C] whitespace-nowrap shrink-0">
-                        {formatMinSec(m.gameDurationSec)}
-                      </span>
+                      {pillarPass !== undefined ? (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                            pillarPass >= 3
+                              ? 'bg-[#ECFCCB] text-[#3F6212]'
+                              : pillarPass === 2
+                                ? 'bg-[#FEF9C3] text-[#A16207]'
+                                : 'bg-[#FFE4E6] text-[#BE123C]'
+                          }`}
+                        >
+                          기둥 {pillarPass}/4
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-mono tabular-nums text-[#5A665C] whitespace-nowrap shrink-0">
+                          {formatMinSec(m.gameDurationSec)}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums">

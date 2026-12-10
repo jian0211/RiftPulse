@@ -83,15 +83,15 @@ const VIEW_TITLES: Record<NavView, string> = {
 
 const VIEW_DESCRIPTIONS: Record<NavView, string> = {
   overview:
-    '최근 경기 승률과 핵심 지표, AI 감독 5분 브리핑 및 다음 판 보이스 콜 약속을 한눈에 확인합니다.',
+    '4대 승리 기둥 핵심 지표와 AI 감독 5분 브리핑, 다음 판 보이스 콜 약속을 한눈에 확인합니다.',
   replay:
-    '개별 경기의 골드·승률 흐름, 포지션별 점수, 오브젝트 60초 전 시야·교전, 데스 히트맵을 정밀 복기합니다.',
+    '개별 경기의 4대 승리 기둥, 2계층 역할·2×2 진단, 오브젝트 합류 인원 우세, 데스 히트맵을 정밀 복기합니다.',
   trends:
-    '누적 경기의 시간대별 승률·조합·듀오 시너지 트렌드를 살피고 AI 감독과 1:1 전술 코칭을 진행합니다.',
+    '누적 경기의 4대 기둥 성장 추이와 조합·듀오 시너지를 살피고 AI 감독과 1:1 전술 코칭을 진행합니다.',
   principles:
-    '4대 승리 조건, 포지션·아키타입별 2계층 채점 기준 등 우리 팀의 실제 승리 공식과 분석 원칙을 안내합니다.',
+    '4대 승리 기둥, 포지션·아키타입 2계층 채점 기준, 노이즈 필터, 2×2 진단 사분면 등 팀 분석 원칙을 안내합니다.',
   individual:
-    '선택한 멤버의 5대 능력치 레이더, 주력 챔피언·아키타입 숙련도, 개인 미션과 최근 경기 성적을 확인합니다.',
+    '선택한 멤버의 2계층 누적 숙련도, 2×2 진단 사분면 분포, 5대 능력치 레이더와 개인 미션을 확인합니다.',
   roster:
     '고정 6인 로스터 계정 정보를 관리하고 Riot Match-V5 API에서 자유랭크 5:5 (3인+) 경기를 동기화합니다.',
 };
@@ -483,7 +483,7 @@ export default function App() {
           m.gameName === act.targetName
       );
       const updated = await api.createAction({
-        metricKey: 'objective_vision_60s',
+        metricKey: 'early_skirmish_join',
         difficulty: act.difficulty,
         targetScope: matchedMember ? matchedMember.memberKey : 'TEAM',
         targetName: matchedMember ? matchedMember.displayName : act.targetName || '팀 전체',

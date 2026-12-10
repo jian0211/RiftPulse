@@ -25,7 +25,11 @@ import {
 import { analyzeTeamCompIdentity } from '../lib/championArchetypes';
 import { formatKstDateTime } from '../lib/dateFormat';
 import { evaluatePlayerRoleScorecard } from '../lib/roleBenchmarks';
-import { evaluateMatchFourPillars, PillarStatus } from '../lib/winPillars';
+import {
+  evaluateDiagnosticQuadrant,
+  evaluateMatchFourPillars,
+  PillarStatus,
+} from '../lib/winPillars';
 import {
   ActionItem,
   AnalyzedMatch,
@@ -422,69 +426,132 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         />
       )}
 
-      {/* TAB 3: 2-LAYER ROLE SCORECARDS */}
+      {/* TAB 3: 2-LAYER ROLE SCORECARDS & 2×2 DIAGNOSTIC QUADRANT */}
       {activeTab === 'roles' && (
         <div className="space-y-4">
           <div className="rp-anchor px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A3B8A9]">
             <div className="flex items-center gap-2.5">
               <Layers className="w-4 h-4 text-[#84CC16] shrink-0" />
               <span>
-                <strong className="text-[#F7FAF7]">2계층 역할 평가</strong>: 포지션 공통 기본 의무{' '}
-                <strong className="text-[#84CC16]">60점</strong> + 챔피언 세부 아키타입{' '}
-                <strong className="text-[#D9F99D]">40점</strong> (기본 의무 2개 이상 미달 시 최고 등급 B 제한)
+                <strong className="text-[#F7FAF7]">2계층 역할 평가 × 2×2 진단</strong>: 기본 의무{' '}
+                <strong className="text-[#84CC16]">60점</strong> + 아키타입 특화{' '}
+                <strong className="text-[#D9F99D]">40점</strong> (기본 의무 2개↑ 미달 시 B 상한) · 팀 4대 기둥{' '}
+                <strong className="text-[#F7FAF7] font-mono">{fourPillars?.passCount ?? 0}/4</strong>와 교차 진단
               </span>
             </div>
           </div>
 
-          {roleScorecards.map(({ player, scorecard }) => (
-            <div
-              key={player.role}
-              className="rp-card p-5 space-y-3.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <ChampionAvatar
-                    championName={player.championName}
-                    ddragonVersion={ddragonVersion}
-                    size="md"
-                    tone="ally"
-                  />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                        {ROLE_LABELS[player.role]}
-                      </span>
-                      <span className="text-sm font-extrabold text-[#121A14]">
+          {/* 5-Player 2x2 Diagnostic Quadrant Summary Strip */}
+          {fourPillars && roleScorecards.length > 0 && (
+            <div className="rp-card p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
+                    2×2 DIAGNOSTIC QUADRANT · 팀 기둥 × 개인 2계층
+                  </p>
+                  <p className="text-xs text-[#5A665C] mt-0.5">
+                    팀 4대 기둥 충족({fourPillars.passCount >= 3 ? '충족' : '미달'})과 개인 2계층 성적(A 이상 · Guardrail 미발동)을 교차해 원인을 분리합니다.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {roleScorecards.map(({ player, scorecard }) => {
+                  const q = evaluateDiagnosticQuadrant(fourPillars, scorecard);
+                  return (
+                    <div
+                      key={`q_${player.role}`}
+                      className="rp-card-subtle p-3 space-y-1.5"
+                      title={`${q.title} (${q.badge}) — ${q.nextAction}`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                        <span className="font-mono font-bold text-[#4D7C0F]">
+                          {ROLE_LABELS[player.role]}
+                        </span>
+                        <span className="font-mono font-extrabold text-[#121A14] tabular-nums">
+                          {scorecard.grade} ({scorecard.totalScore})
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-[#121A14] truncate">
                         {player.displayName}
+                      </p>
+                      <span
+                        className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${q.pillClass}`}
+                      >
+                        {q.shortLabel}
                       </span>
-                      <span className="text-xs text-[#5A665C]">({player.championName})</span>
                     </div>
-                    <p className="text-xs font-mono tabular-nums text-[#5A665C] mt-1">
-                      KDA{' '}
-                      <strong className="text-[#121A14]">
-                        {player.kills}/{player.deaths}/{player.assists}
-                      </strong>{' '}
-                      · KP {player.killParticipation}% · 딜 비중 {player.damageShare.toFixed(1)}% ·
-                      한타 생존 {player.teamfightSurvivalRate ?? 55}%
-                    </p>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {roleScorecards.map(({ player, scorecard }) => {
+            const q = fourPillars ? evaluateDiagnosticQuadrant(fourPillars, scorecard) : null;
+            return (
+              <div
+                key={player.role}
+                className="rp-card p-5 space-y-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <ChampionAvatar
+                      championName={player.championName}
+                      ddragonVersion={ddragonVersion}
+                      size="md"
+                      tone="ally"
+                    />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
+                          {ROLE_LABELS[player.role]}
+                        </span>
+                        <span className="text-sm font-extrabold text-[#121A14]">
+                          {player.displayName}
+                        </span>
+                        <span className="text-xs text-[#5A665C]">({player.championName})</span>
+                        {q && (
+                          <span
+                            title={`${q.summary} · ${q.nextAction}`}
+                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${q.pillClass}`}
+                          >
+                            {q.shortLabel} · {q.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-mono tabular-nums text-[#5A665C] mt-1">
+                        KDA{' '}
+                        <strong className="text-[#121A14]">
+                          {player.kills}/{player.deaths}/{player.assists}
+                        </strong>{' '}
+                        · KP {player.killParticipation}% · 딜 비중 {player.damageShare.toFixed(1)}% ·
+                        한타 생존 {player.teamfightSurvivalRate ?? 55}%
+                      </p>
+                    </div>
                   </div>
+
+                  {player.memberKey && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectMember(player.memberKey!)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] cursor-pointer transition-colors"
+                    >
+                      <span>개인 페이지</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
 
-                {player.memberKey && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectMember(player.memberKey!)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] cursor-pointer transition-colors"
-                  >
-                    <span>개인 페이지</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
+                {q && (
+                  <p className="text-[11px] text-[#5A665C] bg-[#F7F8F5] border border-[#E1E5DC] rounded-xl px-3 py-2 leading-relaxed">
+                    <strong className={q.toneClass}>{q.title}:</strong> {q.nextAction}
+                  </p>
                 )}
-              </div>
 
-              <RoleScorecardTable scorecard={scorecard} mode="compact" />
-            </div>
-          ))}
+                <RoleScorecardTable scorecard={scorecard} mode="compact" />
+              </div>
+            );
+          })}
         </div>
       )}
 

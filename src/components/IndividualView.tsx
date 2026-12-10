@@ -43,6 +43,7 @@ import {
 import { formatKstDateTime } from '../lib/dateFormat';
 import { computeMemberProfileDeepDive } from '../lib/memberProfileAnalytics';
 import { computeMemberRoleMastery } from '../lib/roleBenchmarks';
+import { DIAGNOSTIC_QUADRANTS_META } from '../lib/winPillars';
 import {
   countMatchesBySeason,
   filterMatchesBySeason,
@@ -1645,6 +1646,73 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                 </div>
               </div>
 
+              {/* 2×2 Diagnostic Quadrant Distribution (Team 4 Pillars × Individual 2-Layer) */}
+              {deepDive && deepDive.quadrantDistribution.totalGames > 0 && (
+                <section className="rp-card p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <span className="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
+                        2×2 DIAGNOSTIC QUADRANT · {deepDive.quadrantDistribution.totalGames}경기
+                      </span>
+                      <h3 className="text-base font-extrabold text-[#121A14]">
+                        {player.displayName}님의 2×2 복기 진단 분포 (팀 4대 기둥 × 개인 2계층)
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                      <span
+                        className={`px-2.5 py-1 rounded-full font-bold border ${deepDive.quadrantDistribution.dominantQuadrant.pillClass}`}
+                      >
+                        주된 패턴: {deepDive.quadrantDistribution.dominantQuadrant.shortLabel}
+                      </span>
+                      {deepDive.quadrantDistribution.guardrailCapCount > 0 && (
+                        <span className="px-2.5 py-1 rounded-full font-bold bg-[#FEF9C3] border border-[#FDE047] text-[#A16207]">
+                          ⚠ Guardrail(B 상한) {deepDive.quadrantDistribution.guardrailCapCount}회
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {DIAGNOSTIC_QUADRANTS_META.map((meta) => {
+                      const count = deepDive.quadrantDistribution.counts[meta.id] ?? 0;
+                      const rate = deepDive.quadrantDistribution.rates[meta.id] ?? 0;
+                      const isDominant =
+                        deepDive.quadrantDistribution.dominantQuadrant.id === meta.id && count > 0;
+                      return (
+                        <div
+                          key={meta.id}
+                          className={`rounded-2xl p-3.5 border transition-colors space-y-1.5 ${
+                            isDominant
+                              ? meta.activeClass
+                              : 'bg-[#F7F8F5] border-[#E1E5DC]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-xs font-extrabold ${meta.toneClass}`}>
+                              {meta.shortLabel}
+                            </span>
+                            <span className="font-mono text-sm font-extrabold text-[#121A14] tabular-nums">
+                              {count}판 ({rate}%)
+                            </span>
+                          </div>
+                          <p className="text-[10px] font-mono text-[#5A665C]">{meta.badge}</p>
+                          <p className="text-[11px] text-[#5A665C] leading-relaxed">
+                            {meta.summary}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-xs text-[#5A665C] bg-[#F7F8F5] border border-[#E1E5DC] rounded-xl px-3.5 py-2.5 leading-relaxed">
+                    <strong className={deepDive.quadrantDistribution.dominantQuadrant.toneClass}>
+                      {deepDive.quadrantDistribution.dominantQuadrant.title}:
+                    </strong>{' '}
+                    {deepDive.quadrantDistribution.dominantQuadrant.nextAction}
+                  </p>
+                </section>
+              )}
+
               {/* Strengths & Improvements (7 cols) + Personal Missions (5 cols) */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 <div className="xl:col-span-7 space-y-6">
@@ -1831,7 +1899,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                           required
                           value={customTitle}
                           onChange={(e) => setCustomTitle(e.target.value)}
-                          placeholder="예: 첫 용 1분 전 제어와드 1개 챙기기"
+                          placeholder="예: 오브젝트 45초 전 라인 선푸시 후 선합류하기"
                           className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
                         />
                       </div>
@@ -1844,7 +1912,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                             type="text"
                             value={customGoal}
                             onChange={(e) => setCustomGoal(e.target.value)}
-                            placeholder="예: 경기당 3개 이상"
+                            placeholder="예: 오브젝트 직전 데스 0~1회 · 한타 생존 60%+"
                             className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
                           />
                         </div>
@@ -1873,7 +1941,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                           type="text"
                           value={customHow}
                           onChange={(e) => setCustomHow(e.target.value)}
-                          placeholder="예: 귀환할 때마다 75G 확인하고 바로 구매"
+                          placeholder="예: 용/전령 45초 전 강가 시야 없는 단독 진입 금지 · 팀과 함께 합류"
                           className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
                         />
                       </div>
@@ -2241,6 +2309,16 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                                   <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#5A665C]">
                                     {log.archetypeTag}
                                   </span>
+                                  {log.quadrantShortLabel && (
+                                    <span
+                                      className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${
+                                        log.quadrantPillClass ||
+                                        'bg-[#F7F8F5] text-[#5A665C] border-[#E1E5DC]'
+                                      }`}
+                                    >
+                                      {log.quadrantShortLabel}
+                                    </span>
+                                  )}
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[#5A665C] tabular-nums">
@@ -2255,6 +2333,22 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                                   >
                                     {log.ourTeamId === 100 ? '블루' : '레드'}
                                   </span>
+                                  {log.fourPillarPassCount !== undefined && (
+                                    <>
+                                      <span>·</span>
+                                      <span
+                                        className={`font-bold ${
+                                          log.fourPillarPassCount >= 3
+                                            ? 'text-[#3F6212]'
+                                            : log.fourPillarPassCount === 2
+                                              ? 'text-[#A16207]'
+                                              : 'text-[#BE123C]'
+                                        }`}
+                                      >
+                                        팀 기둥 {log.fourPillarPassCount}/4
+                                      </span>
+                                    </>
+                                  )}
                                   {patch && (
                                     <>
                                       <span>·</span>
@@ -2291,10 +2385,10 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
 
                               <div className="hidden sm:block text-right">
                                 <div className="font-semibold text-[#121A14]">
-                                  시야 {log.visionScore}
+                                  생존 {log.teamfightSurvivalRate ?? 55}%
                                 </div>
                                 <div className="text-[10px] text-[#5A665C]">
-                                  제어와드 {log.controlWardsBought}
+                                  VSPM {(log.vspm ?? 0).toFixed(2)}
                                 </div>
                               </div>
 
@@ -2302,6 +2396,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                                 className={`px-2.5 py-1 text-[11px] font-extrabold rounded-full border ${gradeBadgeLightClass(log.roleGrade)}`}
                               >
                                 {log.roleScore} · {log.roleGrade}
+                                {log.gradeCapped ? ' (상한)' : ''}
                               </span>
 
                               <ChevronRight className="w-4 h-4 text-[#8A978C] group-hover:text-[#4D7C0F] transition-colors" />

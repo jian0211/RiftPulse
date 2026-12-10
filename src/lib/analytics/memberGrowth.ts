@@ -11,7 +11,7 @@ import type {
   Role,
   TeamAggregateSummary,
 } from '../../types/analytics.ts';
-import { formatSecToMinSec, formatSigned, ROLE_CW_TARGETS } from './formatters.ts';
+import { formatSigned } from './formatters.ts';
 
 function clampScore(val: number): number {
   return Math.max(22, Math.min(98, Math.round(val)));
@@ -29,31 +29,55 @@ function computePlayerFiveAxes(p: PlayerAggregate): {
     56 + p.avgGoldDiff15 / 32 + p.avgCsDiff15 * 0.9 + (p.avgTurretPlates - 1.2) * 5
   );
 
-  // 2. 시야 기여도 (role-adjusted control ward attainment + VSPM)
-  const cwRatio = p.avgControlWards / Math.max(1, p.expectedControlWards);
-  const vspmBase = p.primaryRole === 'SUP' ? 2.1 : p.primaryRole === 'JUG' ? 1.25 : 0.85;
+  // 2. 시야 기여도 (VSPM + 적 와드 제거 — 단순 제어와드 구매 수 제외)
+  const vspmBase = p.primaryRole === 'SUP' ? 1.8 : p.primaryRole === 'JUG' ? 1.1 : 0.75;
+  const clearBase = p.primaryRole === 'SUP' ? 6.0 : p.primaryRole === 'JUG' ? 3.5 : 2.0;
   const vspmRatio = p.avgVspm / vspmBase;
-  const vision = clampScore(32 + Math.min(1.35, cwRatio) * 34 + Math.min(1.35, vspmRatio) * 28);
-
-  // 3. 생존 · 안정성 (isolated deaths + pre-objective deaths suppression)
-  const survivability = clampScore(
-    92 - p.avgIsolatedDeaths * 16 - p.avgPreObjectiveDeaths * 22
+  const clearRatio = p.avgWardsCleared / clearBase;
+  const vision = clampScore(
+    30 + Math.min(1.35, vspmRatio) * 40 + Math.min(1.35, clearRatio) * 24
   );
 
-  // 4. 템포 · 귀환 효율 (1st core speed + gold hoarding restraint)
-  const coreBonus =
-    p.avgFirstCoreSec !== null
-      ? Math.max(-12, Math.min(14, (760 - p.avgFirstCoreSec) / 14))
-      : 0;
-  const tempo = clampScore(84 - p.avgGoldHoardMinutes * 11 + coreBonus);
+  // 3. 생존 · 안정성 (한타 생존율 + 오브젝트 직전/고립/손해 데스 억제)
+  const survivability = clampScore(
+    64 +
+      (p.avgTeamfightSurvivalRate - 55) * 0.8 -
+      p.avgIsolatedDeaths * 11 -
+      p.avgPreObjectiveDeaths * 16 -
+      Math.max(0, p.avgCostlyDeaths - 2) * 6
+  );
 
-  // 5. 교전 · 전환 효율 (damage/gold ratio, tank absorption for frontline, KP%)
+  // 4. 성장 · 오브젝트 템포 (CSPM 또는 서폿 KP + 포탑/오브젝트 전환 — 골드 묵히기 제외)
+  const cspmBase =
+    p.primaryRole === 'ADC'
+      ? 7.2
+      : p.primaryRole === 'MID'
+        ? 6.8
+        : p.primaryRole === 'TOP'
+          ? 6.6
+          : p.primaryRole === 'JUG'
+            ? 5.8
+            : 1.0;
+  const tempo =
+    p.primaryRole === 'SUP'
+      ? clampScore(48 + (p.avgKp - 52) * 1.1 + p.avgCcSeconds * 0.45)
+      : clampScore(
+          54 +
+            (p.avgCspm - cspmBase) * 12 +
+            Math.min(14, (p.avgTurretDamage + p.avgObjectiveDamage) / 1400)
+        );
+
+  // 5. 교전 · 전환 효율 (유효 딜 비율, 딜/골드 효율, 앞라인 피해 흡수, KP%)
   const roleEff =
     p.primaryRole === 'SUP'
       ? (p.avgKp - 55) * 0.9 + p.avgTankShare * 0.5
       : p.primaryRole === 'TOP'
-        ? (p.avgDamagePerGold - 0.85) * 40 + (p.avgTankShare - 22) * 0.8 + (p.avgKp - 50) * 0.5
-        : (p.avgDamagePerGold - 0.9) * 48 + (p.avgKp - 55) * 0.7;
+        ? (p.avgEffectiveDamageRatio - 48) * 0.7 +
+          (p.avgDamagePerGold - 0.85) * 32 +
+          (p.avgTankShare - 22) * 0.7
+        : (p.avgEffectiveDamageRatio - 48) * 0.8 +
+          (p.avgDamagePerGold - 0.9) * 38 +
+          (p.avgKp - 55) * 0.5;
   const impact = clampScore(58 + roleEff);
 
   return { laning, vision, survivability, tempo, impact };
@@ -61,10 +85,10 @@ function computePlayerFiveAxes(p: PlayerAggregate): {
 
 function getZoneSafetyTip(zoneLabel: string): string {
   if (zoneLabel.includes('바론') || zoneLabel.includes('유충')) {
-    return '바론·유충 둥지 진입 전 팀원 2명 이상 합류와 강가 제어와드 1개를 먼저 확인하면 생존율이 크게 올라갑니다.';
+    return '바론·유충 둥지 진입 전 팀원 2명 이상 합류와 강가 진입 각을 먼저 확인하면 생존율이 크게 올라갑니다.';
   }
   if (zoneLabel.includes('드래곤')) {
-    return '드래곤 생성 60초 전 미리 귀환해 강가 시야를 선점하면 불리한 각도로 물리는 상황을 깔끔하게 줄일 수 있습니다.';
+    return '드래곤 생성 50초 전 라인 정리 후 본대와 함께 먼저 합류하면 불리한 각도로 물리는 상황을 크게 줄일 수 있습니다.';
   }
   if (zoneLabel.includes('사이드')) {
     return '사이드 라인에서는 상대 핵심 2명이 미니맵에서 사라졌을 때 한 웨이브만 욕심을 줄이면 성장 템포를 완벽히 지킬 수 있습니다.';
@@ -105,25 +129,28 @@ export function computeMemberGrowthProfile(
       axis: '시야 기여도',
       playerScore: playerAxes.vision,
       teamAvgScore: avgAxis('vision'),
-      rawLabel: `제어와드 ${player.avgControlWards}개 · VSPM ${player.avgVspm}`,
+      rawLabel: `VSPM ${player.avgVspm} · 와드 제거 ${player.avgWardsCleared}개`,
     },
     {
       axis: '생존 · 안정성',
       playerScore: playerAxes.survivability,
       teamAvgScore: avgAxis('survivability'),
-      rawLabel: `고립사 ${player.avgIsolatedDeaths}회 · 직전 ${player.avgPreObjectiveDeaths}회`,
+      rawLabel: `한타 생존 ${player.avgTeamfightSurvivalRate}% · 직전 ${player.avgPreObjectiveDeaths}회`,
     },
     {
-      axis: '템포 · 귀환',
+      axis: '성장 · 철거 템포',
       playerScore: playerAxes.tempo,
       teamAvgScore: avgAxis('tempo'),
-      rawLabel: `1코어 ${formatSecToMinSec(player.avgFirstCoreSec)} · 묵힘 ${player.avgGoldHoardMinutes}분`,
+      rawLabel:
+        player.primaryRole === 'SUP'
+          ? `KP ${player.avgKp}% · CC ${player.avgCcSeconds}초`
+          : `CSPM ${player.avgCspm} · 포탑 ${(player.avgTurretDamage / 1000).toFixed(1)}k`,
     },
     {
       axis: '교전 · 전환',
       playerScore: playerAxes.impact,
       teamAvgScore: avgAxis('impact'),
-      rawLabel: `딜효율 ${player.avgDamagePerGold}x · KP ${player.avgKp}%`,
+      rawLabel: `유효 딜 ${player.avgEffectiveDamageRatio}% · 딜효율 ${player.avgDamagePerGold}x`,
     },
   ];
 
@@ -143,22 +170,22 @@ export function computeMemberGrowthProfile(
   } else if (topAxis.axis === '시야 기여도') {
     playstyleTitle = '맵 장악 설계형 · 시야 리더';
     playstyleSubtitle =
-      '오브젝트와 강가 시야를 먼저 열어 팀원들이 자신 있게 한타를 열 수 있도록 판을 깔아주는 스타일입니다.';
+      '높은 분당 시야 점수와 와드 제거로 팀원들이 자신 있게 한타를 열 수 있도록 판을 깔아주는 스타일입니다.';
   } else if (topAxis.axis === '생존 · 안정성') {
     playstyleTitle = '안정적 흐름 유지형 · 신뢰할 수 있는 축';
     playstyleSubtitle =
-      '불필요한 데스를 최소화해 오브젝트 타이밍마다 안정적으로 화력과 인원을 지켜내는 단단한 스타일입니다.';
-  } else if (topAxis.axis === '템포 · 귀환') {
-    playstyleTitle = '빠른 코어 템포형 · 타이밍 스페셜리스트';
+      '한타 생존율과 오브젝트 직전 안정성이 높아 결정적인 타이밍마다 팀의 축을 지켜내는 스타일입니다.';
+  } else if (topAxis.axis === '성장 · 철거 템포') {
+    playstyleTitle = '성장·운영 템포형 · 전환 스페셜리스트';
     playstyleSubtitle =
-      '골드를 묵히지 않고 빠르게 핵심 아이템을 완성해 중반 타이밍 교전에서 힘을 발휘하는 스타일입니다.';
+      '안정적인 CS 수급과 교전 후 포탑·오브젝트 전환 속도로 팀 운영에 힘을 싣는 스타일입니다.';
   } else if (topAxis.axis === '교전 · 전환') {
     playstyleTitle = '한타 화력 전환형 · 클러치 플레이메이커';
     playstyleSubtitle =
-      '투자받은 골드 이상의 딜·탱킹·교전 기여를 뽑아내며 한타에서 존재감을 확실히 보여주는 스타일입니다.';
+      '투자받은 골드 이상의 유효 딜·탱킹·교전 기여를 뽑아내며 한타에서 존재감을 확실히 보여주는 스타일입니다.';
   }
 
-  // Build Strengths (always 2~3 concrete encouraging points)
+  // Build Strengths (always 2~3 concrete encouraging points — NO noise metrics)
   const strengthCandidates: Array<MemberCoachingPoint & { score: number }> = [];
 
   if (player.avgGoldDiff15 >= 120 || player.avgCsDiff15 >= 3) {
@@ -168,55 +195,61 @@ export function computeMemberGrowthProfile(
       title: '초반 15분부터 상대를 앞서는 확실한 라인전 기본기',
       evidence: `15분 평균 ${formatSigned(player.avgGoldDiff15)}G · CS ${formatSigned(player.avgCsDiff15, 1)} · 방패 ${player.avgTurretPlates}개`,
       potentialMessage:
-        '이미 초반 주도권을 잡는 능력이 탄탄합니다. 이 리드를 첫 유충·드래곤 합류로 연결하면 팀 전체 승률을 끌어올리는 핵심 엔진이 됩니다.',
+        '이미 초반 주도권을 잡는 능력이 탄탄합니다. 이 리드를 첫 유충·드래곤 선합류로 연결하면 팀 전체 승률을 끌어올리는 핵심 엔진이 됩니다.',
       score: playerAxes.laning + 12,
     });
   }
 
-  if (player.avgDamagePerGold >= 1.05 || player.avgKp >= 65) {
+  if (player.avgDamagePerGold >= 1.05 || player.avgEffectiveDamageRatio >= 54 || player.avgKp >= 65) {
     strengthCandidates.push({
       key: 'str_impact',
       category: '교전 · 전환 효율',
-      title: '팀 싸움에서 높은 존재감과 뛰어난 리소스 전환력',
-      evidence: `골드 대비 딜 효율 ${player.avgDamagePerGold}x · 킬 관여율 ${player.avgKp}% · 딜 비중 ${player.avgDamageShare}%`,
+      title: '팀 싸움에서 높은 존재감과 뛰어난 유효 화력 전환력',
+      evidence: `유효 딜 ${player.avgEffectiveDamageRatio}% · 딜 효율 ${player.avgDamagePerGold}x · KP ${player.avgKp}%`,
       potentialMessage:
-        '같은 골드를 받아도 교전에서 더 큰 영향력을 만들어내는 강점이 뚜렷합니다. 중후반 한타 포지셔닝이 받쳐주면 캐리력이 폭발할 잠재력이 큽니다.',
+        '허수 딜 없이 실제 킬과 교전 승리로 이어지는 영향력이 뚜렷합니다. 한타 생존이 받쳐주면 캐리력이 폭발할 잠재력이 큽니다.',
       score: playerAxes.impact + 10,
     });
   }
 
-  if (player.avgControlWards >= player.expectedControlWards * 0.85 || player.avgVspm >= 1.1) {
+  if (
+    (player.primaryRole === 'SUP' && player.avgVspm >= 1.75) ||
+    (player.primaryRole !== 'SUP' && player.avgVspm >= 1.05)
+  ) {
     strengthCandidates.push({
       key: 'str_vision',
-      category: '시야 기여도',
-      title: '팀 시야의 빈틈을 꾸준히 채워주는 맵 컨트롤 습관',
-      evidence: `경기당 제어와드 ${player.avgControlWards}개 (권장 ${player.expectedControlWards}) · VSPM ${player.avgVspm}`,
+      category: '시야 장악력 (VSPM)',
+      title: '높은 분당 시야 점수와 와드 제거로 맵 주도권을 지원하는 습관',
+      evidence: `VSPM ${player.avgVspm}/분 · 적 와드 제거 ${player.avgWardsCleared}개`,
       potentialMessage:
-        '이미 훌륭한 시야 감각을 갖추고 있어 오브젝트 1분 전 팀 콜의 중심 역할을 맡기 좋습니다.',
+        '꾸준한 시야 장악력을 갖추고 있어 오브젝트 선합류 콜의 중심 역할을 맡기 좋습니다.',
       score: playerAxes.vision + 10,
     });
   }
 
-  if (player.avgPreObjectiveDeaths <= 0.4 && player.avgIsolatedDeaths <= 1.2) {
+  if (
+    player.avgTeamfightSurvivalRate >= 60 ||
+    (player.avgPreObjectiveDeaths <= 0.5 && player.avgIsolatedDeaths <= 1.2)
+  ) {
     strengthCandidates.push({
       key: 'str_survival',
-      category: '안정적 생존력',
-      title: '중요한 순간 자리를 지키는 안정적인 데스 관리',
-      evidence: `경기당 고립사 ${player.avgIsolatedDeaths}회 · 오브젝트 45초 전 데스 ${player.avgPreObjectiveDeaths}회`,
+      category: '한타 생존 · 리스크 억제',
+      title: '한타 생존과 오브젝트 직전 자리 지키기가 탄탄한 안정성',
+      evidence: `한타 생존율 ${player.avgTeamfightSurvivalRate}% · 고립사 ${player.avgIsolatedDeaths}회 · 직전 데스 ${player.avgPreObjectiveDeaths}회`,
       potentialMessage:
-        '결정적인 타이밍에 먼저 잘리지 않는 안정감이 큰 자산입니다. 이 탄탄함을 바탕으로 한 발 더 적극적인 교전 설계를 시도해 볼 수 있습니다.',
+        '결정적인 타이밍에 먼저 잘리지 않고 교전에서 살아남아 포탑·바론으로 게임을 마무리하는 힘이 큽니다.',
       score: playerAxes.survivability + 8,
     });
   }
 
-  if (player.avgGoldHoardMinutes <= 2.2) {
+  if (player.avgTurretDamage >= 3500 || player.avgObjectiveDamage >= 15000) {
     strengthCandidates.push({
-      key: 'str_tempo',
-      category: '귀환 · 코어 템포',
-      title: '골드를 빠르게 아이템으로 바꾸는 깔끔한 귀환 템포',
-      evidence: `평균 1코어 ${formatSecToMinSec(player.avgFirstCoreSec)} · 1,300G+ 귀환 지연 ${player.avgGoldHoardMinutes}분`,
+      key: 'str_siege',
+      category: '오브젝트 · 철거 전환',
+      title: '교전 승리 후 포탑·오브젝트 철거로 이득을 굳히는 마무리 템포',
+      evidence: `포탑 딜 ${player.avgTurretDamage.toLocaleString()} · 오브젝트 딜 ${player.avgObjectiveDamage.toLocaleString()}`,
       potentialMessage:
-        '아이템 타이밍 손실이 적어 팀의 중반 파워 스파이크를 안정적으로 맞춰주는 강점이 있습니다.',
+        '킬 교환에서 그치지 않고 실제 건물과 오브젝트로 게임을 닫는 운영 전환력이 돋보입니다.',
       score: playerAxes.tempo + 8,
     });
   }
@@ -353,17 +386,20 @@ export function computeMemberGrowthProfile(
     (player.avgTeamfightSurvivalRate >= 64 ? 1 : player.avgTeamfightSurvivalRate < 48 ? -1 : 0) +
     (player.avgCcSeconds >= expectedCcSec ? 1 : player.avgCcSeconds < expectedCcSec * 0.6 ? -1 : 0);
   const tempoScore =
-    (role === 'SUP'
-      ? player.avgGoldHoardMinutes <= 1.5
+    role === 'SUP'
+      ? player.avgVspm >= 1.8
         ? 1
-        : player.avgGoldHoardMinutes >= 2.6
+        : player.avgVspm < 1.35
           ? -1
           : 0
-      : (player.avgCspm >= expectedCspm ? 1 : player.avgCspm < expectedCspm - 1.1 ? -1 : 0) +
-        (player.avgGoldHoardMinutes <= 1.8 ? 0 : -1));
+      : player.avgCspm >= expectedCspm
+        ? 1
+        : player.avgCspm < expectedCspm - 1.1
+          ? -1
+          : 0;
   const laneImpactScore =
-    (player.avgGoldDiff10 >= 150 ? 1 : player.avgGoldDiff10 <= -250 ? -1 : 0) +
-    (player.avgSoloKills >= 0.7 || player.firstBloodRate >= 28 ? 1 : 0);
+    (player.avgGoldDiff15 >= 250 ? 1 : player.avgGoldDiff15 <= -350 ? -1 : 0) +
+    (player.avgSoloKills >= 0.7 || player.avgCsDiff15 >= 5 ? 1 : 0);
 
   const toVerdict = (s: number): { verdict: 'strong' | 'average' | 'weak'; label: string } =>
     s >= 1
@@ -398,7 +434,7 @@ export function computeMemberGrowthProfile(
           ? role === 'ADC'
             ? `원딜 포지션 대비 포탑 딜(${player.avgTurretDamage.toLocaleString()})·오브젝트 딜(${player.avgObjectiveDamage.toLocaleString()})이 낮습니다. 한타 승리 후 킬 추격보다 포탑·용 타격을 먼저 챙겨야 합니다.`
             : role === 'JUG'
-              ? `정글 기준 오브젝트 딜(${player.avgObjectiveDamage.toLocaleString()})이 기대치(${expectedObjDmg.toLocaleString()}) 아래입니다. 유충·드래곤 첫 타격 타이밍을 앞당겨야 합니다.`
+              ? `정글 기준 오브젝트 딜(${player.avgObjectiveDamage.toLocaleString()})이 기대치(${expectedObjDmg.toLocaleString()}) 아래입니다. 유충·드래곤 선합류 타이밍을 앞당겨야 합니다.`
               : `교전 승리 이후 포탑(${player.avgTurretDamage.toLocaleString()})·방패(${player.avgTurretPlates}개) 환전 효율을 높여야 승리로 굳어집니다.`
           : `경기당 오브젝트 딜 ${player.avgObjectiveDamage.toLocaleString()} · 포탑 딜 ${player.avgTurretDamage.toLocaleString()}로 ${roleLabel} 역할을 실속 있게 수행 중입니다.`,
     },
@@ -412,7 +448,7 @@ export function computeMemberGrowthProfile(
           : `${player.avgTeamfightSurvivalRate}%`,
       subMetrics: [
         { label: 'CC 시간', value: `${player.avgCcSeconds}초` },
-        { label: '피해 경감', value: player.avgDamageMitigated.toLocaleString() },
+        { label: '유효 딜', value: `${player.avgEffectiveDamageRatio}%` },
         { label: '한타 생존율', value: `${player.avgTeamfightSurvivalRate}%` },
       ],
       verdict: combatV.verdict,
@@ -422,50 +458,57 @@ export function computeMemberGrowthProfile(
           ? role === 'ADC' || role === 'MID'
             ? `핵심 딜러인데 한타 생존율이 ${player.avgTeamfightSurvivalRate}%로 낮습니다. 상대 진입기 빠지기 전 앞포지션에서 먼저 끊기는 빈도를 줄여야 딜 지속력이 살아납니다.`
             : `CC 시간 ${player.avgCcSeconds}초 · 한타 생존율 ${player.avgTeamfightSurvivalRate}%로 아군 진영 보호 및 선진입 효율 보강이 필요합니다.`
-          : `한타 생존율 ${player.avgTeamfightSurvivalRate}% · CC ${player.avgCcSeconds}초 · 피해 경감 ${player.avgDamageMitigated.toLocaleString()}로 교전 안정감이 확보되어 있습니다.`,
+          : `한타 생존율 ${player.avgTeamfightSurvivalRate}% · CC ${player.avgCcSeconds}초 · 유효 딜 ${player.avgEffectiveDamageRatio}%로 교전 안정감이 확보되어 있습니다.`,
     },
     {
       key: 'tempo',
-      title: '성장 템포 · 자원 관리',
-      primaryLabel: role === 'SUP' ? '귀환 지연 (1,300G+)' : '분당 CS (CSPM)',
+      title: role === 'SUP' ? '시야 장악 · 와드 제거' : '성장 템포 · 자원 관리',
+      primaryLabel: role === 'SUP' ? '분당 시야 점수 (VSPM)' : '분당 CS (CSPM)',
       primaryValue:
+        role === 'SUP' ? `${player.avgVspm}/분` : `${player.avgCspm}`,
+      subMetrics:
         role === 'SUP'
-          ? `${player.avgGoldHoardMinutes}분`
-          : `${player.avgCspm}`,
-      subMetrics: [
-        { label: '분당 골드', value: `${player.avgGpm}G` },
-        { label: '15분 경험치', value: `${formatSigned(player.avgXpDiff15)}` },
-        { label: '귀환 지연', value: `${player.avgGoldHoardMinutes}분` },
-      ],
+          ? [
+              { label: '와드 제거', value: `${player.avgWardsCleared}개` },
+              { label: '킬 관여율', value: `${player.avgKp}%` },
+              { label: '손해 데스', value: `${player.avgCostlyDeaths}회` },
+            ]
+          : [
+              { label: '분당 골드', value: `${player.avgGpm}G` },
+              { label: '15분 경험치', value: `${formatSigned(player.avgXpDiff15)}` },
+              { label: '손해 데스', value: `${player.avgCostlyDeaths}회` },
+            ],
       verdict: tempoV.verdict,
       verdictLabel: tempoV.label,
       commentary:
         tempoV.verdict === 'weak'
           ? role === 'SUP'
-            ? `1,300G+ 귀환 지연이 ${player.avgGoldHoardMinutes}분입니다. 시야석·신발·제어와드 보충 귀환 타이밍을 한 박자 앞당겨야 합니다.`
-            : `${roleLabel} 평균 CSPM ${player.avgCspm}(권장 ${expectedCspm}+) · 귀환 지연 ${player.avgGoldHoardMinutes}분으로 중반 코어 템포가 늦어집니다. 사이드 웨이브 수급과 1,300G 즉시 귀환을 습관화해야 합니다.`
-          : `분당 ${player.avgGpm}G · CSPM ${player.avgCspm} · 15분 경험치 ${formatSigned(player.avgXpDiff15)}로 안정적인 성장 곡선을 유지 중입니다.`,
+            ? `서폿 분당 시야 점수(VSPM ${player.avgVspm})가 기본 의무 기준(1.80+) 아래입니다. 서폿 퀘스트 직후 렌즈 전환과 오브젝트 주변 와드 제거를 우선하세요.`
+            : `${roleLabel} 평균 CSPM ${player.avgCspm}(권장 ${expectedCspm}+)로 중반 성장 템포가 밀립니다. 교전 사이사이 사이드·미드 웨이브 수급을 놓치지 마세요.`
+          : role === 'SUP'
+            ? `분당 시야 ${player.avgVspm} · 와드 제거 ${player.avgWardsCleared}개 · KP ${player.avgKp}%로 서폿 기본 의무를 안정적으로 수행 중입니다.`
+            : `분당 ${player.avgGpm}G · CSPM ${player.avgCspm} · 15분 경험치 ${formatSigned(player.avgXpDiff15)}로 안정적인 성장 곡선을 유지 중입니다.`,
     },
     {
       key: 'laning_impact',
-      title: '라인전 1:1 임팩트',
-      primaryLabel: '10분 골드 격차',
-      primaryValue: `${formatSigned(player.avgGoldDiff10)}G`,
+      title: '라인전 1:1 · 초반 기반',
+      primaryLabel: '15분 맞라인 골드차',
+      primaryValue: `${formatSigned(player.avgGoldDiff15)}G`,
       subMetrics: [
-        { label: '10분 CS', value: `${formatSigned(player.avgCsDiff10, 1)}` },
+        { label: '15분 CS', value: `${formatSigned(player.avgCsDiff15, 1)}` },
+        { label: '10분 골드', value: `${formatSigned(player.avgGoldDiff10)}G` },
         { label: '솔로킬', value: `${player.avgSoloKills}회` },
-        { label: '선취점 관여', value: `${player.firstBloodRate}%` },
       ],
       verdict: laneV.verdict,
       verdictLabel: laneV.label,
       commentary:
         laneV.verdict === 'weak'
-          ? `10분 평균 ${formatSigned(player.avgGoldDiff10)}G · CS ${formatSigned(player.avgCsDiff10, 1)}로 초반 10분부터 주도권을 내주는 빈도가 높습니다. 1~5레벨 무리한 딜교환보다 웨이브 손실 차단이 우선입니다.`
-          : `10분 ${formatSigned(player.avgGoldDiff10)}G · 솔로킬 ${player.avgSoloKills}회 · 퍼블 관여 ${player.firstBloodRate}%로 초반 라인전 압박력이 확실합니다.`,
+          ? `15분 평균 ${formatSigned(player.avgGoldDiff15)}G · CS ${formatSigned(player.avgCsDiff15, 1)}로 초반 주도권을 내주는 빈도가 높습니다. 1~5레벨 무리한 딜교환보다 데스 억제와 웨이브 수급이 우선입니다.`
+          : `15분 ${formatSigned(player.avgGoldDiff15)}G · CS ${formatSigned(player.avgCsDiff15, 1)} · 솔로킬 ${player.avgSoloKills}회로 초반 기반이 탄탄합니다.`,
     },
   ];
 
-  // --- Honest, Individualized, Role-Specific Improvement Priorities (NO generic shared boilerplate!) ---
+  // --- Honest, Individualized, Role-Specific Improvement Priorities (2-Layer & 4-Pillar Aligned) ---
   const growthCandidates: Array<MemberCoachingPoint & { priority: number }> = [];
 
   // 1) Personal Win-vs-Loss sharpest drop (unique to THIS player's own matches)
@@ -479,13 +522,13 @@ export function computeMemberGrowthProfile(
       growthCandidates.push({
         key: 'ind_wl_preobj',
         category: '승패 분기 · 오브젝트 직전 사망',
-        title: `${player.displayName}님 패배 판에서 오브젝트 45초 전 데스가 급증(${wPreObj}→${lPreObj}회)`,
+        title: `${player.displayName}님 패배 판에서 오브젝트 직전 데스가 급증(${wPreObj}→${lPreObj}회)`,
         evidence: `승리 판 ${wPreObj}회 vs 패배 판 ${lPreObj}회 · ${roleLabel} 핵심 타이밍 이탈`,
         potentialMessage: `이긴 판에서는 오브젝트 직전 자리를 지켰지만, 진 판에서는 용·바론 직전에 먼저 끊기며 4:5 한타를 강요했습니다. 60초 카운트다운이 뜨면 사이드 파밍·시야 단독 확인을 즉시 중단해야 합니다.`,
         nextStepAction: {
           metricKey: 'fatal_deaths',
           difficulty: 'medium',
-          title: `${player.displayName} 오브젝트 45초 전 사망 ${lPreObj}→0.2회 이하로 차단`,
+          title: `${player.displayName} 오브젝트 직전 사망 ${lPreObj}→0.2회 이하로 차단`,
           currentValue: `패배 판 ${lPreObj}회`,
           goalValue: '경기당 0.2회 이하',
           howToExecute: '오브젝트 60초 전에는 무조건 본대와 합류해 단독 전진을 멈춥니다.',
@@ -533,7 +576,7 @@ export function computeMemberGrowthProfile(
         category: `${roleLabel} 합류 단절 · 팀 교전 누락`,
         title: `패배 판 킬 관여율이 ${wKp}%→${lKp}%로 급락하며 팀 교전에서 이탈`,
         evidence: `승리 판 KP ${wKp}% vs 패배 판 KP ${lKp}% (차이 -${kpDrop}%p)`,
-        potentialMessage: `이길 때는 팀 교전 중심에 서지만, 밀리는 판에서는 사이드 파밍이나 늦은 합류로 팀 싸움에 참여하지 못하는 경향이 뚜렷합니다. 2용·전령 타이밍 30초 전 미리 합류 동선을 잡아야 합니다.`,
+        potentialMessage: `이길 때는 팀 교전 중심에 서지만, 밀리는 판에서는 사이드 파밍이나 늦은 합류로 팀 싸움에 참여하지 못하는 경향이 뚜렷합니다. 2용·전령 타이밍 40초 전 미리 합류 동선을 잡아야 합니다.`,
         nextStepAction: {
           metricKey: 'early_skirmish_join',
           difficulty: 'medium',
@@ -547,14 +590,14 @@ export function computeMemberGrowthProfile(
     }
   }
 
-  // 2) Role-Specific Real-Metric Weaknesses (Tailored strictly to TOP / JUG / MID / ADC / SUP)
+  // 2) Role-Specific Real-Metric Weaknesses (2-Layer Core Duties — NO excluded noise metrics)
   if (role === 'ADC') {
-    if (player.avgTeamfightSurvivalRate < 54 || player.avgDeaths >= 5.2) {
+    if (player.avgTeamfightSurvivalRate < 60 || player.avgDeaths >= 5.2) {
       growthCandidates.push({
         key: 'role_adc_survival',
-        category: '원딜 핵심 · 한타 생존율 부족',
+        category: '원딜 기본 의무 · 한타 생존율 부족',
         title: `원딜 한타 생존율 ${player.avgTeamfightSurvivalRate}% · 평균 ${player.avgDeaths}데스로 딜 유지력 급감`,
-        evidence: `한타 생존율 ${player.avgTeamfightSurvivalRate}% · 아쉬운 데스 ${player.avgCostlyDeaths}회 · 유효 딜 ${player.avgEffectiveDamageRatio}%`,
+        evidence: `한타 생존율 ${player.avgTeamfightSurvivalRate}% (목표 ≥ 60%) · 손해 데스 ${player.avgCostlyDeaths}회 · 유효 딜 ${player.avgEffectiveDamageRatio}%`,
         potentialMessage: `원딜은 끝까지 살아남아 후반 포탑·바론 딜을 넣어야 합니다. 상대 암살자·이니시에이터 핵심 스킬이 빠지기 전 사거리 안으로 먼저 진입하는 습관을 반드시 고쳐야 합니다.`,
         nextStepAction: {
           metricKey: 'fatal_deaths',
@@ -564,23 +607,23 @@ export function computeMemberGrowthProfile(
           goalValue: '생존율 60%+ / 4데스 이하',
           howToExecute: '교전 개시 후 2초 동안 상대 주요 CC·돌진기가 빠진 것을 확인한 뒤 앞무빙합니다.',
         },
-        priority: 95 + (55 - player.avgTeamfightSurvivalRate),
+        priority: 95 + (60 - player.avgTeamfightSurvivalRate),
       });
     }
-    if (player.avgCspm > 0 && player.avgCspm < 6.7) {
+    if (player.avgCspm > 0 && player.avgCspm < 7.0) {
       growthCandidates.push({
         key: 'role_adc_cspm',
-        category: '원딜 성장 템포 · CS 수급 부족',
-        title: `원딜 분당 CS ${player.avgCspm}(권장 7.2+)로 2~3코어 타이밍이 지연됨`,
-        evidence: `CSPM ${player.avgCspm} · GPM ${player.avgGpm}G · 귀환 지연 ${player.avgGoldHoardMinutes}분`,
+        category: '원딜 기본 의무 · CS 수급 부족',
+        title: `원딜 분당 CS ${player.avgCspm}(기본 의무 7.2+)로 2~3코어 타이밍이 지연됨`,
+        evidence: `CSPM ${player.avgCspm} · GPM ${player.avgGpm}G`,
         potentialMessage: `교전 합류 이후 미드 웨이브와 정글 캠프 수급이 끊기면서 원딜 핵심 파워 스파이크가 늦어집니다. 15분 이후 미드 라인 정리 → 오브젝트 합류 루틴을 고정해야 합니다.`,
         nextStepAction: {
-          metricKey: 'core_and_gold_hoard',
+          metricKey: 'lane_diff_15',
           difficulty: 'easy',
-          title: `${player.displayName}(원딜) 분당 CS 7.2+ 및 1,300G 즉시 귀환`,
+          title: `${player.displayName}(원딜) 분당 CS 7.2+ 유지`,
           currentValue: `CSPM ${player.avgCspm}`,
           goalValue: 'CSPM 7.2 이상',
-          howToExecute: '바텀 1차 철거 직후 미드로 스왑해 대포 웨이브를 놓치지 않고 1,300G마다 즉시 귀환합니다.',
+          howToExecute: '바텀 1차 철거 직후 미드로 스왑해 대포 웨이브를 놓치지 않고 수급합니다.',
         },
         priority: 90 + (7.2 - player.avgCspm) * 14,
       });
@@ -604,112 +647,112 @@ export function computeMemberGrowthProfile(
       });
     }
   } else if (role === 'SUP') {
-    if (player.avgControlWards < 4.2 || player.avgVspm < 1.35) {
+    if (player.avgVspm < 1.65) {
       growthCandidates.push({
         key: 'role_sup_vision',
-        category: '서폿 핵심 · 시야 장악력 부족',
-        title: `서폿 제어와드 ${player.avgControlWards}개 · VSPM ${player.avgVspm}로 시야 선점이 부족함`,
-        evidence: `제어와드 ${player.avgControlWards}개(서폿 권장 5.0+) · VSPM ${player.avgVspm} · 와드 제거 ${player.avgWardsCleared}개`,
-        potentialMessage: `서폿의 시야 장악이 밀리면 팀 전체의 오브젝트 진입 난이도가 급상승합니다. 귀환마다 제어와드 2개를 상시 구비하고 오브젝트 60초 전에 정글러와 동반 시야 장악을 선행해야 합니다.`,
+        category: '서폿 기본 의무 · 시야 장악(VSPM) 부족',
+        title: `서폿 분당 시야 점수(VSPM ${player.avgVspm})가 기본 의무(1.80+)에 미달`,
+        evidence: `VSPM ${player.avgVspm}/분 (기본 의무 ≥ 1.80) · 적 와드 제거 ${player.avgWardsCleared}개`,
+        potentialMessage: `서폿의 기본 의무인 VSPM과 와드 제거가 밀리면 팀 전체의 오브젝트 선합류 각이 좁아집니다. 서폿 퀘스트 직후 렌즈 교체와 정글 동반 시야 장악을 선행해야 합니다.`,
         nextStepAction: {
           metricKey: 'vision_habits',
           difficulty: 'easy',
-          title: `${player.displayName}(서폿) 경기당 제어와드 5개+ · VSPM 1.5+`,
-          currentValue: `제어와드 ${player.avgControlWards}개 / VSPM ${player.avgVspm}`,
-          goalValue: '제어와드 5개+ / VSPM 1.5+',
-          howToExecute: '시야석 완성 직후 렌즈 교체하고 매 귀환마다 제어와드 2개를 유지합니다.',
+          title: `${player.displayName}(서폿) 분당 시야 점수(VSPM) 1.80+ 달성`,
+          currentValue: `VSPM ${player.avgVspm}/분`,
+          goalValue: 'VSPM 1.80+/분',
+          howToExecute: '서폿 퀘스트 완료 직후 렌즈 교체하고 오브젝트 50초 전 정글과 함께 둥지 주변 와드를 제거합니다.',
         },
-        priority: 96 + (5 - player.avgControlWards) * 8,
+        priority: 96 + (1.8 - player.avgVspm) * 18,
       });
     }
     if (player.avgCostlyDeaths >= 2.2 || player.avgIsolatedDeaths >= 1.2) {
       growthCandidates.push({
         key: 'role_sup_facecheck',
-        category: '서폿 생존 · 단독 시야 페이스체크 사망',
-        title: `서폿 교환 없는 아쉬운 데스 ${player.avgCostlyDeaths}회 · 고립사 ${player.avgIsolatedDeaths}회`,
-        evidence: `아쉬운 데스 ${player.avgCostlyDeaths}회 · 고립사 ${player.avgIsolatedDeaths}회 · 가치 데스 ${player.valueDeathRate}%`,
+        category: '서폿 기본 의무 · 단독 시야 페이스체크 사망',
+        title: `서폿 손해 데스 ${player.avgCostlyDeaths}회 · 고립사 ${player.avgIsolatedDeaths}회`,
+        evidence: `손해 데스 ${player.avgCostlyDeaths}회 · 고립사 ${player.avgIsolatedDeaths}회 · 직전 데스 ${player.avgPreObjectiveDeaths}회`,
         potentialMessage: `서폿이 와드를 박으려다 혼자 어두운 부시에 들어가 끊기면 팀의 이니시·시야 축이 동시에 사라집니다. 정글·미드 1명과 동행하지 않으면 강가 부시에 단독 진입하지 말아야 합니다.`,
         nextStepAction: {
           metricKey: 'fatal_deaths',
           difficulty: 'medium',
-          title: `${player.displayName}(서폿) 정글 동반 시야 장악으로 고립사 0.8회 이하`,
-          currentValue: `고립사 ${player.avgIsolatedDeaths}회 / 아쉬운 데스 ${player.avgCostlyDeaths}회`,
-          goalValue: '고립사 0.8회 이하',
+          title: `${player.displayName}(서폿) 정글 동반 시야 장악으로 손해 데스 2회 이하`,
+          currentValue: `손해 데스 ${player.avgCostlyDeaths}회 / 고립사 ${player.avgIsolatedDeaths}회`,
+          goalValue: '손해 데스 ≤ 2회 · 직전 데스 ≤ 1회',
           howToExecute: '어두운 강가 와딩 전 "정글 같이 시야 뚫자" 콜을 먼저 띄우고 동반 이동합니다.',
         },
         priority: 92 + player.avgCostlyDeaths * 8,
       });
     }
   } else if (role === 'JUG') {
-    if (player.avgObjectiveDamage > 0 && player.avgObjectiveDamage < 14000) {
+    if (player.avgObjectiveDamage > 0 && player.avgObjectiveDamage < 18000) {
       growthCandidates.push({
         key: 'role_jug_obj',
-        category: '정글 핵심 · 오브젝트 주도권 부족',
-        title: `정글 오브젝트 딜 ${player.avgObjectiveDamage.toLocaleString()}(권장 16,000+)로 오브젝트 설계 약함`,
+        category: '정글 기본 의무 · 오브젝트 주도권 부족',
+        title: `정글 오브젝트 딜 ${player.avgObjectiveDamage.toLocaleString()}(기본 의무 22k)로 오브젝트 설계 약함`,
         evidence: `오브젝트 딜 ${player.avgObjectiveDamage.toLocaleString()} · 오브젝트 직전 데스 ${player.avgPreObjectiveDeaths}회`,
-        potentialMessage: `자유랭크에서 정글러의 오브젝트 주도권이 약해지면 강사이드 우위가 승리로 환전되지 않습니다. 유리한 라인 웨이브가 박히는 타이밍에 유충·용 첫 타격을 과감하게 콜해야 합니다.`,
+        potentialMessage: `자유랭크에서 정글러의 오브젝트 주도권이 약해지면 강사이드 우위가 승리로 환전되지 않습니다. 유리한 라인 웨이브가 박히는 타이밍에 유충·용 선합류를 과감하게 콜해야 합니다.`,
         nextStepAction: {
-          metricKey: 'objective_vision_60s',
+          metricKey: 'early_skirmish_join',
           difficulty: 'medium',
-          title: `${player.displayName}(정글) 유충·드래곤 60초 전 동선 설계로 오브젝트 딜 16,000+`,
+          title: `${player.displayName}(정글) 유충·드래곤 50초 전 선합류 동선 설계`,
           currentValue: `오브젝트 딜 ${player.avgObjectiveDamage.toLocaleString()}`,
-          goalValue: '16,000+ 및 60초 전 합류',
-          howToExecute: '첫 유충(6분)·드래곤 생성 60초 전 강사이드 쪽 캠프를 비우고 선시야를 잡습니다.',
+          goalValue: '22k+ 및 수적 우세 선합류',
+          howToExecute: '첫 유충(6분)·드래곤 생성 50초 전 강사이드 쪽 캠프를 비우고 아군과 먼저 모입니다.',
         },
         priority: 95,
       });
     }
-    if (player.avgKp < 58) {
+    if (player.avgKp < 55) {
       growthCandidates.push({
         key: 'role_jug_kp',
-        category: '정글 영향력 · 교전 관여율 저조',
+        category: '정글 기본 의무 · 교전 관여율 저조',
         title: `정글 킬 관여율 ${player.avgKp}%로 초반·중반 팀 교전 개입이 부족함`,
-        evidence: `KP ${player.avgKp}% (정글 권장 62%+) · 퍼블 관여율 ${player.firstBloodRate}%`,
+        evidence: `KP ${player.avgKp}% (정글 기본 의무 ≥ 55%)`,
         potentialMessage: `풀캠프 위주로 돌다 팀 소규모 교전 타이밍을 놓치는 구간이 보입니다. 강사이드 웨이브가 밀릴 때 캠프 1개를 미루고 먼저 커버·다이브 각을 열어줘야 합니다.`,
         nextStepAction: {
           metricKey: 'early_skirmish_join',
           difficulty: 'medium',
-          title: `${player.displayName}(정글) 15분 전 교전 합류 강화로 KP 62%+ 달성`,
+          title: `${player.displayName}(정글) 초반·중반 교전 합류 강화로 KP 55%+ 달성`,
           currentValue: `KP ${player.avgKp}%`,
-          goalValue: 'KP 62% 이상',
+          goalValue: 'KP 55% 이상',
           howToExecute: '강사이드 라인전 주도권이 보이면 바로 캠프를 끊고 강가·다이브 턴을 맞춥니다.',
         },
-        priority: 91 + (62 - player.avgKp),
+        priority: 91 + (58 - player.avgKp),
       });
     }
   } else {
     // TOP or MID
-    if (player.avgGoldDiff15 < -180 || player.avgCsDiff15 < -4) {
+    if (player.avgGoldDiff15 < -250 || player.avgCsDiff15 < -5) {
       growthCandidates.push({
         key: 'role_solo_lane',
-        category: `${roleLabel} 라인전 · 초반 15분 열세`,
+        category: `${roleLabel} 기본 의무 · 초반 15분 열세`,
         title: `${roleLabel} 15분 평균 ${formatSigned(player.avgGoldDiff15)}G · CS ${formatSigned(player.avgCsDiff15, 1)}로 초반 주도권 열세`,
         evidence: `10분 ${formatSigned(player.avgGoldDiff10)}G → 15분 ${formatSigned(player.avgGoldDiff15)}G · CSPM ${player.avgCspm}`,
-        potentialMessage: `초반 라인전에서 밀린 상태로 중반에 들어가면 팀이 강사이드 운영을 설계하기 어렵습니다. 상대가 강한 매치업에서는 킬 욕심을 버리고 10분 CS 손실을 -5개 이내로 묶는 것이 최우선입니다.`,
+        potentialMessage: `초반 라인전에서 밀린 상태로 중반에 들어가면 팀이 강사이드 운영을 설계하기 어렵습니다. 상대가 강한 매치업에서는 킬 욕심을 버리고 15분 CS·골드 손실을 방어하는 것이 최우선입니다.`,
         nextStepAction: {
           metricKey: 'lane_diff_15',
           difficulty: 'medium',
-          title: `${player.displayName}(${roleLabel}) 15분 맞라이너 CS 격차 -3 이내 유지`,
+          title: `${player.displayName}(${roleLabel}) 15분 맞라이너 CS 격차 -6 · 골드 -350G 이내 방어`,
           currentValue: `15분 ${formatSigned(player.avgGoldDiff15)}G / CS ${formatSigned(player.avgCsDiff15, 1)}`,
-          goalValue: '15분 0G / CS -3 이내',
-          howToExecute: '초반 웨이브 관리와 귀환 타이밍(대포 웨이브 후 귀환)으로 불필요한 CS 손실을 차단합니다.',
+          goalValue: '15분 ≥ -350G / CS ≥ -6',
+          howToExecute: '초반 불리한 상성에서 무리한 딜교환을 끊고 웨이브 받아먹기와 갱킹 회피에 집중합니다.',
         },
         priority: 94 + Math.min(20, Math.abs(player.avgGoldDiff15) / 50),
       });
     }
-    if (player.avgEffectiveDamageRatio < 52 && player.avgDamagePerGold < 1.0) {
+    if (player.avgEffectiveDamageRatio < 50 && player.avgDamagePerGold < 1.0) {
       growthCandidates.push({
         key: 'role_solo_effdmg',
         category: `${roleLabel} 딜 효율 · 킬 결정력 보강`,
-        title: `골드 대비 딜 효율 ${player.avgDamagePerGold}x · 킬 직결 유효 딜 ${player.avgEffectiveDamageRatio}%로 낮음`,
-        evidence: `딜 효율 ${player.avgDamagePerGold}x · 유효 딜 ${player.avgEffectiveDamageRatio}% · KP ${player.avgKp}%`,
+        title: `킬 직결 유효 딜 ${player.avgEffectiveDamageRatio}% · 딜 효율 ${player.avgDamagePerGold}x로 낮음`,
+        evidence: `유효 딜 ${player.avgEffectiveDamageRatio}% · 딜 효율 ${player.avgDamagePerGold}x · KP ${player.avgKp}%`,
         potentialMessage: `성장 골드 대비 실제 킬로 이어지는 교전 임팩트가 부족합니다. 사이드에서 단순 딜교환만 반복하기보다 아군 CC·이니시 타이밍에 핵심 딜러를 노리는 합류각을 잡아야 합니다.`,
         nextStepAction: {
           metricKey: 'gold_efficiency_kp',
           difficulty: 'medium',
-          title: `${player.displayName}(${roleLabel}) 한타 타겟 집중으로 유효 딜 56%+ · 효율 1.05x+`,
+          title: `${player.displayName}(${roleLabel}) 한타 타겟 집중으로 유효 딜 52%+ · 효율 1.05x+`,
           currentValue: `유효 딜 ${player.avgEffectiveDamageRatio}% (${player.avgDamagePerGold}x)`,
-          goalValue: '유효 딜 56%+ / 1.05x+',
+          goalValue: '유효 딜 52%+ / 1.05x+',
           howToExecute: '중반 오브젝트 한타에서 아군 1순위 포커싱 대상에 스킬 콤보를 집중합니다.',
         },
         priority: 89,
@@ -734,47 +777,27 @@ export function computeMemberGrowthProfile(
         goalValue: '검증된 주력 픽 위주 밴픽',
         howToExecute: '선픽 상황에서는 팀 조합 안정성이 검증된 고승률 주력 챔피언을 우선 선택합니다.',
       },
-      priority: 87 + (strugglingChamp.games * 4),
+      priority: 87 + strugglingChamp.games * 4,
     });
   }
 
-  // 4) Personal Gold Hoarding or Control Ward Gap (only when genuinely problematic for THIS player)
-  if (player.avgGoldHoardMinutes >= 2.6) {
+  // 4) Pillar 4: Low Teamfight Survival (replaces excluded gold hoarding & control ward gap)
+  if (player.avgTeamfightSurvivalRate < 55 && !growthCandidates.some((g) => g.key === 'role_adc_survival')) {
     growthCandidates.push({
-      key: 'ind_gold_hoard',
-      category: '성장 템포 · 귀환 타이밍 지연',
-      title: `1,300G+ 보유한 채 귀환을 미루는 시간이 평균 ${player.avgGoldHoardMinutes}분으로 길음`,
-      evidence: `1,300G+ 귀환 지연 ${player.avgGoldHoardMinutes}분 (권장 1.5분 이하) · 1코어 ${formatSecToMinSec(player.avgFirstCoreSec)}`,
-      potentialMessage: `골드를 들고 라인에 남아 있다가 상대 코어 완성 타이밍에 교전 손해를 보는 패턴입니다. 1,300G 이상 모였거나 오브젝트 70초 전이면 미련 없이 귀환해 아이템 격차로 싸워야 합니다.`,
+      key: 'ind_tf_survival',
+      category: '④ 한타 생존율 보강',
+      title: `한타 생존율이 ${player.avgTeamfightSurvivalRate}%로 낮아 교전 후 오브젝트 전환력이 떨어짐`,
+      evidence: `한타 생존율 ${player.avgTeamfightSurvivalRate}% (목표 ≥ 60%) · 손해 데스 ${player.avgCostlyDeaths}회`,
+      potentialMessage: `교전에서 먼저 끊기면 이긴 한타도 포탑·바론으로 이어가지 못합니다. 상대 핵심 진입 스킬을 확인한 뒤 한 박자 안전한 포지션을 잡는 습관이 중요합니다.`,
       nextStepAction: {
-        metricKey: 'core_and_gold_hoard',
-        difficulty: 'easy',
-        title: `${player.displayName} 1,300G+ 귀환 지연 ${player.avgGoldHoardMinutes}분→1.5분 이하 단축`,
-        currentValue: `경기당 ${player.avgGoldHoardMinutes}분`,
-        goalValue: '경기당 1.5분 이하',
-        howToExecute: '1,300G 확보 또는 오브젝트 70초 전 대포 웨이브 정리 직후 즉시 귀환합니다.',
+        metricKey: 'fatal_deaths',
+        difficulty: 'medium',
+        title: `${player.displayName} 한타 생존율 ${player.avgTeamfightSurvivalRate}%→60%+ 끌어올리기`,
+        currentValue: `생존율 ${player.avgTeamfightSurvivalRate}%`,
+        goalValue: '한타 생존율 60%+',
+        howToExecute: '한타 초반 무리한 추격과 선진입을 줄이고 아군 본대 사거리 안에서 딜·CC를 연계합니다.',
       },
-      priority: 85 + player.avgGoldHoardMinutes * 5,
-    });
-  }
-
-  if (player.avgControlWards < player.expectedControlWards - 0.6) {
-    const targetCw = Number(Math.max(player.expectedControlWards, player.avgControlWards + 1).toFixed(1));
-    growthCandidates.push({
-      key: 'ind_cw_gap',
-      category: `${roleLabel} 시야 투자 부족`,
-      title: `${roleLabel} 권장(${player.expectedControlWards}개) 대비 제어와드가 ${player.avgControlWards}개로 부족`,
-      evidence: `현재 경기당 ${player.avgControlWards}개 (권장 대비 -${(player.expectedControlWards - player.avgControlWards).toFixed(1)}개)`,
-      potentialMessage: `본인 포지션의 기본 시야 몫이 비면 정글·서폿에게 시야 부담이 쏠리고 본인도 갱킹·매복에 노출됩니다. 귀환 시 75G를 남겨 제어와드 1개를 챙기는 것만으로 데스가 바로 줄어듭니다.`,
-      nextStepAction: {
-        metricKey: 'vision_habits',
-        difficulty: 'easy',
-        title: `${player.displayName}(${roleLabel}) 경기당 제어와드 ${targetCw}개 챙기기`,
-        currentValue: `경기당 ${player.avgControlWards}개`,
-        goalValue: `경기당 ${targetCw}개 이상`,
-        howToExecute: '첫 코어 전후와 오브젝트 1분 전 귀환마다 제어와드 1개를 필수로 구매합니다.',
-      },
-      priority: 82 + (player.expectedControlWards - player.avgControlWards) * 8,
+      priority: 86 + (60 - player.avgTeamfightSurvivalRate),
     });
   }
 
@@ -853,7 +876,7 @@ export function computeMemberGrowthProfile(
           : '단독 고립 데스 빈도',
     },
     {
-      label: '오브젝트 45초 전 데스',
+      label: '오브젝트 직전 데스',
       winValue: hasW ? `${wPreObj}회` : '-',
       lossValue: hasL ? `${lPreObj}회` : '-',
       insight:
@@ -887,7 +910,7 @@ export function computeMemberGrowthProfile(
         : `패배 판의 고립사(${lIso}회)와 15분 격차(${formatSigned(lG15)}G)를 승리 판 수준으로 좁히는 것이 핵심입니다.`
       : `${growthOpportunities[0]?.title || `${lowestAxis.axis} 보강`}을 최우선 과제로 잡고 다음 5경기를 점검해 보세요.`;
 
-  // Honest per-match diagnostic notes (clear cause on losses, real credit on wins)
+  // Honest per-match diagnostic notes (clear cause on losses, real credit on wins — NO excluded noise metrics)
   const recentLogs: MemberRecentMatchLog[] = memberMatchEntries.slice(0, 12).map(({ match, me }) => {
     let growthNote = '';
     if (match.win) {
@@ -900,23 +923,25 @@ export function computeMemberGrowthProfile(
       } else if (me.preObjectiveDeaths >= 1 || me.isolatedDeaths >= 2) {
         growthNote = `승리했으나 고립사 ${me.isolatedDeaths}회·오브젝트 전 데스 ${me.preObjectiveDeaths}회는 보완 필요`;
       } else {
-        growthNote = `유효 딜 ${me.effectiveDamageRatio ?? 55}% · ${ROLE_LABELS[me.role]} 역할 안정 수행`;
+        growthNote = `유효 딜 ${me.effectiveDamageRatio ?? 55}% · 한타 생존 ${me.teamfightSurvivalRate ?? 55}% · ${ROLE_LABELS[me.role]} 역할 안정 수행`;
       }
     } else {
       const issues: string[] = [];
       if (me.goldDiff15 <= -500) issues.push(`15분 ${formatSigned(me.goldDiff15)}G 열세`);
       if (me.preObjectiveDeaths >= 1) issues.push(`오브젝트 직전 ${me.preObjectiveDeaths}데스`);
       if (me.isolatedDeaths >= 2) issues.push(`고립사 ${me.isolatedDeaths}회`);
-      if (me.goldHoardMinutes >= 3) issues.push(`귀환 지연 ${me.goldHoardMinutes}분`);
-      if (me.controlWardsBought < Math.floor(ROLE_CW_TARGETS[me.role] || 2)) {
-        issues.push(`제어와드 ${me.controlWardsBought}개 부족`);
+      if ((me.teamfightSurvivalRate ?? 60) < 50) {
+        issues.push(`한타 생존 ${me.teamfightSurvivalRate}% 저조`);
+      }
+      if (me.role === 'SUP' && me.vspm < 1.35) {
+        issues.push(`서폿 VSPM ${me.vspm.toFixed(2)} 저조`);
       }
       if (issues.length > 0) {
         growthNote = `개선 필요: ${issues.slice(0, 3).join(' · ')}`;
       } else if (me.goldDiff15 >= 300) {
         growthNote = `초반 ${formatSigned(me.goldDiff15)}G 우위였으나 중반 이후 팀 합류·마무리 전환 실패`;
       } else {
-        growthNote = `KP ${me.killParticipation}% · 딜 효율 ${me.damagePerGoldRatio}x — 교전 영향력 확대 필요`;
+        growthNote = `KP ${me.killParticipation}% · 유효 딜 ${me.effectiveDamageRatio ?? 48}% — 교전 영향력 확대 필요`;
       }
     }
 

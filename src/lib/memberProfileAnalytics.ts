@@ -11,6 +11,13 @@ import {
 } from '../types/analytics';
 import { resolveChampionArchetype } from './championArchetypes';
 import { evaluatePlayerRoleScorecard, scoreToGrade } from './roleBenchmarks';
+import {
+  computeMemberQuadrantDistribution,
+  DiagnosticQuadrantId,
+  evaluateDiagnosticQuadrant,
+  evaluateMatchFourPillars,
+  MemberQuadrantDistribution,
+} from './winPillars';
 
 export interface MemberTraitTag {
   key: string;
@@ -177,10 +184,19 @@ export interface MemberEnrichedMatchLog {
   killParticipation: number;
   controlWardsBought: number;
   visionScore: number;
+  vspm: number;
+  teamfightSurvivalRate: number;
   isolatedDeaths: number;
   preObjectiveDeaths: number;
   roleScore: number;
+  coreScore: number;
+  archetypeScore: number;
   roleGrade: string;
+  gradeCapped: boolean;
+  fourPillarPassCount: number;
+  quadrantId: DiagnosticQuadrantId;
+  quadrantShortLabel: string;
+  quadrantPillClass: string;
   growthNote: string;
 }
 
@@ -194,6 +210,7 @@ export interface MemberProfileDeepDive {
   poolStyleHint: string;
   mostPlayedChampion: string | null;
   traits: MemberTraitTag[];
+  quadrantDistribution: MemberQuadrantDistribution;
   recentForm: {
     games: MemberFormGame[];
     streakLabel: string;
@@ -236,32 +253,37 @@ function round2(n: number): number {
 function buildQuickMatchNote(
   me: PlayerMatchMetrics,
   win: boolean,
-  roleScore: number
+  roleScore: number,
+  gradeCapped: boolean,
+  quadrantTitle: string
 ): string {
+  if (gradeCapped) {
+    return `⚠ 기본 의무 2개↑ 미달로 B 상한 발동 · 특화 지표보다 기본 생존·시야·CS 회복 우선`;
+  }
   if (me.preObjectiveDeaths >= 1 && !win) {
-    return `오브젝트 45초 전 ${me.preObjectiveDeaths}데스 발생 · 선합류 타이밍 점검 필요`;
+    return `${quadrantTitle} · 오브젝트 직전 ${me.preObjectiveDeaths}데스 발생 · 선합류 타이밍 점검 필요`;
   }
   if (me.isolatedDeaths >= 2) {
-    return `단독 고립사 ${me.isolatedDeaths}회 · 시야 없는 사이드 전진 주의`;
+    return `${quadrantTitle} · 단독 고립사 ${me.isolatedDeaths}회 · 시야 없는 사이드 전진 주의`;
   }
-  if (win && roleScore >= 76) {
-    return `역할 수행 ${roleScore}점 · 15분 ${me.goldDiff15 >= 0 ? `+${me.goldDiff15}` : me.goldDiff15}G로 팀 승리를 견인`;
+  if (win && roleScore >= 74) {
+    return `${quadrantTitle} · 2계층 역할 ${roleScore}점 · 한타 생존 ${me.teamfightSurvivalRate ?? 55}%로 팀 승리 견인`;
   }
   if (me.goldDiff15 >= 500) {
-    return `초반 15분 +${me.goldDiff15}G 리드 확보 · 주도권 구간 강점 발휘`;
+    return `${quadrantTitle} · 초반 15분 +${me.goldDiff15}G 리드 확보 · 주도권 구간 강점 발휘`;
   }
   if (me.goldDiff15 <= -600) {
-    return `초반 15분 ${me.goldDiff15}G 열세 · 불리한 매치업 데스 관리 포인트`;
+    return `${quadrantTitle} · 초반 15분 ${me.goldDiff15}G 열세 · 불리한 매치업 데스 관리 포인트`;
   }
-  if (me.goldHoardMinutes >= 3) {
-    return `1,300G+ 귀환 지연 ${me.goldHoardMinutes}분 · 코어 완성 템포 개선 여지`;
+  if ((me.teamfightSurvivalRate ?? 60) < 48) {
+    return `${quadrantTitle} · 한타 생존율 ${me.teamfightSurvivalRate}% 저조 · 교전 포지셔닝 보완 필요`;
   }
-  if (me.damagePerGoldRatio >= 1.2) {
-    return `골드 대비 딜 효율 ${me.damagePerGoldRatio}x · 한타 화력 전환 우수`;
+  if ((me.effectiveDamageRatio ?? 48) >= 56) {
+    return `${quadrantTitle} · 유효 딜 ${me.effectiveDamageRatio}% · 한타 화력 전환 우수`;
   }
   return win
-    ? `KP ${me.killParticipation}% · 제어와드 ${me.controlWardsBought}개로 안정적인 승리 기여`
-    : `KP ${me.killParticipation}% · 제어와드 ${me.controlWardsBought}개 · 중반 교전 전환 복기 추천`;
+    ? `${quadrantTitle} · KP ${me.killParticipation}% · 한타 생존 ${me.teamfightSurvivalRate ?? 55}%로 안정적인 승리 기여`
+    : `${quadrantTitle} · KP ${me.killParticipation}% · 한타 생존 ${me.teamfightSurvivalRate ?? 55}% · 중반 오브젝트 합류 복기 추천`;
 }
 
 export function computeMemberProfileDeepDive(
@@ -279,9 +301,11 @@ export function computeMemberProfileDeepDive(
       if (!me) return null;
       const enemy = match.enemies?.find((e) => e.role === me.role) || null;
       const scorecard = evaluatePlayerRoleScorecard(me, enemy, match.gameDurationSec);
+      const fourPillars = evaluateMatchFourPillars(match);
+      const quadrant = evaluateDiagnosticQuadrant(fourPillars, scorecard);
       const archetype = resolveChampionArchetype(me.championName, me.role);
       const kda = round2((me.kills + me.assists) / Math.max(1, me.deaths));
-      return { match, me, enemy, scorecard, archetype, kda };
+      return { match, me, enemy, scorecard, fourPillars, quadrant, archetype, kda };
     })
     .filter((x): x is NonNullable<typeof x> => Boolean(x))
     .sort((a, b) => b.match.gameCreation - a.match.gameCreation);
@@ -817,7 +841,7 @@ export function computeMemberProfileDeepDive(
       traits.push({
         key: 'award_vision',
         label: '팀 내 시야 1위',
-        detail: `분당 시야 점수 ${player.avgVspm} · 제어와드 ${player.avgControlWards}개`,
+        detail: `분당 시야 점수 ${player.avgVspm} · 적 와드 제거 ${player.avgWardsCleared}개`,
         tone: 'award',
       });
     }
@@ -847,19 +871,19 @@ export function computeMemberProfileDeepDive(
       tone: 'strength',
     });
   }
-  if (player.avgDamagePerGold >= 1.1) {
+  if (player.avgDamagePerGold >= 1.1 || player.avgEffectiveDamageRatio >= 55) {
     traits.push({
       key: 'str_dpg',
-      label: '고효율 딜러',
-      detail: `골드 대비 딜 효율 ${player.avgDamagePerGold}x`,
+      label: '고효율 유효 딜러',
+      detail: `유효 딜 ${player.avgEffectiveDamageRatio}% · 딜 효율 ${player.avgDamagePerGold}x`,
       tone: 'strength',
     });
   }
-  if (player.avgControlWards >= player.expectedControlWards) {
+  if (player.primaryRole === 'SUP' && player.avgVspm >= 1.8) {
     traits.push({
-      key: 'str_cw',
-      label: '제어와드 모범생',
-      detail: `경기당 ${player.avgControlWards}개 (권장 ${player.expectedControlWards}개 이상)`,
+      key: 'str_vspm',
+      label: '시야 장악 모범생',
+      detail: `분당 시야 점수 ${player.avgVspm} (기본 의무 ≥ 1.80)`,
       tone: 'strength',
     });
   }
@@ -899,13 +923,13 @@ export function computeMemberProfileDeepDive(
     }
   }
 
-  // Caution tags (max 2)
+  // Caution tags (max 2 — strictly aligned to 4 Win Pillars & 2-Layer duties, NO gold hoarding)
   const cautions: MemberTraitTag[] = [];
   if (player.avgPreObjectiveDeaths >= 0.55) {
     cautions.push({
       key: 'caut_preobj',
       label: '오브젝트 직전 데스 주의',
-      detail: `경기당 ${player.avgPreObjectiveDeaths}회 오브젝트 45초 전 사망`,
+      detail: `경기당 ${player.avgPreObjectiveDeaths}회 오브젝트 직전 사망`,
       tone: 'caution',
     });
   }
@@ -917,11 +941,11 @@ export function computeMemberProfileDeepDive(
       tone: 'caution',
     });
   }
-  if (player.avgGoldHoardMinutes >= 2.4) {
+  if (player.avgTeamfightSurvivalRate < 50) {
     cautions.push({
-      key: 'caut_hoard',
-      label: '1,300G 귀환 지연',
-      detail: `평균 ${player.avgGoldHoardMinutes}분 골드 묵힘`,
+      key: 'caut_surv',
+      label: '한타 생존율 보강',
+      detail: `평균 한타 생존율 ${player.avgTeamfightSurvivalRate}% (목표 ≥ 60%)`,
       tone: 'caution',
     });
   }
@@ -950,6 +974,9 @@ export function computeMemberProfileDeepDive(
     ...cautions.slice(0, 2),
   ].slice(0, 6);
 
+  // 2x2 Quadrant Distribution across all matches in selected season
+  const quadrantDistribution = computeMemberQuadrantDistribution(matches, memberKey);
+
   // 9. Enriched Match Logs (all games in selected season)
   const enrichedLogs: MemberEnrichedMatchLog[] = entries.map((e) => ({
     matchId: e.match.matchId,
@@ -976,11 +1003,26 @@ export function computeMemberProfileDeepDive(
     killParticipation: e.me.killParticipation,
     controlWardsBought: e.me.controlWardsBought,
     visionScore: e.me.visionScore,
+    vspm: round2(e.me.vspm),
+    teamfightSurvivalRate: e.me.teamfightSurvivalRate ?? 55,
     isolatedDeaths: e.me.isolatedDeaths,
     preObjectiveDeaths: e.me.preObjectiveDeaths,
     roleScore: e.scorecard.totalScore,
+    coreScore: e.scorecard.coreScore ?? 0,
+    archetypeScore: e.scorecard.archetypeScore ?? 0,
     roleGrade: e.scorecard.grade,
-    growthNote: buildQuickMatchNote(e.me, e.match.win, e.scorecard.totalScore),
+    gradeCapped: Boolean(e.scorecard.gradeCapped),
+    fourPillarPassCount: e.fourPillars.passCount,
+    quadrantId: e.quadrant.id,
+    quadrantShortLabel: e.quadrant.shortLabel,
+    quadrantPillClass: e.quadrant.pillClass,
+    growthNote: buildQuickMatchNote(
+      e.me,
+      e.match.win,
+      e.scorecard.totalScore,
+      Boolean(e.scorecard.gradeCapped),
+      e.quadrant.shortLabel
+    ),
   }));
 
   return {
@@ -993,6 +1035,7 @@ export function computeMemberProfileDeepDive(
     poolStyleHint,
     mostPlayedChampion: championPool[0]?.championName || null,
     traits: finalTraits,
+    quadrantDistribution,
     recentForm: {
       games: formGames,
       streakLabel,

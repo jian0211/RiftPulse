@@ -1,10 +1,17 @@
 import { Type } from '@google/genai';
 import { formatSigned } from '../../../src/lib/analyticsEngine.ts';
+import { resolveChampionArchetype } from '../../../src/lib/championArchetypes.ts';
 import { formatKstDateTime } from '../../../src/lib/dateFormat.ts';
 import {
   evaluateMatchRoleScorecards,
   formatRoleScorecardForPrompt,
 } from '../../../src/lib/roleBenchmarks.ts';
+import {
+  ANALYSIS_PRINCIPLES_AGENT_RULES,
+  evaluateDiagnosticQuadrant,
+  evaluateMatchFourPillars,
+  formatFourPillarsForPrompt,
+} from '../../../src/lib/winPillars.ts';
 import { ROLE_LABELS, ROLES } from '../../../src/types/analytics.ts';
 import type {
   AnalyzedMatch,
@@ -38,15 +45,18 @@ export async function generateMatchCompEarlyAnalysis(params: {
   const isBlue = match.ourTeamId === 100;
   const sideLabel = isBlue ? '블루 진영 (선픽 · B1 선점)' : '레드 진영 (후픽 · R5 카운터)';
   const durMin = Math.round(match.gameDurationSec / 60);
+  const fourPillars = evaluateMatchFourPillars(match);
 
   const laneLines = ROLES.map((role) => {
     const ally = allyByRole.get(role);
     const enemy = enemyByRole.get(role);
+    const allyArch = ally ? resolveChampionArchetype(ally.championName, role).label : '';
+    const enemyArch = enemy ? resolveChampionArchetype(enemy.championName, role).label : '';
     const allyDesc = ally
-      ? `${ally.displayName} [${ally.championName}] (${ally.kills}/${ally.deaths}/${ally.assists}, 10분 골드 ${formatSigned(ally.goldDiff10)}G / CS ${formatSigned(ally.csDiff10)}, 15분 골드 ${formatSigned(ally.goldDiff15)}G / CS ${formatSigned(ally.csDiff15)}, 방패 ${ally.turretPlates}개, 솔킬 ${ally.soloKills ?? 0}, 고립사 ${ally.isolatedDeaths}, 오브젝트전 데스 ${ally.preObjectiveDeaths})`
+      ? `${ally.displayName} [${ally.championName} · ${allyArch}] (${ally.kills}/${ally.deaths}/${ally.assists}, 10분 골드 ${formatSigned(ally.goldDiff10)}G / CS ${formatSigned(ally.csDiff10)}, 15분 골드 ${formatSigned(ally.goldDiff15)}G / CS ${formatSigned(ally.csDiff15)}, 방패 ${ally.turretPlates}개, 솔킬 ${ally.soloKills ?? 0}, 고립사 ${ally.isolatedDeaths}, 오브젝트전 데스 ${ally.preObjectiveDeaths})`
       : '정보 없음';
     const enemyDesc = enemy
-      ? `[${enemy.championName}] (${enemy.kills}/${enemy.deaths}/${enemy.assists})`
+      ? `[${enemy.championName} · ${enemyArch}] (${enemy.kills}/${enemy.deaths}/${enemy.assists})`
       : '[상대 정보 없음]';
     return `- ${ROLE_LABELS[role]} (${role}): 아군 ${allyDesc}  VS  상대 ${enemyDesc}`;
   }).join('\n');
@@ -80,7 +90,8 @@ export async function generateMatchCompEarlyAnalysis(params: {
     .map((o) => {
       const m = Math.floor(o.timestampSec / 60);
       const s = Math.floor(o.timestampSec % 60);
-      return `${m}:${String(s).padStart(2, '0')} ${o.objectiveType} (${o.securedByUs ? '아군 확보' : '상대 확보'}, 합류 ${o.allyNearCount ?? 0}v${o.enemyNearCount ?? 0}, 60초전 와드 ${o.allyWardsPlaced60s})`;
+      const adv = (o.allyNearCount ?? 0) - (o.enemyNearCount ?? 0);
+      return `${m}:${String(s).padStart(2, '0')} ${o.objectiveType} (${o.securedByUs ? '아군 확보' : '상대 확보'}, 합류 ${o.allyNearCount ?? 0}v${o.enemyNearCount ?? 0} [${adv >= 0 ? '+' : ''}${adv}])`;
     })
     .join(', ');
 
@@ -90,7 +101,6 @@ export async function generateMatchCompEarlyAnalysis(params: {
           .slice(0, 5)
           .map((sk) => {
             const m = Math.floor(sk.timestampSec / 60);
-            const s = Math.floor(sk.timestampSec % 60);
             return `${m}:${String(sk.timestampSec % 60).padStart(2, '0')} ${sk.locationZone} (${sk.allyParticipants}v${sk.enemyParticipants}, ${sk.killsForUs}:${sk.killsForEnemy})`;
           })
           .join(' / ')
@@ -100,7 +110,7 @@ export async function generateMatchCompEarlyAnalysis(params: {
   const totalPreObjDeaths = match.players.reduce((s, p) => s + (p.preObjectiveDeaths || 0), 0);
 
   const prompt = [
-    `아래는 우리 팀의 자유랭크 5:5 단일 경기 밴픽(10챔피언 + 밴)과 실제 경기 흐름 데이터입니다.`,
+    `아래는 우리 팀의 자유랭크 5:5 단일 경기 밴픽(10챔피언 + 아키타입 + 밴)과 실제 경기 흐름 및 4대 승리 기둥 판정 데이터입니다.`,
     `LCK 1군 밴픽 수석 코치이자 해설위원처럼, 실제 밴픽 화면을 중계하듯 스토리텔링하고 "이 조합으로 했어야만 한 플레이 vs 실제 실행 여부" 및 "더 좋았을 법한 조합(What-If 대안 픽)"까지 깊이 있게 분석해 주세요.`,
     ``,
     `[경기 개요]`,
@@ -110,9 +120,11 @@ export async function generateMatchCompEarlyAnalysis(params: {
     `- 초반 교전: ${earlySkirmishDesc}`,
     match.throwPoint ? `- 역전 분기점: ${match.throwPoint.summary}` : '',
     ``,
+    formatFourPillarsForPrompt(fourPillars),
+    ``,
     banSection,
     ``,
-    `[5:5 라인별 매치업 및 실제 10분/15분 격차]`,
+    `[5:5 라인별 매치업·아키타입 및 실제 10분/15분 격차]`,
     laneLines,
     poolSection ? `\n${poolSection}` : '',
     ``,
@@ -125,12 +137,12 @@ export async function generateMatchCompEarlyAnalysis(params: {
     `   - 5단계 (phaseLabel: "최종 밴픽 판정", turnTag: "FINAL"): 게임 시계(누가 급한 팀인지), 실행 난이도, 승리 조건 총정리`,
     `   ※ highlightChampions에는 해당 단계에서 언급하는 챔피언의 정확한 영문 ID(예: "Ahri", "LeeSin", "KSante", "Nautilus")를 2~4개 넣으세요.`,
     `2. [mustDoPlays (정확히 3개) & mustAvoidPlays (정확히 2개)]:`,
-    `   - 이 10개 챔피언 구도에서만 성립하는 "했어야만 한 플레이"와 "절대 피했어야 할 플레이"를 구체적으로 작성하고, 실제 경기 수치(15분 골드차, 오브젝트, 고립사 등)와 대조해 executionStatus(executed/partial/missed)와 actualEvidence를 채우세요.`,
+    `   - 이 10개 챔피언·아키타입 구도에서만 성립하는 "했어야만 한 플레이"와 "절대 피했어야 할 플레이"를 구체적으로 작성하고, 실제 경기의 4대 승리 기둥 수치(15분 골드차, 오브젝트 합류 인원차, 직전 데스, 한타 생존율)와 대조해 executionStatus(executed/partial/missed)와 actualEvidence를 채우세요.`,
     `3. [whatIfAlternatives (2~3개)]:`,
     `   - 우리 조합의 구멍(앞라인, 이니시, AP/AD 밸런스, 사거리, 상대 카운터 대응 등)을 가장 극적으로 메워줄 수 있었던 현실적인 대안 픽을 제안하세요.`,
     `   - suggestedChampion은 정확한 영문 챔피언 ID(예: "Nautilus", "Orianna", "Ornn", "Maokai")로 적고, 위 팀원 주력 챔피언 풀에 있는 챔프라면 rosterFitNote에 그 근거를 반드시 언급하세요.`,
     `4. [laneMatchupTips]: 반드시 TOP, JUG, MID, ADC, SUP 순서로 정확히 5개를 작성하세요.`,
-    `5. 뻔한 일반론("CS를 잘 챙겨라", "와드를 박아라")은 절대 금지하고, 챔피언 스킬·사거리·레벨/코어 스파이크에 근거해 날카롭게 작성하세요.`,
+    `5. 뻔한 일반론("CS를 잘 챙겨라", "와드를 박아라")과 노이즈 지표(60초 전 와드 개수, 귀환 지연 골드, 제어와드 구매 수, 퍼블 관여율)는 절대 금지하고, 챔피언 스킬·아키타입·사거리·레벨/코어 스파이크·오브젝트 합류 타이밍에 근거해 날카롭게 작성하세요.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -141,8 +153,7 @@ export async function generateMatchCompEarlyAnalysis(params: {
         model,
         contents: prompt,
         config: {
-          systemInstruction:
-            '당신은 리그 오브 레전드 LCK 1군 밴픽 수석 코치 겸 해설위원입니다. 10챔피언 조합과 밴 기록을 보고 실제 밴픽 심리전을 생생하게 스토리텔링하며, 승리 조건(Must-Do/Must-Avoid), 실제 실행 대조, 그리고 더 좋았을 대안 픽(What-If)을 날카롭고 실전적인 한국어로 제시합니다.',
+          systemInstruction: `당신은 리그 오브 레전드 LCK 1군 밴픽 수석 코치 겸 해설위원입니다. 10챔피언 조합·아키타입과 밴 기록을 보고 실제 밴픽 심리전을 생생하게 스토리텔링하며, 승리 조건(Must-Do/Must-Avoid), 실제 4대 승리 기둥 실행 대조, 그리고 더 좋았을 대안 픽(What-If)을 날카롭고 실전적인 한국어로 제시합니다.\n\n${ANALYSIS_PRINCIPLES_AGENT_RULES}`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -549,8 +560,10 @@ export async function generateMatchDeepReview(params: {
 
   const durMin = Math.round(match.gameDurationSec / 60);
   const sideLabel = match.ourTeamId === 100 ? '블루 진영' : '레드 진영';
+  const fourPillars = evaluateMatchFourPillars(match);
+  const scorecards = evaluateMatchRoleScorecards(match);
 
-  // Detailed per-player dossier including exact chronological deaths, unspent gold, ward & lane numbers
+  // Detailed per-player dossier (aligned with 4 Win Pillars & Noise Filter — excluding goldHoard & controlWardsBought)
   const playerBlocks = match.players
     .map((p) => {
       const opp = enemyByRole.get(p.role);
@@ -572,11 +585,8 @@ export async function generateMatchDeepReview(params: {
                   d.deathQuality === 'value'
                     ? '가치교환'
                     : d.deathQuality === 'costly'
-                      ? '무이득데스'
+                      ? '손해데스'
                       : '교환',
-                  d.unspentGoldAtDeath && d.unspentGoldAtDeath >= 1000
-                    ? `사망시 ${d.unspentGoldAtDeath.toLocaleString()}G 미귀환`
-                    : '',
                 ]
                   .filter(Boolean)
                   .join('/');
@@ -586,10 +596,6 @@ export async function generateMatchDeepReview(params: {
               .join(' ; ')
           : '데스 0회';
 
-      const hoardNote = p.peakGoldHoard
-        ? `귀환지연 ${p.goldHoardMinutes}분(최대 ${p.peakGoldHoard.minute}분 시점 ${p.peakGoldHoard.gold.toLocaleString()}G 미귀환)`
-        : `귀환지연 ${p.goldHoardMinutes}분`;
-
       const firstCoreStr = p.firstCoreSec
         ? `${fmtClock(p.firstCoreSec)} ${p.firstCoreItemName}`
         : '미집계';
@@ -598,13 +604,13 @@ export async function generateMatchDeepReview(params: {
         `- [${p.role}] ${p.displayName} (${p.championName} vs 상대 ${opp ? `${opp.championName} ${opp.kills}/${opp.deaths}/${opp.assists}` : '미상'}):`,
         `  KDA ${p.kills}/${p.deaths}/${p.assists} | KP ${p.killParticipation}% | 한타생존 ${p.teamfightSurvivalRate ?? '-'}% | 유효딜 ${p.effectiveDamageRatio ?? '-'}% | 딜효율 ${p.damagePerGoldRatio}x | 포탑딜 ${(p.damageDealtToTurrets ?? 0).toLocaleString()} | 오브젝트딜 ${(p.damageDealtToObjectives ?? 0).toLocaleString()} | CC ${p.timeCCingOthers ?? 0}초`,
         `  라인전: 10분 ${formatSigned(p.goldDiff10)}G(CS ${formatSigned(p.csDiff10)}) / 15분 ${formatSigned(p.goldDiff15)}G(CS ${formatSigned(p.csDiff15)}, XP ${formatSigned(p.xpDiff15)}) | 포탑방패 ${p.turretPlates}개 | 솔로킬 ${p.soloKills ?? 0} | CSPM ${p.cspm ?? '-'} | 1코어 ${firstCoreStr}`,
-        `  시야·정비: 제어와드 ${p.controlWardsBought}개 | 와드설치 ${p.wardsPlaced} / 제거 ${p.wardsKilled} | VSPM ${p.vspm} | ${hoardNote}`,
+        `  시야·리스크: VSPM ${p.vspm} | 와드설치 ${p.wardsPlaced} / 제거 ${p.wardsKilled} | 고립사 ${p.isolatedDeaths}회 | 오브젝트전데스 ${p.preObjectiveDeaths}회`,
         `  데스 타임라인: ${deathLines}`,
       ].join('\n');
     })
     .join('\n');
 
-  // Detailed per-objective 4-phase & player-level dossier
+  // Detailed per-objective 4-phase & player-level dossier (focused on convergence numerical advantage & wave priority, not 60s ward count or unspent gold)
   const objectiveBlocks = match.objectiveWindows
     .map((ow, idx) => {
       const label =
@@ -612,19 +618,16 @@ export async function generateMatchDeepReview(params: {
           ? `${OBJ_KR[ow.objectiveType]} (${ow.allySecuredCount ?? 0}/${ow.monsterCount})`
           : OBJ_KR[ow.objectiveType] || ow.objectiveType;
       const pd = ow.playerDetails;
+      const numAdv =
+        ow.allyNearCount !== undefined && ow.enemyNearCount !== undefined
+          ? ow.allyNearCount - ow.enemyNearCount
+          : null;
       return [
         `#${idx} [${fmtClock(ow.timestampSec)}] ${label} — 결과: ${ow.securedByUs ? '아군 확보' : '상대 상실'} (${ow.outcomeLabel || ''}) | 마무리: ${ow.aftermathLabel || ''}`,
-        `  01 시야: 아군 ${ow.allyWardsPlaced60s}설치/${ow.allyWardsCleared60s}제거 vs 상대 ${ow.enemyWardsPlaced60s}설치 (${ow.setupPhase?.summary || ''})`,
-        pd
-          ? `     와드기여: ${pd.wardContributors.length > 0 ? pd.wardContributors.join(', ') : '없음'} | 둥지시야 0회: ${pd.zeroWardAllies.join(', ') || '없음'}`
-          : '',
-        pd ? `     웨이브 선푸시: ${pd.wavePushSummary}` : '',
-        `  02 합류: 아군 ${ow.allyNearCount ?? '?'}명 vs 상대 ${ow.enemyNearCount ?? '?'}명 (${ow.convergencePhase?.summary || ''})`,
+        `  01 사전 준비·라인 주도권: ${pd ? pd.wavePushSummary : ow.setupPhase?.summary || ''}`,
+        `  02 합류 인원 우세: 아군 ${ow.allyNearCount ?? '?'}명 vs 상대 ${ow.enemyNearCount ?? '?'}명${numAdv !== null ? ` (인원차 ${numAdv >= 0 ? '+' : ''}${numAdv})` : ''} (${ow.convergencePhase?.summary || ''})`,
         pd
           ? `     합류: ${pd.allyNearNames.join(', ') || '미상'} | 멀리 잔류: ${pd.allyFarNotes.join(', ') || '없음'}`
-          : '',
-        pd && pd.unspentGoldHolders.length > 0
-          ? `     미귀환 보유골드(정비 누락 의심): ${pd.unspentGoldHolders.join(', ')}`
           : '',
         pd && pd.prePickActors.length > 0
           ? `     직전 킬/데스 사건: ${pd.prePickActors.join(' / ')}`
@@ -641,20 +644,25 @@ export async function generateMatchDeepReview(params: {
     .map((mo) => `- ${fmtClock(mo.timestampSec)} [${mo.typeLabel}] ${mo.situationEvidence}`)
     .join('\n');
 
-  const roleScorecardBlocks = evaluateMatchRoleScorecards(match)
-    .map((sc) => formatRoleScorecardForPrompt(sc))
+  const roleScorecardBlocks = scorecards
+    .map((sc) => {
+      const q = evaluateDiagnosticQuadrant(fourPillars, sc);
+      return `${formatRoleScorecardForPrompt(sc)}\n  → [2×2 진단: ${q.title} (${q.badge})] ${q.nextAction}`;
+    })
     .join('\n');
 
   const prompt = [
-    `아래는 우리 팀의 단일 자유랭크 5:5 경기 정밀 타임라인 도시에 및 포지션별 필수 성공 기준 성적표입니다.`,
-    `LCK 1군 전담 코치로서 추상적인 1줄 일반론을 완전히 배제하고, 각 포지션이 반드시 수행해야 할 역할 기준(표준 목표 vs 상대 맞라이너 우열)과 실제 타임스탬프 팩트에 근거한 구체적 코칭을 작성해 주세요.`,
+    `아래는 우리 팀의 단일 자유랭크 5:5 경기 정밀 타임라인 도시에, 팀 4대 승리 기둥 판정, 그리고 개인 2계층(기본 의무 60 + 아키타입 특화 40) 성적표입니다.`,
+    `LCK 1군 전담 코치로서 추상적인 1줄 일반론과 노이즈 지표를 완전히 배제하고, 4대 승리 기둥·2계층 역할 기준·2×2 진단 사분면과 실제 타임스탬프 팩트에 근거한 구체적 코칭을 작성해 주세요.`,
     ``,
     `[경기 개요]`,
     `- 날짜: ${formatKstDateTime(match.gameCreation)} | ${sideLabel} | 결과: ${match.win ? '승리' : '패배'} (${durMin}분) | 15분 골드 격차: ${formatSigned(match.goldDiff15)}G`,
     match.throwPoint ? `- 역전 분기점: ${match.throwPoint.summary}` : '',
     missBlocks ? `[놓친 턴/기회]\n${missBlocks}` : '',
     ``,
-    `[포지션별 필수 성공 기준 & 상대 맞라이너 비교 성적표]`,
+    formatFourPillarsForPrompt(fourPillars),
+    ``,
+    `[개인 2계층 역할 성적표 & 2×2 진단 사분면 (기본 의무 60점 + 아키타입 특화 40점 · Guardrail B 상한)]`,
     roleScorecardBlocks,
     ``,
     `[아군 5인 상세 타임라인 기록]`,
@@ -665,10 +673,10 @@ export async function generateMatchDeepReview(params: {
     ``,
     `필수 작성 규칙:`,
     `1. playerReviews는 아군 5명 전원(TOP, JUG, MID, ADC, SUP 순서)에 대해 작성하세요.`,
-    `2. 각 선수의 didWellPoints는 정확히 2~3개, mustFixPoints는 정확히 2~3개로 세분화하되, 반드시 위 [포지션별 필수 성공 기준 성적표]에서 상대 맞라이너에게 우위였거나 표준을 충족한 역할 의무(잘한 점)와, 표준 미달이거나 표준은 채웠어도 상대 맞라이너에게 밀린 역할 의무(고칠 점 — 예: 서폿 VSPM 1.28 vs 상대 2.04, 미드 KP 열세, 원딜 한타 생존·CS 미달)를 핵심 근거로 연결하세요.`,
-    `3. 모든 항목은 반드시 timestamp(예: "16:37 전령 직전", "22:55 바론 강가", "초반 6~10분"), topic(예: "서폿 시야 열세", "웨이브 선푸시", "귀환·보유골드 정비", "사이드 포탑 압박", "한타 생존·포지션"), observation(포지션 기준·상대 비교 수치와 실제 타임라인 근거 1~2문장), actionRule(다음 판 즉시 실행할 구체적 지침 1문장)을 채우세요.`,
-    `4. "와드 부족", "고립사 주의", "CS 보강" 같은 뻔하고 추상적인 문장은 금지합니다. 반드시 '내 수치 vs 표준/상대 수치'와 '몇 분 어떤 상황(미귀환 골드·웨이브 밀림·둥지 와드 0회·선데스)'을 함께 짚어 쓰세요.`,
-    `5. objectiveReviews는 위 오브젝트 기록 #0 ~ #${Math.max(0, match.objectiveWindows.length - 1)} 각각에 1:1 대응되게 작성하세요. 성공한 오브젝트는 어떤 사전 준비(선푸시·선시야·합류·포탑 전환) 덕분에 성공했는지와 재현법을, 실패한 오브젝트는 누가 시야·라인 푸시·귀환 정비·합류에서 무엇을 먼저 했어야 했는지를 구체적으로 짚어주세요.`,
+    `2. 각 선수의 didWellPoints는 정확히 2~3개, mustFixPoints는 정확히 2~3개로 세분화하되, 반드시 [개인 2계층 역할 성적표]와 [2×2 진단]을 근거로 연결하세요. 특히 Guardrail(B 상한)이 발동한 선수는 아키타입 특화보다 기본 의무(60점) 미달 항목을 최우선 고칠 점으로 짚고, '고군분투·억울한 패배' 사분면 선수는 개인 탓 대신 팀 4대 기둥 연계를 강조하세요.`,
+    `3. 모든 항목은 반드시 timestamp(예: "16:37 전령 직전", "22:55 바론 강가", "초반 6~10분"), topic(예: "오브젝트 선합류", "웨이브 선푸시", "직전 데스 억제", "사이드 포탑 압박", "한타 생존·포지션", "서폿 VSPM·시야"), observation(2계층 기준·상대 비교 수치와 실제 타임라인 근거 1~2문장), actionRule(다음 판 즉시 실행할 구체적 지침 1문장)을 채우세요.`,
+    `4. "와드 부족", "고립사 주의", "CS 보강" 같은 뻔한 문장 및 노이즈 지표(60초 전 와드 단순 개수, 둥지 와드 0회 감점, 미귀환 골드/귀환 지연 감점, 단순 제어와드 구매 수, 퍼블 관여율)는 절대 금지합니다. 반드시 '내 수치 vs 2계층 목표/상대 수치'와 '몇 분 어떤 상황(합류 인원 열세·웨이브 밀림·오브젝트 직전 선데스·한타 선이탈)'을 함께 짚어 쓰세요.`,
+    `5. objectiveReviews는 위 오브젝트 기록 #0 ~ #${Math.max(0, match.objectiveWindows.length - 1)} 각각에 1:1 대응되게 작성하세요. 성공한 오브젝트는 어떤 사전 준비(웨이브 선푸시·합류 인원 우세·직전 픽·포탑 전환) 덕분에 성공했는지와 재현법을, 실패한 오브젝트는 누가 웨이브 선푸시·합류 인원 우세·직전 데스 방지에서 무엇을 먼저 했어야 했는지를 구체적으로 짚어주세요.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -682,7 +690,7 @@ export async function generateMatchDeepReview(params: {
       },
       topic: {
         type: Type.STRING,
-        description: '세부 영역 2~8자 (예: 웨이브 선푸시, 시야 장악, 귀환·체력 정비, 합류 타이밍, 교전 포지션, 추격 절제)',
+        description: '세부 영역 2~8자 (예: 웨이브 선푸시, 오브젝트 선합류, 직전 데스 억제, 한타 포지션, 아키타입 특화, 추격 절제)',
       },
       observation: {
         type: Type.STRING,
@@ -702,15 +710,14 @@ export async function generateMatchDeepReview(params: {
         model,
         contents: prompt,
         config: {
-          systemInstruction:
-            '당신은 리그 오브 레전드 프로팀 수석 비디오 분석 코치입니다. 경기 타임라인의 시야, 웨이브 선푸시, 귀환·보유골드 정비, 합류 인원, 데스 시각을 정밀하게 읽어 선수별 잘한 점/고칠 점과 오브젝트 4단계 피드백을 구체적이고 날카로운 한국어로 작성합니다.',
+          systemInstruction: `당신은 리그 오브 레전드 프로팀 수석 비디오 분석 코치입니다. 경기 타임라인의 4대 승리 기둥(15분 골드차, 오브젝트 합류 인원 우세, 직전/손해 데스 억제, 한타 생존·유효 딜)과 2계층 개인 역할 성적표(기본 의무 60 + 아키타입 특화 40, Guardrail B 상한) 및 2×2 진단 사분면을 정밀하게 읽어 선수별 잘한 점/고칠 점과 오브젝트 4단계 피드백을 구체적이고 날카로운 한국어로 작성합니다.\n\n${ANALYSIS_PRINCIPLES_AGENT_RULES}`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               matchHeadline: {
                 type: Type.STRING,
-                description: '이 경기의 승패를 가른 핵심 턴·원인을 압축한 1문장 총평',
+                description: '이 경기의 승패를 가른 핵심 4대 기둥·턴·원인을 압축한 1문장 총평',
               },
               playerReviews: {
                 type: Type.ARRAY,
@@ -721,7 +728,7 @@ export async function generateMatchDeepReview(params: {
                     role: { type: Type.STRING, description: 'TOP | JUG | MID | ADC | SUP' },
                     summaryHeadline: {
                       type: Type.STRING,
-                      description: '이 선수의 이번 경기 핵심 평가 1문장',
+                      description: '이 선수의 이번 경기 핵심 평가 1문장 (2계층 등급·2×2 사분면 맥락 반영)',
                     },
                     didWellPoints: {
                       type: Type.ARRAY,
@@ -746,15 +753,15 @@ export async function generateMatchDeepReview(params: {
                     objectiveIndex: { type: Type.INTEGER, description: '0부터 시작하는 오브젝트 인덱스' },
                     tacticalVerdict: {
                       type: Type.STRING,
-                      description: '이 오브젝트의 진짜 성공/실패 원인을 선수 행동 중심으로 짚은 1문장',
+                      description: '이 오브젝트의 진짜 성공/실패 원인을 합류 인원 우세·선수 행동 중심으로 짚은 1문장',
                     },
                     setupNote: {
                       type: Type.STRING,
-                      description: '01 시야·자리잡기 단계 상세 코칭 (와드 기여/누락자, 라인 웨이브 선푸시 여부 포함)',
+                      description: '01 사전 준비·라인 주도권 단계 상세 코칭 (라인 웨이브 선푸시·자리잡기 중심, 60초 전 와드 단순 개수 감점 금지)',
                     },
                     convergenceNote: {
                       type: Type.STRING,
-                      description: '02 인원 합류·구도 단계 상세 코칭 (미합류 라인, 미귀환 골드 정비, 직전 선데스/선킬 포함)',
+                      description: '02 합류 인원 우세·구도 단계 상세 코칭 (아군 vs 상대 인원차, 미합류 라인, 직전 선데스/선킬 포함)',
                     },
                     executionNote: {
                       type: Type.STRING,

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { Type } from '@google/genai';
+import { ANALYSIS_PRINCIPLES_AGENT_RULES } from '../../../src/lib/winPillars.ts';
 import type {
   AiCoachChatMessage,
   AiCoachReport,
@@ -21,10 +22,12 @@ const HEAD_COACH_SYSTEM_PROMPT = `당신은 LCK 프로팀 출신의 리그 오�
 고정 6인 자유랭크 5:5 팀의 실제 Riot Games API 경기 데이터(최대 100경기)를 받아 면밀하게 분석하고 코칭합니다.
 
 반드시 지켜야 할 코칭 원칙:
-1. 과도한 칭찬이나 뻔한 교과서 문구를 쓰지 마세요. 반드시 제공된 데이터 수치(승률, 15분 골드, 고립사, 오브젝트 전 데스, 유효 딜, 가치 데스, 오브젝트/포탑 딜, CC, CSPM, 놓친 오브젝트 턴, 특정 챔피언/라인업 등)를 직접 인용해 근거를 대세요.
+1. 과도한 칭찬이나 뻔한 교과서 문구를 쓰지 마세요. 반드시 제공된 데이터 수치(4대 기둥 충족률, 15분 골드차, 오브젝트 합류 인원차, 오브젝트 직전 데스, 고립사, 팀 한타 생존율, 유효 딜, 2계층 기본의무/아키타입 점수, Guardrail B 상한 발동 횟수, 2×2 진단 사분면, 놓친 오브젝트 턴 등)를 직접 인용해 근거를 대세요.
 2. 자유랭크 특성상 상대 라이너 티어 격차가 큰 비대칭 구도(강사이드/약사이드)가 자주 나온다는 점을 고려해, 개인 탓이 아닌 팀 운영·콜·밴픽·포지션별 맞춤 습관 교정 중심으로 현실적인 해법을 제시하세요.
-3. 멤버별 피드백은 공동 기준이나 같은 문장 구조를 절대 복붙하지 마세요. 6명 각자의 주포지션·주력 챔피언·실제 수치에서 가장 뚜렷하게 갈리는 특징을 잡아, 6명의 bannerHeadline·playstyleTitle·strengths·criticalFixes가 서로 완전히 다른 관점과 어조로 읽히게 작성하세요.
-4. 한국어로 명확하고 단호하면서도 팀이 실제로 성장하고 싶게 만드는 프로 감독의 어조로 답변하세요.`;
+3. 멤버별 피드백은 공동 기준이나 같은 문장 구조를 절대 복붙하지 마세요. 6명 각자의 주포지션·아키타입·실제 수치·2×2 사분면 분포에서 가장 뚜렷하게 갈리는 특징을 잡아, 6명의 bannerHeadline·playstyleTitle·strengths·criticalFixes가 서로 완전히 다른 관점과 어조로 읽히게 작성하세요.
+4. 한국어로 명확하고 단호하면서도 팀이 실제로 성장하고 싶게 만드는 프로 감독의 어조로 답변하세요.
+
+${ANALYSIS_PRINCIPLES_AGENT_RULES}`;
 
 export async function generateHeadCoachReport(
   matches: AnalyzedMatch[],
@@ -42,10 +45,11 @@ export async function generateHeadCoachReport(
           `아래는 우리 6인 고정팀의 최근 자유랭크 5:5 실제 경기 데이터(${matchCount}경기)입니다.`,
           `수석 감독으로서 (1) 팀 전체 종합 리포트, (2) 5분 팀 브리핑용 핵심 요약·보이스 콜 3가지·초반/중반/후반 구간별 세분화 피드백(phaseFeedback), (3) 출전 기록이 있는 6인 각자의 개인 페이지에 바로 표시될 고유한 맞춤 코칭을 JSON 스키마에 맞춰 작성해 주세요.`,
           `중요 지침:`,
-          `- 6명 멤버의 bannerHeadline은 "데이터 진단 · ..." 같은 동일한 머릿말이나 똑같은 패턴을 절대 반복하지 말고, 각 선수의 챔피언·수치·역할이 한눈에 드러나는 개성 있는 한 문장으로 작성하세요.`,
-          `- 추상적인 일반론("와드 부족", "고립사 주의", "교전 집중")만 쓰지 말고, 각 강점/개선 과제에 실제 경기 날짜·시각 사례(matchExamples)와 다음 판 인게임에서 바로 실행할 구체적 행동 지침 2~3개(actionSteps: 라인 웨이브 선푸시·시야 타이밍·귀환/보유골드 정비·합류 거리 등)를 반드시 채우세요.`,
-          `- 각 멤버의 코칭은 반드시 [고정 6인 포지션별 필수 성공 기준 누적 성적표]를 바탕으로 포지션 본연의 의무(예: 서폿 분당 시야·와드 제거 vs 상대 서폿, 미드 선합류 KP·화력 vs 상대 미드, 원딜 한타 생존·CS·딜효율, 정글 오브젝트·KP·선시야, 탑 15분 주도권·사이드 포탑·고립 억제)에서 충족률이 낮거나 상대 맞라이너에게 밀리는 핵심 항목을 정조준해 처방하세요.`,
-          `- teamBriefing.phaseFeedback에는 early(초반 0~14분), mid(중반 14~25분), late(후반 25분+) 3개 구간 각각에 대해 실제 경기 사례 기반 잘한 점 2개(didWellPoints)와 고칠 점 2개(mustFixPoints)를 작성하세요.`,
+          `- 6명 멤버의 bannerHeadline은 "데이터 진단 · ..." 같은 동일한 머릿말이나 똑같은 패턴을 절대 반복하지 말고, 각 선수의 챔피언·아키타입·수치·역할이 한눈에 드러나는 개성 있는 한 문장으로 작성하세요.`,
+          `- 추상적인 일반론("와드 부족", "고립사 주의", "교전 집중")과 노이즈 필터 제외 지표(오브젝트 60초 전 와드 단순 개수, 1,300G+ 귀환 지연/골드 미사용 시간, 단순 제어와드 구매 수, 퍼스트블러드 관여율)를 절대 핵심 패인·개선 과제로 삼지 마세요.`,
+          `- 각 강점/개선 과제에는 실제 경기 날짜·시각 사례(matchExamples)와 다음 판 인게임에서 바로 실행할 구체적 행동 지침 2~3개(actionSteps: 웨이브 선푸시·오브젝트 합류 인원 우세 확보·직전 데스 방지·한타 포지셔닝·시야 타이밍 등)를 반드시 채우세요.`,
+          `- 각 멤버의 코칭은 반드시 [고정 6인 2계층 역할 수행 누적 성적표]와 [고정 6인 2×2 진단 사분면 분포]를 바탕으로, Guardrail(B 상한)이 자주 발동한 선수는 기본 의무(60점) 회복을 최우선 처방하고, 기본 의무가 탄탄한 선수는 챔피언 아키타입 특화(40점)와 팀 기둥 연계를 정조준해 처방하세요.`,
+          `- teamBriefing.phaseFeedback에는 early(초반 0~14분 · ① 초반 기반), mid(중반 14~25분 · ② 오브젝트 설계 & ③ 리스크 관리), late(후반 25분+ · ④ 전투·마무리) 3개 구간 각각에 대해 실제 경기 사례 기반 잘한 점 2개(didWellPoints)와 고칠 점 2개(mustFixPoints)를 작성하세요.`,
           `- memberKey와 recommendedActions의 targetScope는 데이터에 적힌 정확한 memberKey(예: "옵세션#1019") 또는 팀 전체면 "TEAM"을 넣으세요.`,
           '',
           dossier,
@@ -58,7 +62,7 @@ export async function generateHeadCoachReport(
             properties: {
               headline: {
                 type: Type.STRING,
-                description: '감독의 한 줄 총평 헤드라인 (수치와 팀 핵심 진단 포함)',
+                description: '감독의 한 줄 총평 헤드라인 (4대 기둥 수치와 팀 핵심 진단 포함)',
               },
               executiveSummary: {
                 type: Type.STRING,
@@ -75,17 +79,17 @@ export async function generateHeadCoachReport(
               structuralWinFactors: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '우리가 이기는 판의 구조적 승리 공식 3가지 (데이터 수치 필수 포함)',
+                description: '우리가 이기는 판의 구조적 승리 공식 3가지 (4대 기둥 데이터 수치 필수 포함)',
               },
               structuralLossCauses: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '우리가 지는 판·역전패·놓친 턴의 구조적 핵심 원인 3가지 (데이터 수치 필수 포함)',
+                description: '우리가 지는 판·역전패·놓친 턴의 구조적 핵심 원인 3가지 (4대 기둥 수치 필수 포함, 노이즈 지표 금지)',
               },
               rosterAndDraftStrategy: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '6인 로스터 조합 시너지, 챔프폭, 밴픽 방향성 제안 3~4가지',
+                description: '6인 로스터 조합 시너지, 챔프폭·아키타입, 밴픽 방향성 제안 3~4가지',
               },
               teamBriefing: {
                 type: Type.OBJECT,
@@ -101,7 +105,7 @@ export async function generateHeadCoachReport(
                   },
                   growthDirectionTag: {
                     type: Type.STRING,
-                    description: '팀 최우선 교정 축 10자 이내 라벨 (예: 오브젝트 전 합류·시야)',
+                    description: '팀 최우선 교정 축 10자 이내 라벨 (예: 오브젝트 합류 우세)',
                   },
                   strengths: {
                     type: Type.ARRAY,
@@ -146,7 +150,7 @@ export async function generateHeadCoachReport(
                         actionSteps: {
                           type: Type.ARRAY,
                           items: { type: Type.STRING },
-                          description: '시야·웨이브 선푸시·귀환/체력 정비·합류 타이밍 등 구체적 행동 지침 2~3개',
+                          description: '웨이브 선푸시·오브젝트 선합류 인원 우세·직전 데스 억제·한타 포지셔닝 등 구체적 행동 지침 2~3개',
                         },
                         matchExamples: {
                           type: Type.ARRAY,
@@ -170,10 +174,10 @@ export async function generateHeadCoachReport(
                     items: {
                       type: Type.OBJECT,
                       properties: {
-                        timingTag: { type: Type.STRING, description: '호출 타이밍 (예: 용 60초 전)' },
+                        timingTag: { type: Type.STRING, description: '호출 타이밍 (예: 오브젝트 45초 전)' },
                         title: { type: Type.STRING, description: '약속 제목 (15자 내외)' },
                         voiceScript: { type: Type.STRING, description: '실제 인게임 보이스로 외칠 한 문장 대사' },
-                        whyNow: { type: Type.STRING, description: '우리 팀 데이터상 왜 이 콜이 필요한지 1문장' },
+                        whyNow: { type: Type.STRING, description: '우리 팀 4대 기둥 데이터상 왜 이 콜이 필요한지 1문장' },
                         goalValue: { type: Type.STRING, description: '구체적 달성 목표 수치' },
                         difficulty: { type: Type.STRING, description: '"easy" | "medium" | "hard"' },
                       },
@@ -195,7 +199,7 @@ export async function generateHeadCoachReport(
                             type: Type.OBJECT,
                             properties: {
                               timestamp: { type: Type.STRING, description: '실제 경기 날짜·구간 근거 (예: 12/09 6~14분)' },
-                              topic: { type: Type.STRING, description: '영역 (예: 강사이드 설계, 선시야 장악)' },
+                              topic: { type: Type.STRING, description: '영역 (예: 강사이드 설계, 오브젝트 선합류)' },
                               observation: { type: Type.STRING, description: '실제 데이터 기반 잘한 상황 1문장' },
                               actionRule: { type: Type.STRING, description: '다음 판에도 유지할 구체적 행동 지침 1문장' },
                             },
@@ -209,7 +213,7 @@ export async function generateHeadCoachReport(
                             type: Type.OBJECT,
                             properties: {
                               timestamp: { type: Type.STRING, description: '실제 경기 날짜·구간 근거' },
-                              topic: { type: Type.STRING, description: '영역 (예: 웨이브 선푸시 누락, 귀환 타이밍 지연)' },
+                              topic: { type: Type.STRING, description: '영역 (예: 웨이브 선푸시 누락, 오브젝트 직전 선데스, 한타 포지셔닝)' },
                               observation: { type: Type.STRING, description: '실제 데이터 기반 아쉬운 상황 1문장' },
                               actionRule: { type: Type.STRING, description: '다음 판에 즉시 바꿀 구체적 행동 지침 1문장' },
                             },
@@ -242,7 +246,7 @@ export async function generateHeadCoachReport(
                     primaryRole: { type: Type.STRING },
                     grade: {
                       type: Type.STRING,
-                      description: '팀 기여도 등급 (예: S, A+, A, B+, B, C+ 등)',
+                      description: '2계층 역할 수행 등급 (예: S, A+, A, B+, B, C+ 등; Guardrail 발동 시 B 이하)',
                     },
                     playstyleTitle: {
                       type: Type.STRING,
@@ -250,11 +254,11 @@ export async function generateHeadCoachReport(
                     },
                     bannerHeadline: {
                       type: Type.STRING,
-                      description: '개인 페이지 최상단 한마디: 이 멤버의 챔피언·특색·핵심 과제를 담은 고유한 1문장 (6명이 서로 겹치는 틀 금지)',
+                      description: '개인 페이지 최상단 한마디: 이 멤버의 챔피언·아키타입·핵심 과제를 담은 고유한 1문장 (6명이 서로 겹치는 틀 금지)',
                     },
                     bannerSummary: {
                       type: Type.STRING,
-                      description: '개인 페이지 최상단 2문장 요약: 실제 강점 수치와 가장 시급한 교정 포인트를 자연스럽게 연결',
+                      description: '개인 페이지 최상단 2문장 요약: 실제 강점 수치와 가장 시급한 교정 포인트(기본 의무 vs 아키타입)를 자연스럽게 연결',
                     },
                     keyStrength: {
                       type: Type.STRING,
@@ -262,7 +266,7 @@ export async function generateHeadCoachReport(
                     },
                     criticalFix: {
                       type: Type.STRING,
-                      description: '포지션·개인 데이터 기반 가장 먼저 고쳐야 할 약점 1~2문장 (솔직하고 명확하게)',
+                      description: '2계층 성적표·2×2 사분면 기반 가장 먼저 고쳐야 할 약점 1~2문장 (솔직하고 명확하게)',
                     },
                     practiceDrill: {
                       type: Type.STRING,
@@ -314,7 +318,7 @@ export async function generateHeadCoachReport(
                           actionSteps: {
                             type: Type.ARRAY,
                             items: { type: Type.STRING },
-                            description: '라인 푸시·시야·귀환/보유골드·포지셔닝 등 실전 행동 지침 2~3개',
+                            description: '라인 푸시·오브젝트 합류·직전 데스 방지·한타 포지셔닝·시야 등 실전 행동 지침 2~3개',
                           },
                           matchExamples: {
                             type: Type.ARRAY,

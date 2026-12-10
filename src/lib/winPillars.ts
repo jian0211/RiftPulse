@@ -1,4 +1,5 @@
-import type { AnalyzedMatch } from '../types/analytics.ts';
+import type { AnalyzedMatch, PlayerRoleScorecard } from '../types/analytics.ts';
+import { evaluateTwoLayerRoleScorecard } from './twoLayerBenchmarks.ts';
 
 export type WinPillarId = 'early' | 'objective' | 'risk' | 'combat';
 
@@ -381,3 +382,339 @@ export const EXCLUDED_NOISE_METRICS: ExcludedNoiseMetric[] = [
     replacedByLabel: '① 15분 골드차 · 손해 데스 억제로 대체',
   },
 ];
+
+// ============================================================================
+// 2x2 DIAGNOSTIC QUADRANT (Team 4 Pillars x Individual 2-Layer Evaluation)
+// ============================================================================
+
+export type DiagnosticQuadrantId = 'perfect' | 'ace_loss' | 'bus_ride' | 'collapse';
+
+export interface DiagnosticQuadrantMeta {
+  id: DiagnosticQuadrantId;
+  title: string;
+  shortLabel: string;
+  badge: string;
+  toneClass: string;
+  pillClass: string;
+  activeClass: string;
+  summary: string;
+  howToRead: string;
+  nextAction: string;
+}
+
+export const DIAGNOSTIC_QUADRANTS_META: DiagnosticQuadrantMeta[] = [
+  {
+    id: 'ace_loss',
+    title: '고군분투 · 억울한 패배',
+    shortLabel: '고군분투',
+    badge: '팀 기둥 미달 × 개인 충족',
+    toneClass: 'text-[#0369A1]',
+    pillClass: 'bg-[#F0F9FF] text-[#0369A1] border-[#7DD3FC]',
+    activeClass: 'border-[#38BDF8] bg-[#F0F9FF] ring-1 ring-[#38BDF8]/30',
+    summary:
+      '내 2계층 역할은 다했으나 팀의 4대 기둥(초반·오브젝트·리스크)이 무너진 경기',
+    howToRead:
+      '개인 등급은 A 이상이지만 팀이 패배했다면, 개인 탓이 아니라 4대 기둥 중 어느 단계가 끊겼는지(예: 오브젝트 직전 잘림, 15분 골드 열세)를 팀 단위로 복기해야 합니다.',
+    nextAction:
+      '경기 리플레이 상단의 4대 기둥 카드에서 붉은색(미달) 기둥을 먼저 열어 팀 합류 타이밍을 맞추세요.',
+  },
+  {
+    id: 'perfect',
+    title: '완벽한 승리 · 이상적 싱크',
+    shortLabel: '이상적 싱크',
+    badge: '팀 기둥 충족 × 개인 충족',
+    toneClass: 'text-[#3F6212]',
+    pillClass: 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]',
+    activeClass: 'border-[#84CC16] bg-[#ECFCCB]/60 ring-1 ring-[#84CC16]/35',
+    summary:
+      '팀 승리 공식(4대 기둥)과 개인 역할 수행(60+40점)이 모두 맞물린 모범 경기',
+    howToRead:
+      '팀이 수적 우세로 오브젝트를 설계하고 한타에서 생존했으며, 각자 픽한 챔피언의 아키타입 특화 지표까지 제 몫을 다한 상태입니다.',
+    nextAction:
+      '이 경기의 초반 라인전 템포와 오브젝트 40초 전 합류 루틴을 팀의 표준 승리 패턴으로 고정하세요.',
+  },
+  {
+    id: 'collapse',
+    title: '연쇄 붕괴 · 최우선 교정',
+    shortLabel: '연쇄 붕괴',
+    badge: '팀 기둥 미달 × 개인 미달',
+    toneClass: 'text-[#BE123C]',
+    pillClass: 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]',
+    activeClass: 'border-[#FB7185] bg-[#FFF1F2] ring-1 ring-[#FB7185]/30',
+    summary:
+      '팀 운영과 개인 기본 의무가 동시에 무너져 스노우볼이 크게 굴러간 경기',
+    howToRead:
+      '딜량이나 KDA를 보기 전에, 포지션 공통 기본 의무(60점) 3가지 중 몇 개가 Guardrail에 걸렸는지부터 확인해야 합니다.',
+    nextAction:
+      '아키타입 특화 지표(40점)보다 "안 잘리기·시야·CS" 같은 기본 의무(60점) 1~2개만 회복하는 것을 다음 판 목표로 잡으세요.',
+  },
+  {
+    id: 'bus_ride',
+    title: '팀 운영 편승 · 보완 필요',
+    shortLabel: '팀 운영 편승',
+    badge: '팀 기둥 충족 × 개인 미달',
+    toneClass: 'text-[#A16207]',
+    pillClass: 'bg-[#FEFCE8] text-[#A16207] border-[#FDE047]',
+    activeClass: 'border-[#FACC15] bg-[#FEFCE8] ring-1 ring-[#FACC15]/35',
+    summary:
+      '팀 4대 기둥 덕분에 이겼지만, 본인은 기본 의무 미달 또는 Guardrail(B 상한)에 걸린 경기',
+    howToRead:
+      '승리에 가려져 놓치기 쉬운 구간입니다. 팀이 이겼더라도 기본 의무 2개 이상 미달로 B 상한이 발동했다면 다음 강한 상대를 만났을 때 구멍이 될 수 있습니다.',
+    nextAction:
+      '스코어카드에서 기본 의무 미달 항목을 체크하고, 이긴 판에서도 기본 책임만은 놓치지 않도록 점검하세요.',
+  },
+];
+
+const QUADRANT_MAP = new Map<DiagnosticQuadrantId, DiagnosticQuadrantMeta>(
+  DIAGNOSTIC_QUADRANTS_META.map((q) => [q.id, q])
+);
+
+export interface DiagnosticQuadrantEvaluation extends DiagnosticQuadrantMeta {
+  teamMet: boolean;
+  individualMet: boolean;
+  teamPassCount: number;
+  playerScore: number;
+  playerGrade: string;
+  gradeCapped: boolean;
+}
+
+export function evaluateDiagnosticQuadrant(
+  fourPillars: SingleMatchFourPillarSummary,
+  scorecard: PlayerRoleScorecard
+): DiagnosticQuadrantEvaluation {
+  const teamMet = fourPillars.passCount >= 3;
+  const gradeCapped = Boolean(scorecard.gradeCapped);
+  // Individual fulfillment requires A grade (74+) and no Guardrail B cap
+  const individualMet = !gradeCapped && scorecard.totalScore >= 74;
+
+  const id: DiagnosticQuadrantId =
+    teamMet && individualMet
+      ? 'perfect'
+      : !teamMet && individualMet
+        ? 'ace_loss'
+        : teamMet && !individualMet
+          ? 'bus_ride'
+          : 'collapse';
+
+  const meta = QUADRANT_MAP.get(id)!;
+  return {
+    ...meta,
+    teamMet,
+    individualMet,
+    teamPassCount: fourPillars.passCount,
+    playerScore: scorecard.totalScore,
+    playerGrade: scorecard.grade,
+    gradeCapped,
+  };
+}
+
+export interface TeamFourPillarAggregate {
+  matchCount: number;
+  avgPassCount: number;
+  threePlusCount: number;
+  threePlusRate: number;
+  threePlusWinRate: number | null;
+  underThreeWinRate: number | null;
+  avgGd15: number;
+  avgEarlyDeaths14m: number;
+  avgObjNumAdv: number | null;
+  objSecureRate: number;
+  avgPreObjDeaths: number;
+  avgCostlyDeaths: number;
+  avgIsolatedDeaths: number;
+  avgTfSurvival: number;
+  avgEffDmgRatio: number;
+  pillarPassRates: Record<WinPillarId, number>;
+}
+
+export function computeTeamFourPillarSummary(
+  matches: AnalyzedMatch[]
+): TeamFourPillarAggregate {
+  const n = matches.length;
+  if (n === 0) {
+    return {
+      matchCount: 0,
+      avgPassCount: 0,
+      threePlusCount: 0,
+      threePlusRate: 0,
+      threePlusWinRate: null,
+      underThreeWinRate: null,
+      avgGd15: 0,
+      avgEarlyDeaths14m: 0,
+      avgObjNumAdv: null,
+      objSecureRate: 0,
+      avgPreObjDeaths: 0,
+      avgCostlyDeaths: 0,
+      avgIsolatedDeaths: 0,
+      avgTfSurvival: 0,
+      avgEffDmgRatio: 0,
+      pillarPassRates: { early: 0, objective: 0, risk: 0, combat: 0 },
+    };
+  }
+
+  const raws = matches.map((m) => ({
+    win: m.win,
+    raw: getMatchPillarRaw(m),
+    evalRes: evaluateMatchFourPillars(m),
+  }));
+
+  const threePlus = raws.filter((x) => x.evalRes.passCount >= 3);
+  const underThree = raws.filter((x) => x.evalRes.passCount < 3);
+
+  const numAdvVals = raws
+    .map((x) => x.raw.objNumAdv)
+    .filter((v): v is number => typeof v === 'number');
+  const totalObj = raws.reduce((s, x) => s + x.raw.objTotal, 0);
+  const totalSecured = raws.reduce((s, x) => s + x.raw.objSecured, 0);
+
+  const passCountsByPillar: Record<WinPillarId, number> = {
+    early: 0,
+    objective: 0,
+    risk: 0,
+    combat: 0,
+  };
+  for (const item of raws) {
+    for (const p of item.evalRes.pillars) {
+      if (p.status === 'pass') {
+        passCountsByPillar[p.id] += 1;
+      }
+    }
+  }
+
+  return {
+    matchCount: n,
+    avgPassCount: Number((raws.reduce((s, x) => s + x.evalRes.passCount, 0) / n).toFixed(1)),
+    threePlusCount: threePlus.length,
+    threePlusRate: Math.round((threePlus.length / n) * 100),
+    threePlusWinRate:
+      threePlus.length > 0
+        ? Math.round((threePlus.filter((x) => x.win).length / threePlus.length) * 100)
+        : null,
+    underThreeWinRate:
+      underThree.length > 0
+        ? Math.round((underThree.filter((x) => x.win).length / underThree.length) * 100)
+        : null,
+    avgGd15: Math.round(avg(raws.map((x) => x.raw.gd15))),
+    avgEarlyDeaths14m: Number(avg(raws.map((x) => x.raw.earlyDeaths14m)).toFixed(1)),
+    avgObjNumAdv: numAdvVals.length > 0 ? Number(avg(numAdvVals).toFixed(2)) : null,
+    objSecureRate: totalObj > 0 ? Math.round((totalSecured / totalObj) * 100) : 0,
+    avgPreObjDeaths: Number(avg(raws.map((x) => x.raw.preObjDeaths)).toFixed(1)),
+    avgCostlyDeaths: Number(avg(raws.map((x) => x.raw.costlyDeaths)).toFixed(1)),
+    avgIsolatedDeaths: Number(avg(raws.map((x) => x.raw.isolatedDeaths)).toFixed(1)),
+    avgTfSurvival: Math.round(avg(raws.map((x) => x.raw.tfSurvival))),
+    avgEffDmgRatio: Math.round(avg(raws.map((x) => x.raw.effDmgRatio))),
+    pillarPassRates: {
+      early: Math.round((passCountsByPillar.early / n) * 100),
+      objective: Math.round((passCountsByPillar.objective / n) * 100),
+      risk: Math.round((passCountsByPillar.risk / n) * 100),
+      combat: Math.round((passCountsByPillar.combat / n) * 100),
+    },
+  };
+}
+
+export interface MemberQuadrantDistribution {
+  totalGames: number;
+  guardrailCapCount: number;
+  counts: Record<DiagnosticQuadrantId, number>;
+  rates: Record<DiagnosticQuadrantId, number>;
+  dominantQuadrant: DiagnosticQuadrantMeta;
+}
+
+export function computeMemberQuadrantDistribution(
+  matches: AnalyzedMatch[],
+  memberKey: string
+): MemberQuadrantDistribution {
+  const counts: Record<DiagnosticQuadrantId, number> = {
+    perfect: 0,
+    ace_loss: 0,
+    bus_ride: 0,
+    collapse: 0,
+  };
+  let totalGames = 0;
+  let guardrailCapCount = 0;
+
+  for (const m of matches) {
+    const me = m.players.find((p) => p.memberKey === memberKey);
+    if (!me) continue;
+    const enemy = (m.enemies || []).find((e) => e.role === me.role) || null;
+    const fourPillars = evaluateMatchFourPillars(m);
+    const scorecard = evaluateTwoLayerRoleScorecard(me, enemy, m.gameDurationSec);
+    const q = evaluateDiagnosticQuadrant(fourPillars, scorecard);
+    counts[q.id] += 1;
+    totalGames += 1;
+    if (scorecard.gradeCapped) guardrailCapCount += 1;
+  }
+
+  const rateOf = (id: DiagnosticQuadrantId) =>
+    totalGames > 0 ? Math.round((counts[id] / totalGames) * 100) : 0;
+
+  const rates: Record<DiagnosticQuadrantId, number> = {
+    perfect: rateOf('perfect'),
+    ace_loss: rateOf('ace_loss'),
+    bus_ride: rateOf('bus_ride'),
+    collapse: rateOf('collapse'),
+  };
+
+  const dominantId = (Object.keys(counts) as DiagnosticQuadrantId[]).sort(
+    (a, b) => counts[b] - counts[a]
+  )[0];
+
+  return {
+    totalGames,
+    guardrailCapCount,
+    counts,
+    rates,
+    dominantQuadrant: QUADRANT_MAP.get(dominantId) || DIAGNOSTIC_QUADRANTS_META[1],
+  };
+}
+
+// ============================================================================
+// CANONICAL PROMPT FORMATTERS & AI AGENT RULEBOOK
+// ============================================================================
+
+export function formatFourPillarsForPrompt(
+  evalSummary: SingleMatchFourPillarSummary
+): string {
+  const lines = evalSummary.pillars.map(
+    (p) =>
+      `- [0${p.order} ${p.title} (${p.phaseLabel}) · ${p.statusLabel}] ${p.primaryMetricLabel}: ${p.primaryValueDisplay} (목표 ${p.targetDisplay}) | ${p.secondaryDetail}`
+  );
+  return [
+    `[팀 승리 기준 · 4대 기둥 판정: ${evalSummary.passCount}/4 충족]`,
+    `총평: ${evalSummary.verdict} (${evalSummary.subVerdict})`,
+    ...lines,
+  ].join('\n');
+}
+
+export function formatTeamPillarEvidenceForPrompt(matches: AnalyzedMatch[]): string {
+  const evidence = computeTeamPillarEvidence(matches);
+  const agg = computeTeamFourPillarSummary(matches);
+  const lines = evidence.map(
+    (p) =>
+      `- 0${p.order} ${p.title}(${p.metricName}, 목표 ${p.targetDisplay}): 승리 평균 ${p.winAvgDisplay} vs 패배 평균 ${p.lossAvgDisplay} | 충족 시 승률 ${p.metWinRate ?? '-'}%(${p.metSample}) vs 미달 시 ${p.missWinRate ?? '-'}%(${p.missSample}) [${p.winRateGap !== null ? `${p.winRateGap >= 0 ? '+' : ''}${p.winRateGap}%p` : '-'}] | 실행 규칙: ${p.actionRule}`
+  );
+  return [
+    `[우리 팀 승리 공식 · 4대 기둥 실측 요약 (${agg.matchCount}경기)]`,
+    `- 4대 기둥 3개↑ 충족 경기: ${agg.threePlusCount}/${agg.matchCount}판 (${agg.threePlusRate}%) · 충족 시 승률 ${agg.threePlusWinRate ?? '-'}% vs 미달 시 승률 ${agg.underThreeWinRate ?? '-'}% (경기당 평균 ${agg.avgPassCount}/4 충족)`,
+    ...lines,
+  ].join('\n');
+}
+
+export const ANALYSIS_PRINCIPLES_AGENT_RULES = `[RiftPulse 필수 분석 원칙 — 반드시 준수]
+1. Track A · 팀 승리 4대 기둥 중심으로 팀 운영을 진단하세요:
+   - ① 초반 기반 (0~14분): 15분 팀 골드차 ≥ 0G · 14분 전 팀 데스 ≤ 10회
+   - ② 오브젝트 설계 (14~25분): 오브젝트 확보율 ≥ 50% · 오브젝트 합류 인원 우세 (아군 ≥ 상대)
+   - ③ 리스크 관리 (전 구간 안전망): 오브젝트 직전 데스 ≤ 4회 · 손해 데스 ≤ 12회 · 고립사 억제
+   - ④ 전투 · 마무리 (12분+): 팀 한타 생존율 ≥ 60% · 유효 딜 ≥ 48~50% · 포탑/오브젝트 전환
+2. Track B · 개인 평가는 2계층 역할 체계(기본 의무 60점 + 챔피언 아키타입 특화 40점)를 따르세요:
+   - 같은 포지션이라도 아키타입(예: 서폿 탱커 vs 엔찬터 vs 딜포터, 탑 탱커 vs 스플릿 vs 원거리)에 맞는 특화 지표를 근거로 코칭하세요.
+   - Guardrail Gate: 포지션 공통 기본 의무(60점) 중 2개 이상 미달 시 최고 등급 B 상한이 발동합니다. 이 경우 특화 지표(딜량·킬)보다 기본 의무(생존·시야·CS·합류) 회복을 최우선으로 처방하세요.
+3. 노이즈 필터 (메인 판정 및 감점 절대 금지 — 아래 3종 착시 지표를 핵심 패인·개선 과제로 삼지 마세요):
+   - ❌ "오브젝트 60초 전 와드 단순 개수" → 대신 ② 오브젝트 합류 인원 우세(선합류 수적 우위)로 진단하세요.
+   - ❌ "골드 미사용 시간 / 1,300G+ 귀환 지연(Gold Hoard)" → 이기는 판에서 오히려 높게 나오는 역전 착시 지표이므로 절대 감점·지적하지 말고, 대신 ④ 한타 생존율·유효 딜로 진단하세요.
+   - ❌ "단순 제어와드 구매 수 · 퍼스트블러드 관여율" → 패배 판에서 오히려 더 높게 나오는 착시 지표이므로 단독 기준으로 쓰지 말고, 대신 ① 15분 골드차·손해 데스 억제·서폿 VSPM으로 진단하세요.
+4. 2×2 복기 진단 사분면으로 팀 원인과 개인 원인을 명확히 분리하세요:
+   - 완벽한 승리(팀 기둥 충족 × 개인 충족): 승리 패턴 표준화
+   - 고군분투·억울한 패배(팀 기둥 미달 × 개인 충족): 개인 탓 금지, 미달한 팀 기둥(합류/직전 데스) 교정
+   - 팀 운영 편승(팀 기둥 충족 × 개인 미달/Guardrail): 승리에 가려진 개인 기본 의무 보완
+   - 연쇄 붕괴(팀 기둥 미달 × 개인 미달): 아키타입 특화보다 개인 기본 의무(60점) 1~2개 회복 우선`;

@@ -458,6 +458,9 @@ export interface TeamAggregateSummary {
   avgAllyWardsBeforeObj: number;
   avgAllyClearsBeforeObj: number;
   objectiveSecureRate: number;
+  avgObjNumAdv?: number | null;
+  avgTeamfightSurvivalRate?: number;
+  avgPreObjectiveDeathsPerGame?: number;
   objectiveBreakdown: Array<{
     objectiveType: 'VOID_GRUB' | 'DRAGON' | 'RIFT_HERALD' | 'BARON_NASHOR';
     label: string;
@@ -465,6 +468,8 @@ export interface TeamAggregateSummary {
     secured: number;
     avgWards60s: number;
     avgClears60s: number;
+    avgNumAdv?: number | null;
+    numAdvRate?: number | null;
   }>;
   earlySkirmishTotal: number;
   earlySkirmishWinRate: number;
@@ -664,6 +669,7 @@ export interface TeamMatchSnapshot {
   laneSpread15: number;
   isAsymmetric: boolean;
   objectiveSecureRate: number;
+  fourPillarPassCount?: number;
   valueDeathRate: number;
   effectiveDamageRatio: number;
   throwOccurred: boolean;
@@ -751,6 +757,10 @@ export interface TeamCoachingBriefing {
   avgGoldDiff15: number;
   objectiveVisionRate: number;
   objectiveSecureRate: number;
+  avgObjNumAdv?: number | null;
+  avgPreObjDeaths?: number;
+  avgTfSurvival?: number;
+  fourPillarThreePlusRate?: number;
   teamValueDeathRate: number;
   teamEffectiveDmgRatio: number;
   bannerTitle: string;
@@ -1111,6 +1121,8 @@ export interface PlayerRoleScorecard {
 
 export interface CumulativeRoleDutyStat {
   key: string;
+  tier?: RoleDutyTier;
+  sampleGames?: number;
   label: string;
   standardDisplay: string;
   avgMyDisplay: string;
@@ -1125,6 +1137,18 @@ export interface CumulativeRoleDutyStat {
   coachingHint: string;
 }
 
+export interface MemberRoleArchetypeMastery {
+  archetypeId: ChampionArchetypeId;
+  label: string;
+  shortTag: string;
+  games: number;
+  avgScore: number;
+  avgCoreScore: number;
+  avgArchetypeScore: number;
+  grade: string;
+  guardrailCapCount: number;
+}
+
 export interface MemberRoleMasterySummary {
   memberKey: string;
   displayName: string;
@@ -1133,8 +1157,12 @@ export interface MemberRoleMasterySummary {
   games: number;
   enemyComparedGames: number;
   avgScore: number; // 0..100
+  avgCoreScore?: number; // 0..60
+  avgArchetypeScore?: number; // 0..40
+  guardrailCapCount?: number;
   grade: string;
   availableRoles: Array<{ role: Role; games: number }>;
+  archetypeBreakdown?: MemberRoleArchetypeMastery[];
   duties: CumulativeRoleDutyStat[];
   strongestDuty: CumulativeRoleDutyStat;
   weakestDuty: CumulativeRoleDutyStat;

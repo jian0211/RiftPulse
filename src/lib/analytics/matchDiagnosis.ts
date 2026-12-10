@@ -9,16 +9,23 @@ import type {
   Role,
   RosterMember,
 } from '../../types/analytics.ts';
-import { formatSecToMinSec, formatSigned, ROLE_CW_TARGETS } from './formatters.ts';
+import { evaluateMatchFourPillars } from '../winPillars.ts';
+import { formatSigned } from './formatters.ts';
 
 export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
   const positives: MatchDriverFactor[] = [];
   const negatives: MatchDriverFactor[] = [];
 
   const players = match.players || [];
-  const totalCw = players.reduce((s, p) => s + p.controlWardsBought, 0);
   const isolatedDeathsTotal = players.reduce((s, p) => s + p.isolatedDeaths, 0);
   const preObjDeathsTotal = players.reduce((s, p) => s + p.preObjectiveDeaths, 0);
+  const survVals = players
+    .map((p) => p.teamfightSurvivalRate)
+    .filter((v): v is number => typeof v === 'number');
+  const avgTfSurv =
+    survVals.length > 0
+      ? Math.round(survVals.reduce((s, v) => s + v, 0) / survVals.length)
+      : 55;
 
   const sortedByGold15 = [...players].sort((a, b) => b.goldDiff15 - a.goldDiff15);
   const bestLaner = sortedByGold15[0] || null;
@@ -37,7 +44,7 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
   } else if (match.win && match.goldDiff15 >= 1200 && !match.throwPoint) {
     positives.push({
       key: 'clean_snowball',
-      category: '중반 굳히기',
+      category: '① 초반 기반 · 굳히기',
       headline: '15분 리드를 역전 위기 없이 안정적으로 굳힘',
       evidence: `15분 ${formatSigned(match.goldDiff15)}G 리드 확보 후 급락 분기(Throw Point) 0회로 승리`,
       impact: 'positive',
@@ -54,11 +61,11 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
     });
   }
 
-  // 2. 15m Laning Dominance / Deficit
+  // 2. 15m Laning Dominance / Deficit (Pillar 1)
   if (match.goldDiff15 >= 900 && bestLaner) {
     positives.push({
       key: 'early_lane_lead',
-      category: '초반 라인전',
+      category: '① 초반 기반',
       headline: `15분 라인전 주도권 확보 (${ROLE_LABELS[bestLaner.role]} ${bestLaner.displayName} 선도)`,
       evidence: `팀 15분 ${formatSigned(match.goldDiff15)}G · ${bestLaner.displayName}(${bestLaner.championName}) ${formatSigned(bestLaner.goldDiff15)}G / CS ${formatSigned(bestLaner.csDiff15)}`,
       impact: 'positive',
@@ -67,7 +74,7 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
   } else if (match.goldDiff15 <= -700 && worstLaner) {
     negatives.push({
       key: 'early_lane_deficit',
-      category: '초반 라인전',
+      category: '① 초반 기반',
       headline: `초반 15분 라인전 열세로 맵 주도권 상실`,
       evidence: `팀 15분 ${formatSigned(match.goldDiff15)}G · ${worstLaner.displayName}(${ROLE_LABELS[worstLaner.role]} · ${worstLaner.championName}) ${formatSigned(worstLaner.goldDiff15)}G / CS ${formatSigned(worstLaner.csDiff15)}`,
       impact: 'negative',
@@ -76,7 +83,7 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
   } else if (worstLaner && worstLaner.goldDiff15 <= -350) {
     negatives.push({
       key: 'single_lane_gap',
-      category: '라인전 격차',
+      category: '① 라인전 격차',
       headline: `${ROLE_LABELS[worstLaner.role]} 구간 초반 격차 허용`,
       evidence: `${worstLaner.displayName}(${worstLaner.championName}) 15분 ${formatSigned(worstLaner.goldDiff15)}G · CS ${formatSigned(worstLaner.csDiff15)}`,
       impact: match.win ? 'warning' : 'negative',
@@ -84,44 +91,44 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
     });
   }
 
-  // 3. Objective 60s Pre-Vision & Secure Rate
+  // 3. Pillar 2: Objective Numerical Advantage & Secure Rate (replaces excluded 60s ward count)
   const totalObj = match.objectiveWindows.length;
   if (totalObj > 0) {
     const securedObj = match.objectiveWindows.filter((w) => w.securedByUs).length;
-    const preparedObj = match.objectiveWindows.filter(
-      (w) => w.allyWardsPlaced60s >= 2 || w.allyWardsCleared60s >= 2
-    ).length;
-    const avgWards = Number(
+    const avgNumAdv = Number(
       (
-        match.objectiveWindows.reduce((s, w) => s + w.allyWardsPlaced60s, 0) /
-        totalObj
-      ).toFixed(1)
+        match.objectiveWindows.reduce(
+          (s, w) => s + ((w.allyNearCount || 0) - (w.enemyNearCount || 0)),
+          0
+        ) / totalObj
+      ).toFixed(2)
     );
+    const numAdvDisplay = `${avgNumAdv >= 0 ? '+' : ''}${avgNumAdv.toFixed(1)}명`;
     const secureRate = securedObj / totalObj;
 
-    if (secureRate >= 0.65) {
+    if (secureRate >= 0.6 && avgNumAdv >= 0) {
       positives.push({
         key: 'objective_control',
-        category: '오브젝트 시야',
-        headline: '오브젝트 60초 전 시야 선점으로 주요 오브젝트 장악',
-        evidence: `오브젝트 ${securedObj}/${totalObj} 확보 · 60초 전 시야 선점 ${preparedObj}/${totalObj}회 (평균 설치 ${avgWards}개)`,
+        category: '② 오브젝트 설계',
+        headline: '오브젝트 합류 인원 우세로 주요 오브젝트 장악',
+        evidence: `오브젝트 ${securedObj}/${totalObj} 확보 · 평균 합류 인원차 ${numAdvDisplay}`,
         impact: 'positive',
         weight: 90,
       });
-    } else if (secureRate <= 0.5) {
+    } else if (secureRate <= 0.5 || avgNumAdv < 0) {
       negatives.push({
-        key: 'objective_vision_loss',
-        category: '오브젝트 시야',
-        headline: '오브젝트 60초 전 시야 열세로 용·바론 주도권 헌납',
-        evidence: `오브젝트 ${securedObj}/${totalObj} 확보 · 60초 전 시야 선점 ${preparedObj}/${totalObj}회 (평균 설치 ${avgWards}개)`,
+        key: 'objective_num_disadv',
+        category: '② 오브젝트 설계',
+        headline: '오브젝트 선합류 인원 열세로 용·바론 주도권 헌납',
+        evidence: `오브젝트 ${securedObj}/${totalObj} 확보 · 평균 합류 인원차 ${numAdvDisplay}`,
         impact: 'negative',
         weight: 92,
       });
     }
   }
 
-  // 4. Fatal Deaths (Pre-Objective & Isolated)
-  if (preObjDeathsTotal >= 2) {
+  // 4. Pillar 3: Fatal Deaths (Pre-Objective & Isolated)
+  if (preObjDeathsTotal > 4) {
     const victims = players
       .filter((p) => p.preObjectiveDeaths > 0)
       .sort((a, b) => b.preObjectiveDeaths - a.preObjectiveDeaths)
@@ -130,8 +137,8 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
       .join(', ');
     negatives.push({
       key: 'pre_obj_deaths',
-      category: '치명적 데스',
-      headline: '오브젝트 45초 전 치명적 데스로 한타·오브젝트 연쇄 손실',
+      category: '③ 리스크 관리',
+      headline: '오브젝트 직전 치명적 데스 누적으로 한타·오브젝트 연쇄 손실',
       evidence: `오브젝트 직전 데스 총 ${preObjDeathsTotal}회 (${victims})`,
       impact: 'negative',
       weight: 95,
@@ -156,18 +163,18 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
       .join(', ');
     negatives.push({
       key: 'isolated_deaths',
-      category: '고립사 누적',
+      category: '③ 고립사 누적',
       headline: `${topZone} 중심의 단독 고립사가 누적되며 운영 템포 단절`,
       evidence: `경기 내 고립사 총 ${isolatedDeathsTotal}회 (${topVictims})`,
       impact: match.win ? 'warning' : 'negative',
       weight: 85,
     });
-  } else if (preObjDeathsTotal === 0 && isolatedDeathsTotal <= 3) {
+  } else if (preObjDeathsTotal <= 4 && isolatedDeathsTotal <= 3) {
     positives.push({
       key: 'clean_positioning',
-      category: '생존 · 포지셔닝',
-      headline: '오브젝트 직전 치명적 데스 0회로 안정적 교전 구도 유지',
-      evidence: `오브젝트 45초 전 데스 0회 · 전체 고립사 ${isolatedDeathsTotal}회 억제`,
+      category: '③ 리스크 관리',
+      headline: '오브젝트 직전 데스 억제로 안정적 교전 구도 유지',
+      evidence: `오브젝트 직전 데스 ${preObjDeathsTotal}회 (목표 ≤ 4) · 전체 고립사 ${isolatedDeathsTotal}회 억제`,
       impact: 'positive',
       weight: 82,
     });
@@ -210,43 +217,24 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
     }
   }
 
-  // 6. Control Wards & Gold Hoarding Tempo
-  if (totalCw <= 9) {
-    const lowCw = players
-      .filter((p) => p.controlWardsBought <= 1)
-      .slice(0, 3)
-      .map((p) => `${p.displayName}(${p.controlWardsBought})`)
-      .join(', ');
-    negatives.push({
-      key: 'low_control_wards',
-      category: '시야 투자',
-      headline: '팀 제어와드 구매 부족으로 어두운 구간 진입 반복',
-      evidence: `팀 합산 제어와드 ${totalCw}개 (권장 13개+) · ${lowCw}`,
-      impact: match.win ? 'warning' : 'negative',
-      weight: 74,
-    });
-  } else if (totalCw >= 13) {
+  // 6. Pillar 4: Teamfight Survival & Closing (replaces excluded control ward count & gold hoard)
+  if (avgTfSurv >= 60) {
     positives.push({
-      key: 'strong_control_wards',
-      category: '시야 투자',
-      headline: '팀 전체의 꾸준한 제어와드 투자로 시야 주도권 확보',
-      evidence: `팀 합산 제어와드 ${totalCw}개 구매 (5인 권장 기준 충족)`,
+      key: 'strong_tf_survival',
+      category: '④ 전투 · 마무리',
+      headline: `팀 한타 생존율 ${avgTfSurv}%로 교전 승리 후 철거 전환 안정`,
+      evidence: `팀 평균 한타 생존율 ${avgTfSurv}% (목표 ≥ 60%)`,
       impact: 'positive',
-      weight: 77,
+      weight: 81,
     });
-  }
-
-  const worstHoarder = [...players].sort(
-    (a, b) => b.goldHoardMinutes - a.goldHoardMinutes
-  )[0];
-  if (worstHoarder && worstHoarder.goldHoardMinutes >= 3) {
+  } else if (avgTfSurv < 50) {
     negatives.push({
-      key: 'gold_hoard',
-      category: '귀환 템포',
-      headline: `${worstHoarder.displayName} 귀환 지연(골드 묵히기)으로 전투력 공백 발생`,
-      evidence: `1,300G+ 미사용 ${worstHoarder.goldHoardMinutes}분 유지 · 1코어 완성 ${formatSecToMinSec(worstHoarder.firstCoreSec)}`,
+      key: 'low_tf_survival',
+      category: '④ 전투 · 마무리',
+      headline: `팀 한타 생존율 ${avgTfSurv}% 저조로 교전 후 마무리 실패`,
+      evidence: `팀 평균 한타 생존율 ${avgTfSurv}% (목표 ≥ 60%)`,
       impact: match.win ? 'warning' : 'negative',
-      weight: 71,
+      weight: 84,
     });
   }
 
@@ -314,17 +302,20 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
 
   const cueSource = negatives[0];
   let nextGameCue =
-    '현재 시야 선점과 합류 템포를 유지하며 다음 판 오브젝트 60초 전 콜을 동일하게 가져가세요.';
+    '현재 선합류 템포와 한타 생존율을 유지하며 다음 판 오브젝트 50초 전 합류 콜을 동일하게 가져가세요.';
   if (cueSource) {
     if (cueSource.key === 'throw_point') {
       nextGameCue =
-        '유리할 때 시야 없는 강가·바론 선진입을 멈추고, 1분 전 제어와드 2개 설치 후 한타를 여세요.';
+        '유리할 때 단독 진입을 멈추고, 오브젝트 1분 전 5인이 먼저 합류해 수적 우세 조건에서만 한타를 여세요.';
     } else if (cueSource.key === 'pre_obj_deaths') {
       nextGameCue =
-        '용·바론 45초 전에는 사이드 단독 푸시와 어두운 정글 체크를 중단하고 본대와 합류하세요.';
-    } else if (cueSource.key === 'objective_vision_loss') {
+        '용·바론 1분 전에는 사이드 단독 푸시와 어두운 정글 체크를 중단하고 본대와 합류해 직전 데스를 4회 이하로 억제하세요.';
+    } else if (cueSource.key === 'objective_num_disadv') {
       nextGameCue =
-        '오브젝트 생성 75초 전 정글·서폿 동시 귀환 후 강가 제어와드 2개 선점을 팀 규칙으로 고정하세요.';
+        '오브젝트 생성 40~60초 전 라인 정리 후 먼저 합류해 인원 우세를 만들고, 인원 열세면 과감히 반대편 교환을 선택하세요.';
+    } else if (cueSource.key === 'low_tf_survival') {
+      nextGameCue =
+        '무리한 선진입과 과추격을 줄여 한타 생존율 60% 이상을 지키고, 승리 직후 포탑·바론으로 즉시 전환하세요.';
     } else if (cueSource.key === 'isolated_deaths') {
       nextGameCue =
         '상대 정글·서폿 위치가 미니맵에서 사라지면 즉시 2차 포탑 선까지 한 박자 물러나세요.';
@@ -333,13 +324,7 @@ export function analyzeMatchDrivers(match: AnalyzedMatch): MatchDiagnosis {
         '15분 전 강가 교전 직전 양쪽 라인 선푸시 여부를 먼저 콜하고 수적 우위일 때만 싸우세요.';
     } else if (cueSource.key === 'early_lane_deficit' || cueSource.key === 'single_lane_gap') {
       nextGameCue =
-        '초반 상성이 불리한 라인은 무리한 딜교 대신 10분 전 정글 커버 타이밍에 맞춰 웨이브를 받아먹으세요.';
-    } else if (cueSource.key === 'gold_hoard') {
-      nextGameCue =
-        '1,300G 이상 모이면 다음 대포 웨이브 직후 즉시 귀환해 아이템 격차를 전투력으로 전환하세요.';
-    } else if (cueSource.key === 'low_control_wards') {
-      nextGameCue =
-        '5명 전원 귀환 시 75G 여유가 있으면 제어와드 1개를 상시 구비하는 습관부터 맞추세요.';
+        '초반 상성이 불리한 라인은 무리한 딜교 대신 14분 전 데스를 억제하며 경험치·CS 손실을 최소화하세요.';
     }
   }
 
@@ -429,6 +414,14 @@ export function computeLatestMatchReport(
   ).length;
   const objVisionRate = objTotal > 0 ? Math.round((objPrepared / objTotal) * 100) : 0;
   const objSecureRate = objTotal > 0 ? Math.round((objSecured / objTotal) * 100) : 0;
+  const objJoinTracked = match.objectiveWindows.filter(
+    (o) => typeof o.allyNearCount === 'number' && typeof o.enemyNearCount === 'number'
+  );
+  const objNumAdvCount = objJoinTracked.filter(
+    (o) => (o.allyNearCount ?? 0) >= (o.enemyNearCount ?? 0)
+  ).length;
+  const objNumAdvRate =
+    objJoinTracked.length > 0 ? Math.round((objNumAdvCount / objJoinTracked.length) * 100) : null;
 
   // Peak lead & turning point detection
   let peakLeadGold = 0;
@@ -549,7 +542,9 @@ export function computeLatestMatchReport(
       `① 라인 구도: 15분 팀 골드 ${formatSigned(match.goldDiff15)}G — ${strongSideSummary}.`
     );
     rootCauseLines.push(
-      `② 오브젝트 & 시야: 주요 오브젝트 ${objSecured}/${objTotal} 확보(${objSecureRate}%) · 60초 전 시야 준비율 ${objVisionRate}%.`
+      objNumAdvRate !== null
+        ? `② 오브젝트 선합류: 주요 오브젝트 ${objSecured}/${objTotal} 확보(${objSecureRate}%) · 합류 인원 우세 ${objNumAdvRate}% (${objNumAdvCount}/${objJoinTracked.length}).`
+        : `② 오브젝트 주도권: 주요 오브젝트 ${objSecured}/${objTotal} 확보(${objSecureRate}%) · 오브젝트 직전 데스 ${impact.totalPreObjDeaths}회 억제.`
     );
     rootCauseLines.push(
       `③ 교전 실속: 팀 킬 직결 유효 딜 ${impact.effectiveDamageRatio}% · 가치 있는 데스 ${impact.valueDeathRate}% (고립사 ${impact.totalIsolatedDeaths}회 억제).`
@@ -568,7 +563,9 @@ export function computeLatestMatchReport(
       `② 데스 손실: 단독 고립사 ${impact.totalIsolatedDeaths}회 · 오브젝트 45초 전 데스 ${impact.totalPreObjDeaths}회가 상대 스노우볼을 열었습니다.`
     );
     rootCauseLines.push(
-      `③ 오브젝트 열세: 오브젝트 60초 전 시야 준비율 ${objVisionRate}% · 확보 ${objSecured}/${objTotal}(${objSecureRate}%)에 그쳤습니다.`
+      objNumAdvRate !== null
+        ? `③ 오브젝트 열세: 주요 오브젝트 확보 ${objSecured}/${objTotal}(${objSecureRate}%) · 합류 인원 우세 ${objNumAdvRate}%에 그쳤습니다.`
+        : `③ 오브젝트 열세: 주요 오브젝트 확보 ${objSecured}/${objTotal}(${objSecureRate}%)에 그쳤습니다.`
     );
   }
 
@@ -588,9 +585,9 @@ export function computeLatestMatchReport(
       didWell = `15분 맞라이너 대비 ${formatSigned(p.goldDiff15)}G · CS ${formatSigned(p.csDiff15)} 우위로 초반 강사이드를 열어줌.`;
     } else if (p.role === 'JUG' && objDmg >= 15000) {
       didWell = `오브젝트 딜 ${objDmg.toLocaleString()} · KP ${p.killParticipation}%로 오브젝트와 교전 중심을 잘 잡음.`;
-    } else if (p.role === 'SUP' && (ccSec >= 35 || p.controlWardsBought >= 5)) {
-      didWell = `CC ${ccSec}초 · 제어와드 ${p.controlWardsBought}개 · KP ${p.killParticipation}%로 팀 시야와 교전 각을 만듦.`;
-    } else if (effDmg >= 62 || p.damagePerGoldRatio >= 1.15) {
+    } else if (p.role === 'SUP' && (p.vspm >= 1.8 || ccSec >= 35)) {
+      didWell = `VSPM ${p.vspm.toFixed(2)} · CC ${ccSec}초 · KP ${p.killParticipation}%로 팀 시야와 교전 각을 만듦.`;
+    } else if (effDmg >= 55 || p.damagePerGoldRatio >= 1.15) {
       didWell = `킬 직결 유효 딜 ${effDmg}% · 딜 효율 ${p.damagePerGoldRatio}x로 거품 없는 교전 화력을 발휘함.`;
     } else if (valD >= 2 && p.deaths > 0 && valD / p.deaths >= 0.45) {
       didWell = `전체 ${p.deaths}데스 중 ${valD}회가 아군 이득으로 이어진 가치 있는 어그로·교환 기여.`;
@@ -602,24 +599,22 @@ export function computeLatestMatchReport(
       didWell = `KP ${p.killParticipation}% · ${p.kills}/${p.deaths}/${p.assists}로 팀 교전에 꾸준히 합류함.`;
     }
 
-    // 1-Line Must Fix (strictly honest & role-aware)
+    // 1-Line Must Fix (strictly aligned to 2-layer duties & 4 Win Pillars — NO noise metrics)
     let mustFix = '';
     if (p.preObjectiveDeaths >= 1) {
-      mustFix = `오브젝트 45초 전 사망 ${p.preObjectiveDeaths}회 — 용·바론 카운트다운 시 단독 전진 금지.`;
+      mustFix = `오브젝트 직전 사망 ${p.preObjectiveDeaths}회 — 용·바론 1분 전 단독 시야 체크·전진 금지.`;
     } else if (p.isolatedDeaths >= 2) {
       mustFix = `단독 고립사 ${p.isolatedDeaths}회 — 상대 미아 시 사이드 1웨이브 욕심 버리고 후퇴 필요.`;
     } else if (p.goldDiff15 <= -600) {
       mustFix = `15분 ${formatSigned(p.goldDiff15)}G(CS ${formatSigned(p.csDiff15)}) 열세 — 초반 무리한 딜교환 줄이고 경험치·CS 방어 우선.`;
-    } else if (p.role === 'ADC' && (p.deaths >= 6 || surv < 45)) {
-      mustFix = `원딜 ${p.deaths}데스(한타 생존율 ${surv}%) — 상대 진입기 빠진 뒤 딜 포지션 잡기 필수.`;
-    } else if (p.role === 'SUP' && p.controlWardsBought < 4) {
-      mustFix = `서폿 제어와드 ${p.controlWardsBought}개 부족 — 오브젝트 1분 전 제어와드 2개 상시 구비 필요.`;
-    } else if (p.goldHoardMinutes >= 3) {
-      mustFix = `1,300G+ 귀환 지연 ${p.goldHoardMinutes}분 — 코어·재료 타이밍에 즉시 귀환해 화력 공백 제거.`;
+    } else if (p.role === 'ADC' && (p.deaths >= 6 || surv < 50)) {
+      mustFix = `원딜 한타 생존율 ${surv}% (${p.deaths}데스) — 상대 진입기 빠진 뒤 딜 포지션 잡기 필수.`;
+    } else if (p.role === 'SUP' && p.vspm < 1.35) {
+      mustFix = `서폿 VSPM ${p.vspm.toFixed(2)} 저조 (기본 의무 ≥ 1.80) — 서폿 퀘스트 후 렌즈 전환과 오브젝트 주변 와드 제거 강화.`;
     } else if (p.role !== 'SUP' && cspm > 0 && cspm < 5.8) {
       mustFix = `분당 CS ${cspm} 저조 — 중반 의미 없는 대치 줄이고 사이드·미드 웨이브 수급 유지 필요.`;
-    } else if (p.controlWardsBought < Math.floor(ROLE_CW_TARGETS[p.role] || 2)) {
-      mustFix = `제어와드 ${p.controlWardsBought}개(권장 ${ROLE_CW_TARGETS[p.role]}개) — 귀환 시 75G 시야 투자 보강 필요.`;
+    } else if (surv < 50) {
+      mustFix = `한타 생존율 ${surv}% 저조 — 무리한 선진입·잔존 추격을 줄여 교전 후 오브젝트 전환 인원 확보.`;
     } else if (p.killParticipation < 45) {
       mustFix = `킬 관여율 ${p.killParticipation}%로 저조 — 강사이드·오브젝트 턴 합류 타이밍 15초 앞당기기.`;
     } else {
@@ -649,53 +644,71 @@ export function computeLatestMatchReport(
     };
   });
 
-  // Single Next-Game Promise directly derived from THIS match's #1 flaw
+  // Single Next-Game Promise directly derived from THIS match's 4-Pillar evaluation
+  const fourPillars = evaluateMatchFourPillars(match);
+  const failedPillar =
+    fourPillars.pillars.find((p) => p.status === 'fail') ||
+    fourPillars.pillars.find((p) => p.status === 'warn') ||
+    null;
+
   let nextGamePromise: LatestMatchReport['nextGamePromise'];
-  if (match.throwPoint || impact.totalPreObjDeaths >= 2) {
+  if (failedPillar?.id === 'risk' || match.throwPoint) {
     nextGamePromise = {
-      timingTag: '오브젝트 45초 전',
-      title: '오브젝트 45초 전 단독 행동 금지 & 5인 동반 합류로 역전 차단',
+      timingTag: '③ 리스크 관리 · 오브젝트 1분 전',
+      title: '오브젝트 1분 전 단독 시야 체크 금지 · 팀 직전 데스 4회 이하 억제',
       voiceScript:
-        '“용/바론 45초 전이다! 아무도 혼자 시야·라인 나가지 말고 5명 같이 붙어서 먼저 자리 잡자!”',
-      whyNow: `이 경기에서 오브젝트 직전 데스 ${impact.totalPreObjDeaths}회${match.throwPoint ? ` 및 ${match.throwPoint.minute}분 역전 분기점` : ''}이(가) 발생했습니다.`,
+        '“용/바론 1분 전이다! 아무도 혼자 부시·사이드 나가지 말고 5명 같이 동선 묶어 움직이자!”',
+      whyNow: `이 경기 ③ 리스크 관리 기둥 미달 (오브젝트 직전 데스 ${impact.totalPreObjDeaths}회${match.throwPoint ? ` · ${match.throwPoint.minute}분 역전 분기` : ''}).`,
       currentValue: `직전 데스 ${impact.totalPreObjDeaths}회`,
-      goalValue: '다음 판 0~1회 이하',
-      metricKey: 'lead_conversion_throw',
-      difficulty: 'medium',
-    };
-  } else if (objVisionRate < 50 && objTotal > 0) {
-    nextGamePromise = {
-      timingTag: '오브젝트 60초 전',
-      title: '오브젝트 60초 전 서폿·정글 동반 선시야 + 미드 웨이브 선푸시',
-      voiceScript:
-        '“오브젝트 1분 남았어! 미드 먼저 밀고 서폿·정글 같이 제어와드 2개 먼저 박자!”',
-      whyNow: `이 경기 60초 전 시야 준비율이 ${objVisionRate}%에 그쳐 오브젝트 확보(${objSecured}/${objTotal})에서 밀렸습니다.`,
-      currentValue: `선시야 ${objVisionRate}%`,
-      goalValue: '다음 판 65% 이상',
-      metricKey: 'objective_vision_60s',
-      difficulty: 'easy',
-    };
-  } else if (impact.totalIsolatedDeaths >= 4) {
-    nextGamePromise = {
-      timingTag: '중반 15분 이후 사이드',
-      title: '상대 2명 이상 미아 시 사이드 1웨이브 포기 & 본대 합류',
-      voiceScript:
-        '“상대 2명 안 보여! 사이드 한 웨이브 더 먹지 말고 바로 2차 포탑 선까지 빼자!”',
-      whyNow: `이 경기에서 팀 단독 고립사가 ${impact.totalIsolatedDeaths}회 발생해 상대에게 무료 골드를 내줬습니다.`,
-      currentValue: `고립사 ${impact.totalIsolatedDeaths}회`,
-      goalValue: '다음 판 팀 합산 2회 이하',
+      goalValue: '다음 판 팀 합산 ≤ 4회',
       metricKey: 'fatal_deaths',
       difficulty: 'easy',
     };
+  } else if (failedPillar?.id === 'objective') {
+    nextGamePromise = {
+      timingTag: '② 오브젝트 설계 · 40~60초 전',
+      title: '오브젝트 50초 전 웨이브 정리 후 수적 우세 선합류 (인원 열세 시 교환)',
+      voiceScript:
+        '“오브젝트 50초 남았어! 라인 먼저 밀고 상대보다 먼저 4명 모여서 인원 우세 잡고 시작하자!”',
+      whyNow: `이 경기 ② 오브젝트 설계 기둥 미달 (${failedPillar.primaryValueDisplay} · ${failedPillar.secondaryDetail}).`,
+      currentValue: failedPillar.secondaryDetail,
+      goalValue: '합류 인원 우세(아군 ≥ 상대) · 확보율 ≥ 50%',
+      metricKey: 'early_skirmish_join',
+      difficulty: 'easy',
+    };
+  } else if (failedPillar?.id === 'combat') {
+    nextGamePromise = {
+      timingTag: '④ 전투 · 마무리 (12분+ 한타)',
+      title: '한타 생존율 60%+ 유지 및 교전 승리 직후 포탑·바론 즉시 전환',
+      voiceScript:
+        '“무리하게 1명 더 쫓지 말고 살아서 나와! 바로 미드 포탑·오브젝트로 돌리자!”',
+      whyNow: `이 경기 ④ 전투·마무리 기둥 미달 (${failedPillar.primaryValueDisplay} · ${failedPillar.secondaryDetail}).`,
+      currentValue: `생존율 ${failedPillar.primaryValueDisplay}`,
+      goalValue: '팀 한타 생존율 ≥ 60%',
+      metricKey: 'gold_efficiency_kp',
+      difficulty: 'medium',
+    };
+  } else if (failedPillar?.id === 'early') {
+    nextGamePromise = {
+      timingTag: '① 초반 기반 · 0~14분',
+      title: '14분 전 팀 데스 10회 이하 억제 · 불리한 라인 경험치/CS 손실 최소화',
+      voiceScript:
+        '“무리한 킬각 잡지 말고 14분까지 안 터지게 버티자! 유리한 강사이드 턴만 확실히 굴려!”',
+      whyNow: `이 경기 ① 초반 기반 기둥 미달 (15분 ${formatSigned(match.goldDiff15)}G · ${failedPillar.secondaryDetail}).`,
+      currentValue: `15분 ${formatSigned(match.goldDiff15)}G`,
+      goalValue: '15분 ≥ 0G · 14분 전 데스 ≤ 10',
+      metricKey: 'lane_diff_15',
+      difficulty: 'medium',
+    };
   } else {
     nextGamePromise = {
-      timingTag: '강사이드 6~14분',
-      title: '유리한 강사이드 웨이브 선푸시 직후 3인 유충·용 턴 환전',
+      timingTag: '4대 기둥 4/4 충족 · 패턴 고정',
+      title: '초반 기반 → 50초 전 선합류 → 한타 생존 60%+ 팀 승리 루틴 유지',
       voiceScript:
-        '“우리 강사이드 주도권 있어! 웨이브 박고 바로 3명이서 유충·첫 용 시야 잠그자!”',
-      whyNow: `${strongSideSummary} — 유리한 라인의 턴을 팀 오브젝트로 바로 연결하는 루틴을 굳힐 차례입니다.`,
-      currentValue: `오브젝트 확보 ${objSecureRate}%`,
-      goalValue: '다음 판 오브젝트 확보 65%+',
+        '“방금 판 템포 그대로 가자! 오브젝트 50초 전 선합류랑 한타 생존 후 포탑 전환 유지!”',
+      whyNow: `이 경기 4대 기둥 ${fourPillars.passCount}/4 충족 — 이상적인 승리 패턴을 다음 판에도 재현하세요.`,
+      currentValue: `4대 기둥 ${fourPillars.passCount}/4 충족`,
+      goalValue: '연속 3/4 이상 충족 유지',
       metricKey: 'early_skirmish_join',
       difficulty: 'easy',
     };

@@ -34,6 +34,8 @@ import {
 } from '../lib/championArchetypes';
 import {
   computeTeamPillarEvidence,
+  DIAGNOSTIC_QUADRANTS_META,
+  DiagnosticQuadrantId,
   evaluateMatchFourPillars,
   EXCLUDED_NOISE_METRICS,
   WinPillarId,
@@ -51,73 +53,7 @@ interface AnalysisPrinciplesViewProps {
   onGoToLatestMatch?: () => void;
 }
 
-type QuadrantId = 'perfect' | 'ace_loss' | 'bus_ride' | 'collapse';
-
-interface DiagnosticQuadrant {
-  id: QuadrantId;
-  title: string;
-  badge: string;
-  toneClass: string;
-  activeClass: string;
-  summary: string;
-  howToRead: string;
-  nextAction: string;
-}
-
-const DIAGNOSTIC_QUADRANTS: DiagnosticQuadrant[] = [
-  {
-    id: 'ace_loss',
-    title: '고군분투 · 억울한 패배',
-    badge: '팀 기둥 미달 × 개인 충족',
-    toneClass: 'text-[#0369A1]',
-    activeClass: 'border-[#38BDF8] bg-[#F0F9FF] ring-1 ring-[#38BDF8]/30',
-    summary:
-      '내 2계층 역할은 다했으나 팀의 4대 기둥(초반·오브젝트·리스크)이 무너진 경기',
-    howToRead:
-      '개인 등급은 A 이상이지만 팀이 패배했다면, 개인 탓이 아니라 4대 기둥 중 어느 단계가 끊겼는지(예: 오브젝트 직전 잘림, 15분 골드 열세)를 팀 단위로 복기해야 합니다.',
-    nextAction:
-      '경기 리플레이 상단의 4대 기둥 카드에서 붉은색(미달) 기둥을 먼저 열어 팀 합류 타이밍을 맞추세요.',
-  },
-  {
-    id: 'perfect',
-    title: '완벽한 승리 · 이상적 싱크',
-    badge: '팀 기둥 충족 × 개인 충족',
-    toneClass: 'text-[#3F6212]',
-    activeClass: 'border-[#84CC16] bg-[#ECFCCB]/60 ring-1 ring-[#84CC16]/35',
-    summary:
-      '팀 승리 공식(4대 기둥)과 개인 역할 수행(60+40점)이 모두 맞물린 모범 경기',
-    howToRead:
-      '팀이 수적 우세로 오브젝트를 설계하고 한타에서 생존했으며, 각자 픽한 챔피언의 아키타입 특화 지표까지 제 몫을 다한 상태입니다.',
-    nextAction:
-      '이 경기의 초반 라인전 템포와 오브젝트 40초 전 합류 루틴을 팀의 표준 승리 패턴으로 고정하세요.',
-  },
-  {
-    id: 'collapse',
-    title: '연쇄 붕괴 · 최우선 교정',
-    badge: '팀 기둥 미달 × 개인 미달',
-    toneClass: 'text-[#BE123C]',
-    activeClass: 'border-[#FB7185] bg-[#FFF1F2] ring-1 ring-[#FB7185]/30',
-    summary:
-      '팀 운영과 개인 기본 의무가 동시에 무너져 스노우볼이 크게 굴러간 경기',
-    howToRead:
-      '딜량이나 KDA를 보기 전에, 포지션 공통 기본 의무(60점) 3가지 중 몇 개가 Guardrail에 걸렸는지부터 확인해야 합니다.',
-    nextAction:
-      '아키타입 특화 지표(40점)보다 "안 잘리기·시야·CS" 같은 기본 의무(60점) 1~2개만 회복하는 것을 다음 판 목표로 잡으세요.',
-  },
-  {
-    id: 'bus_ride',
-    title: '팀 운영 편승 · 보완 필요',
-    badge: '팀 기둥 충족 × 개인 미달',
-    toneClass: 'text-[#A16207]',
-    activeClass: 'border-[#FACC15] bg-[#FEFCE8] ring-1 ring-[#FACC15]/35',
-    summary:
-      '팀 4대 기둥 덕분에 이겼지만, 본인은 기본 의무 미달 또는 Guardrail(B 상한)에 걸린 경기',
-    howToRead:
-      '승리에 가려져 놓치기 쉬운 구간입니다. 팀이 이겼더라도 기본 의무 2개 이상 미달로 B 상한이 발동했다면 다음 강한 상대를 만났을 때 구멍이 될 수 있습니다.',
-    nextAction:
-      '스코어카드에서 기본 의무 미달 항목을 체크하고, 이긴 판에서도 기본 책임만은 놓치지 않도록 점검하세요.',
-  },
-];
+const DIAGNOSTIC_QUADRANTS = DIAGNOSTIC_QUADRANTS_META;
 
 export const AnalysisPrinciplesView: React.FC<AnalysisPrinciplesViewProps> = ({
   matches,
@@ -131,7 +67,7 @@ export const AnalysisPrinciplesView: React.FC<AnalysisPrinciplesViewProps> = ({
   const [highlightedPillarId, setHighlightedPillarId] =
     useState<WinPillarId | null>(null);
   const [selectedQuadrantId, setSelectedQuadrantId] =
-    useState<QuadrantId>('perfect');
+    useState<DiagnosticQuadrantId>('perfect');
 
   // Explorable Win-Hub Simulator States
   const [simGd15, setSimGd15] = useState(1200);

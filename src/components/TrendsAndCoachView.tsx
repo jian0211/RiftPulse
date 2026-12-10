@@ -9,6 +9,7 @@ import {
 import { CoachAgentView } from './CoachAgentView';
 import { DeathHeatmap } from './DeathHeatmap';
 import { computeTeamAnalytics, formatSigned } from '../lib/analyticsEngine';
+import { computeTeamFourPillarSummary } from '../lib/winPillars';
 import {
   ActionItem,
   AiCoachRecommendedAction,
@@ -45,37 +46,6 @@ interface TrendDeltaMetric {
   note: string;
 }
 
-function calcAvg15GoldDiff(list: AnalyzedMatch[]): number {
-  if (list.length === 0) return 0;
-  let sum = 0;
-  for (const m of list) {
-    const pt15 =
-      m.goldTimeline.find((p) => p.minute === 15) ||
-      m.goldTimeline[Math.min(15, m.goldTimeline.length - 1)];
-    sum += pt15 ? pt15.teamGoldDiff : 0;
-  }
-  return Math.round(sum / list.length);
-}
-
-function calcAvgIsolatedDeaths(list: AnalyzedMatch[]): number {
-  if (list.length === 0) return 0;
-  let total = 0;
-  for (const m of list) {
-    total += m.players.reduce((acc, p) => acc + (p.isolatedDeaths || 0), 0);
-  }
-  return Number((total / list.length).toFixed(1));
-}
-
-function calcThrowRate(list: AnalyzedMatch[]): number {
-  const leadGames = list.filter((m) => {
-    const peak = Math.max(0, ...m.goldTimeline.map((p) => p.teamGoldDiff));
-    return peak >= 2000;
-  });
-  if (leadGames.length === 0) return 0;
-  const throws = leadGames.filter((m) => !m.win || Boolean(m.throwPoint)).length;
-  return Math.round((throws / leadGames.length) * 100);
-}
-
 export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
   summary,
   matches,
@@ -101,7 +71,7 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
     [matches]
   );
 
-  // Split newest half (up to 10 recent games) vs earlier games to clearly show what improved vs what needs work
+  // Split newest half (up to 10 recent games) vs earlier games aligned strictly with 4 Win Pillars
   const progressComparison = useMemo(() => {
     if (sortedMatches.length < 4) {
       return null;
@@ -112,15 +82,13 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
 
     const recentSummary = computeTeamAnalytics(recentSlice, roster);
     const prevSummary = computeTeamAnalytics(prevSlice, roster);
+    const recentFp = computeTeamFourPillarSummary(recentSlice);
+    const prevFp = computeTeamFourPillarSummary(prevSlice);
 
-    const recentGd15 = calcAvg15GoldDiff(recentSlice);
-    const prevGd15 = calcAvg15GoldDiff(prevSlice);
-
-    const recentIso = calcAvgIsolatedDeaths(recentSlice);
-    const prevIso = calcAvgIsolatedDeaths(prevSlice);
-
-    const recentThrow = calcThrowRate(recentSlice);
-    const prevThrow = calcThrowRate(prevSlice);
+    const recentNumAdv = recentFp.avgObjNumAdv ?? 0;
+    const prevNumAdv = prevFp.avgObjNumAdv ?? 0;
+    const numAdvDelta = Number((recentNumAdv - prevNumAdv).toFixed(2));
+    const preObjDelta = Number((recentFp.avgPreObjDeaths - prevFp.avgPreObjDeaths).toFixed(1));
 
     const metrics: TrendDeltaMetric[] = [
       {
@@ -138,74 +106,74 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
         note: `최근 ${recentSlice.length}판 vs 이전 ${prevSlice.length}판`,
       },
       {
-        key: 'objSecure',
-        label: '오브젝트 확보율',
-        recentDisplay: `${recentSummary.objectiveSecureRate}%`,
-        prevDisplay: `${prevSummary.objectiveSecureRate}%`,
-        deltaDisplay: `${formatSigned(recentSummary.objectiveSecureRate - prevSummary.objectiveSecureRate)}%p`,
+        key: 'fourPillarRate',
+        label: '4대 기둥 3개↑ 충족률',
+        recentDisplay: `${recentFp.threePlusRate}%`,
+        prevDisplay: `${prevFp.threePlusRate}%`,
+        deltaDisplay: `${formatSigned(recentFp.threePlusRate - prevFp.threePlusRate)}%p`,
         status:
-          recentSummary.objectiveSecureRate - prevSummary.objectiveSecureRate >= 4
+          recentFp.threePlusRate - prevFp.threePlusRate >= 5
             ? 'improved'
-            : recentSummary.objectiveSecureRate - prevSummary.objectiveSecureRate <= -4
+            : recentFp.threePlusRate - prevFp.threePlusRate <= -5
               ? 'regressed'
               : 'steady',
-        note: '유충 · 용 · 전령 · 바론 종합',
-      },
-      {
-        key: 'objVision',
-        label: '오브젝트 60초 전 시야',
-        recentDisplay: `${recentSummary.objectiveVisionScoreRate}%`,
-        prevDisplay: `${prevSummary.objectiveVisionScoreRate}%`,
-        deltaDisplay: `${formatSigned(recentSummary.objectiveVisionScoreRate - prevSummary.objectiveVisionScoreRate)}%p`,
-        status:
-          recentSummary.objectiveVisionScoreRate - prevSummary.objectiveVisionScoreRate >= 4
-            ? 'improved'
-            : recentSummary.objectiveVisionScoreRate - prevSummary.objectiveVisionScoreRate <= -4
-              ? 'regressed'
-              : 'steady',
-        note: '선세팅 시야 선점 비율',
+        note: `평균 ${recentFp.avgPassCount}/4 vs 이전 ${prevFp.avgPassCount}/4 충족`,
       },
       {
         key: 'gd15',
-        label: '15분 팀 골드 격차',
-        recentDisplay: `${formatSigned(recentGd15)}G`,
-        prevDisplay: `${formatSigned(prevGd15)}G`,
-        deltaDisplay: `${formatSigned(recentGd15 - prevGd15)}G`,
+        label: '① 15분 팀 골드 격차',
+        recentDisplay: `${formatSigned(recentFp.avgGd15)}G`,
+        prevDisplay: `${formatSigned(prevFp.avgGd15)}G`,
+        deltaDisplay: `${formatSigned(recentFp.avgGd15 - prevFp.avgGd15)}G`,
         status:
-          recentGd15 - prevGd15 >= 350
+          recentFp.avgGd15 - prevFp.avgGd15 >= 350
             ? 'improved'
-            : recentGd15 - prevGd15 <= -350
+            : recentFp.avgGd15 - prevFp.avgGd15 <= -350
               ? 'regressed'
               : 'steady',
-        note: '초반 라인전·교전 주도권',
+        note: '초반 기반 · 목표 ≥ 0G',
       },
       {
-        key: 'isoDeaths',
-        label: '경기당 팀 고립사',
-        recentDisplay: `${recentIso}회`,
-        prevDisplay: `${prevIso}회`,
-        deltaDisplay: `${formatSigned(Number((recentIso - prevIso).toFixed(1)))}회`,
+        key: 'objNumAdv',
+        label: '② 오브젝트 합류 인원차',
+        recentDisplay: `${formatSigned(recentNumAdv, 2)}명`,
+        prevDisplay: `${formatSigned(prevNumAdv, 2)}명`,
+        deltaDisplay: `${formatSigned(numAdvDelta, 2)}명`,
         status:
-          prevIso - recentIso >= 0.4
+          numAdvDelta >= 0.2
             ? 'improved'
-            : recentIso - prevIso >= 0.4
+            : numAdvDelta <= -0.2
               ? 'regressed'
               : 'steady',
-        note: '낮을수록 개선 (합류·포지션 안정)',
+        note: `확보율 ${recentSummary.objectiveSecureRate}% (이전 ${prevSummary.objectiveSecureRate}%) · 목표 ≥ 0명`,
       },
       {
-        key: 'throwRate',
-        label: '리드 경기 역전패율',
-        recentDisplay: `${recentThrow}%`,
-        prevDisplay: `${prevThrow}%`,
-        deltaDisplay: `${formatSigned(recentThrow - prevThrow)}%p`,
+        key: 'preObjDeaths',
+        label: '③ 오브젝트 직전 데스',
+        recentDisplay: `${recentFp.avgPreObjDeaths}회`,
+        prevDisplay: `${prevFp.avgPreObjDeaths}회`,
+        deltaDisplay: `${formatSigned(preObjDelta, 1)}회`,
         status:
-          prevThrow - recentThrow >= 5
+          prevFp.avgPreObjDeaths - recentFp.avgPreObjDeaths >= 0.4
             ? 'improved'
-            : recentThrow - prevThrow >= 5
+            : recentFp.avgPreObjDeaths - prevFp.avgPreObjDeaths >= 0.4
               ? 'regressed'
               : 'steady',
-        note: '낮을수록 개선 (+2k 리드 굳히기)',
+        note: '낮을수록 개선 · 목표 ≤ 4회',
+      },
+      {
+        key: 'tfSurvival',
+        label: '④ 팀 한타 생존율',
+        recentDisplay: `${recentFp.avgTfSurvival}%`,
+        prevDisplay: `${prevFp.avgTfSurvival}%`,
+        deltaDisplay: `${formatSigned(recentFp.avgTfSurvival - prevFp.avgTfSurvival)}%p`,
+        status:
+          recentFp.avgTfSurvival - prevFp.avgTfSurvival >= 3
+            ? 'improved'
+            : recentFp.avgTfSurvival - prevFp.avgTfSurvival <= -3
+              ? 'regressed'
+              : 'steady',
+        note: '전투 마무리 · 목표 ≥ 60%',
       },
     ];
 
@@ -397,9 +365,9 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
             <section className="rp-card p-5 sm:p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">OBJECTIVES</p>
+                  <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">OBJECTIVES · PILLAR 02</p>
                   <h2 className="text-base font-extrabold text-[#121A14]">
-                    오브젝트 확보율 &amp; 60초 전 시야
+                    오브젝트 확보율 &amp; 합류 인원 우세
                   </h2>
                 </div>
                 <div className="text-right font-mono tabular-nums">
@@ -407,7 +375,16 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
                     {summary.objectiveSecureRate}%
                   </p>
                   <p className="text-[11px] text-[#5A665C]">
-                    시야 선점 {summary.objectiveVisionScoreRate}%
+                    평균 인원차{' '}
+                    <strong
+                      className={
+                        (summary.avgObjNumAdv ?? 0) >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                      }
+                    >
+                      {typeof summary.avgObjNumAdv === 'number'
+                        ? `${formatSigned(summary.avgObjNumAdv, 2)}명`
+                        : '-'}
+                    </strong>
                   </p>
                 </div>
               </div>
@@ -417,14 +394,16 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
                     <tr className="border-b border-[#E1E5DC] text-[#5A665C]">
                       <th className="py-2 font-semibold">오브젝트</th>
                       <th className="py-2 font-semibold text-right">확보율</th>
-                      <th className="py-2 font-semibold text-right">60초 전 설치</th>
-                      <th className="py-2 font-semibold text-right">60초 전 제거</th>
+                      <th className="py-2 font-semibold text-right">평균 합류 인원차</th>
+                      <th className="py-2 font-semibold text-right">우세 합류율</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E1E5DC] font-mono tabular-nums">
                     {summary.objectiveBreakdown.map((ob) => {
                       const rate =
                         ob.total > 0 ? Math.round((ob.secured / ob.total) * 100) : 0;
+                      const numAdv = ob.avgNumAdv ?? 0;
+                      const advRate = ob.numAdvRate ?? 0;
                       return (
                         <tr key={ob.objectiveType} className="hover:bg-[#F7F8F5]">
                           <td className="py-3 font-sans font-bold text-[#121A14]">
@@ -432,16 +411,20 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
                           </td>
                           <td
                             className={`py-3 text-right font-bold ${
-                              rate >= 55 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                              rate >= 50 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                             }`}
                           >
                             {rate}% ({ob.secured}/{ob.total})
                           </td>
-                          <td className="py-3 text-right text-[#121A14] font-semibold">
-                            {ob.avgWards60s}개
+                          <td
+                            className={`py-3 text-right font-bold ${
+                              numAdv >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                            }`}
+                          >
+                            {typeof ob.avgNumAdv === 'number' ? `${formatSigned(numAdv, 2)}명` : '-'}
                           </td>
-                          <td className="py-3 text-right text-[#5A665C]">
-                            {ob.avgClears60s}개
+                          <td className="py-3 text-right text-[#5A665C] font-semibold">
+                            {advRate}%
                           </td>
                         </tr>
                       );

@@ -130,6 +130,9 @@ export function computeTeamAnalytics(
       avgAllyWardsBeforeObj: 0,
       avgAllyClearsBeforeObj: 0,
       objectiveSecureRate: 0,
+      avgObjNumAdv: null,
+      avgTeamfightSurvivalRate: 0,
+      avgPreObjectiveDeathsPerGame: 0,
       objectiveBreakdown: (
         ['VOID_GRUB', 'DRAGON', 'RIFT_HERALD', 'BARON_NASHOR'] as const
       ).map((t) => ({
@@ -139,6 +142,8 @@ export function computeTeamAnalytics(
         secured: 0,
         avgWards60s: 0,
         avgClears60s: 0,
+        avgNumAdv: null,
+        numAdvRate: null,
       })),
       earlySkirmishTotal: 0,
       earlySkirmishWinRate: 0,
@@ -168,19 +173,24 @@ export function computeTeamAnalytics(
   let durationSum = 0;
   let goldDiff15Sum = 0;
   let totalTeamControlWards = 0;
+  let totalTeamPreObjDeaths = 0;
+  let totalTeamTfSurvivalSum = 0;
+  let totalTeamTfSurvivalMatches = 0;
 
-  // Objective vision tracking
+  // Objective tracking (including numerical advantage — Pillar 2)
   const objStats = {
-    VOID_GRUB: { total: 0, secured: 0, wards: 0, clears: 0 },
-    DRAGON: { total: 0, secured: 0, wards: 0, clears: 0 },
-    RIFT_HERALD: { total: 0, secured: 0, wards: 0, clears: 0 },
-    BARON_NASHOR: { total: 0, secured: 0, wards: 0, clears: 0 },
+    VOID_GRUB: { total: 0, secured: 0, wards: 0, clears: 0, numAdvSum: 0, numAdvCount: 0, numAdvWins: 0 },
+    DRAGON: { total: 0, secured: 0, wards: 0, clears: 0, numAdvSum: 0, numAdvCount: 0, numAdvWins: 0 },
+    RIFT_HERALD: { total: 0, secured: 0, wards: 0, clears: 0, numAdvSum: 0, numAdvCount: 0, numAdvWins: 0 },
+    BARON_NASHOR: { total: 0, secured: 0, wards: 0, clears: 0, numAdvSum: 0, numAdvCount: 0, numAdvWins: 0 },
   };
   let objWindowsTotal = 0;
   let objWindowsPrepared = 0;
   let objWardsSum = 0;
   let objClearsSum = 0;
   let objSecuredSum = 0;
+  let objNumAdvSum = 0;
+  let objNumAdvCount = 0;
 
   // Early skirmish tracking (per-member eligibility & participation)
   let earlySkirmishTotal = 0;
@@ -350,14 +360,37 @@ export function computeTeamAnalytics(
       ) {
         objWindowsPrepared += 1;
       }
+      const hasCounts =
+        typeof ow.allyNearCount === 'number' && typeof ow.enemyNearCount === 'number';
+      const diff = hasCounts ? (ow.allyNearCount || 0) - (ow.enemyNearCount || 0) : null;
+      if (diff !== null) {
+        objNumAdvSum += diff;
+        objNumAdvCount += 1;
+      }
       const bucket = objStats[ow.objectiveType];
       if (bucket) {
         bucket.total += 1;
         if (ow.securedByUs) bucket.secured += 1;
         bucket.wards += ow.allyWardsPlaced60s;
         bucket.clears += ow.allyWardsCleared60s;
+        if (diff !== null) {
+          bucket.numAdvSum += diff;
+          bucket.numAdvCount += 1;
+          if (diff >= 0) bucket.numAdvWins += 1;
+        }
       }
     });
+
+    // Team-level Pillar 3 & Pillar 4 per-match stats
+    totalTeamPreObjDeaths += m.players.reduce((s, p) => s + (p.preObjectiveDeaths || 0), 0);
+    const matchSurvVals = m.players
+      .map((p) => p.teamfightSurvivalRate)
+      .filter((v): v is number => typeof v === 'number');
+    if (matchSurvVals.length > 0) {
+      totalTeamTfSurvivalSum +=
+        matchSurvVals.reduce((s, v) => s + v, 0) / matchSurvVals.length;
+      totalTeamTfSurvivalMatches += 1;
+    }
 
     // Identify which squad members played in this match
     const activeMembersInMatch: Array<{ key: string; kp: number }> = [];
@@ -735,11 +768,23 @@ export function computeTeamAnalytics(
   const leadConversionRate =
     leadAt15Count > 0 ? Math.round((leadAt15Wins / leadAt15Count) * 100) : 0;
 
+  const avgObjNumAdv =
+    objNumAdvCount > 0 ? Number((objNumAdvSum / objNumAdvCount).toFixed(2)) : null;
+  const avgTeamfightSurvivalRate =
+    totalTeamTfSurvivalMatches > 0
+      ? Math.round(totalTeamTfSurvivalSum / totalTeamTfSurvivalMatches)
+      : 50;
+  const avgPreObjectiveDeathsPerGame = Number(
+    (totalTeamPreObjDeaths / totalMatches).toFixed(1)
+  );
+
   const quickWins = generateQuickWinRecommendations({
     memberOrder,
     memberAggregates,
-    objectiveVisionScoreRate,
-    avgAllyWardsBeforeObj,
+    avgObjNumAdv,
+    objectiveSecureRate,
+    avgTeamfightSurvivalRate,
+    avgPreObjectiveDeathsPerGame,
     earlySkirmishWinRate:
       earlySkirmishTotal > 0
         ? Math.round((earlySkirmishWins / earlySkirmishTotal) * 100)
@@ -767,6 +812,9 @@ export function computeTeamAnalytics(
     avgAllyWardsBeforeObj,
     avgAllyClearsBeforeObj,
     objectiveSecureRate,
+    avgObjNumAdv,
+    avgTeamfightSurvivalRate,
+    avgPreObjectiveDeathsPerGame,
     objectiveBreakdown: (
       ['VOID_GRUB', 'DRAGON', 'RIFT_HERALD', 'BARON_NASHOR'] as const
     ).map((t) => {
@@ -778,6 +826,10 @@ export function computeTeamAnalytics(
         secured: b.secured,
         avgWards60s: b.total > 0 ? Number((b.wards / b.total).toFixed(1)) : 0,
         avgClears60s: b.total > 0 ? Number((b.clears / b.total).toFixed(1)) : 0,
+        avgNumAdv:
+          b.numAdvCount > 0 ? Number((b.numAdvSum / b.numAdvCount).toFixed(2)) : null,
+        numAdvRate:
+          b.numAdvCount > 0 ? Math.round((b.numAdvWins / b.numAdvCount) * 100) : null,
       };
     }),
     earlySkirmishTotal,
@@ -807,8 +859,10 @@ export function computeTeamAnalytics(
 function generateQuickWinRecommendations(ctx: {
   memberOrder: string[];
   memberAggregates: Record<string, PlayerAggregate>;
-  objectiveVisionScoreRate: number;
-  avgAllyWardsBeforeObj: number;
+  avgObjNumAdv: number | null;
+  objectiveSecureRate: number;
+  avgTeamfightSurvivalRate: number;
+  avgPreObjectiveDeathsPerGame: number;
   earlySkirmishWinRate: number;
   avgSkirmishAllyJoiners: number;
   leadAt15Count: number;
@@ -830,87 +884,68 @@ function generateQuickWinRecommendations(ctx: {
     });
   };
 
-  // 1. Control Ward Habit (EASY — immediate next game fix!)
-  let worstCwKey: string | null = null;
-  let worstCwGap = 0;
-  for (const key of ctx.memberOrder) {
-    const p = ctx.memberAggregates[key];
-    if (!p || p.games === 0) continue;
-    const gap = p.expectedControlWards - p.avgControlWards;
-    if (gap > worstCwGap) {
-      worstCwGap = gap;
-      worstCwKey = key;
-    }
-  }
-  if (worstCwKey && worstCwGap >= 0.7) {
-    const p = ctx.memberAggregates[worstCwKey];
+  // 1. Pillar 2: Objective Numerical Advantage (EASY — replaces excluded 60s ward count)
+  if (
+    (ctx.avgObjNumAdv !== null && ctx.avgObjNumAdv < 0.2) ||
+    ctx.objectiveSecureRate < 55
+  ) {
+    const numAdvStr =
+      ctx.avgObjNumAdv !== null
+        ? `${ctx.avgObjNumAdv >= 0 ? '+' : ''}${ctx.avgObjNumAdv.toFixed(2)}명`
+        : '집계 중';
     pushRec({
-      key: `cw_${worstCwKey}`,
-      metricKey: 'vision_habits',
-      metricLabel: '제어와드 · 시야 습관',
-      difficulty: 'easy',
-      targetScope: worstCwKey,
-      targetName: p.displayName,
-      title: `${p.displayName}님 귀환 시 제어와드 1개 고정 구매`,
-      currentValue: `경기당 ${p.avgControlWards}개`,
-      goalValue: `경기당 ${p.expectedControlWards.toFixed(1)}개 이상`,
-      howToExecute:
-        '첫 코어 전후 75골드가 남는 귀환마다 제어와드를 습관적으로 1개씩 구매해 강가 부시나 정글 입구에 설치하세요.',
-      impactScore: Math.min(45, Math.round(worstCwGap * 16)),
-    });
-  }
-
-  // 2. Objective 60s Pre-Vision (EASY)
-  if (ctx.objectiveVisionScoreRate < 65) {
-    pushRec({
-      key: 'obj_vision_60s',
-      metricKey: 'objective_vision_60s',
-      metricLabel: '오브젝트 60초 전 시야',
+      key: 'obj_num_adv',
+      metricKey: 'early_skirmish_join',
+      metricLabel: '② 오브젝트 합류 인원 우세',
       difficulty: 'easy',
       targetScope: 'TEAM',
       targetName: '팀 전체',
-      title: '용·유충 60초 전 강가 와드 2개 선점 콜',
-      currentValue: `선점률 ${ctx.objectiveVisionScoreRate}% (평균 ${ctx.avgAllyWardsBeforeObj}개)`,
-      goalValue: '선점률 75% 이상 (오브젝트당 2.5개)',
+      title: '오브젝트 40~60초 전 웨이브 선푸시 후 수적 우세 선합류',
+      currentValue: `평균 합류 인원차 ${numAdvStr} (확보 ${ctx.objectiveSecureRate}%)`,
+      goalValue: '합류 인원차 ≥ +0.3명 · 확보율 55%+',
       howToExecute:
-        '오브젝트 생성 1분 10초 전 정글·서폿이 함께 귀환해 와드를 채우고, 생성 45초 전 강가 진입로 2곳에 와드를 먼저 박아둡니다.',
-      impactScore: Math.min(
-        48,
-        Math.round((75 - ctx.objectiveVisionScoreRate) * 0.9)
-      ),
+        '용·유충 생성 50초 전에 미드·사이드 웨이브를 먼저 밀고, 3~4명이 상대보다 먼저 강가에 모여 수적 우세 조건에서만 싸움을 여세요.',
+      impactScore: 48,
     });
   }
 
-  // 3. Gold Hoarding / Delayed Recall (EASY)
-  let worstHoardKey: string | null = null;
-  let worstHoardVal = 0;
-  for (const key of ctx.memberOrder) {
-    const p = ctx.memberAggregates[key];
-    if (!p || p.games === 0) continue;
-    if (p.avgGoldHoardMinutes > worstHoardVal) {
-      worstHoardVal = p.avgGoldHoardMinutes;
-      worstHoardKey = key;
-    }
-  }
-  if (worstHoardKey && worstHoardVal >= 2.5) {
-    const p = ctx.memberAggregates[worstHoardKey];
+  // 2. Pillar 3: Team Pre-Objective Deaths Suppression (EASY)
+  if (ctx.avgPreObjectiveDeathsPerGame > 4) {
     pushRec({
-      key: `hoard_${worstHoardKey}`,
-      metricKey: 'core_and_gold_hoard',
-      metricLabel: '1코어 & 골드 묵히기',
+      key: 'team_pre_obj_risk',
+      metricKey: 'fatal_deaths',
+      metricLabel: '③ 오브젝트 직전 데스 억제',
       difficulty: 'easy',
-      targetScope: worstHoardKey,
-      targetName: p.displayName,
-      title: `${p.displayName}님 1,300G 이상 보유 시 즉시 귀환 타이밍 잡기`,
-      currentValue: `평균 ${p.avgGoldHoardMinutes}분 지연`,
-      goalValue: '경기당 1.5분 이하',
+      targetScope: 'TEAM',
+      targetName: '팀 전체',
+      title: '오브젝트 1분 전 단독 시야 체크·사이드 전진 금지',
+      currentValue: `경기당 직전 데스 ${ctx.avgPreObjectiveDeathsPerGame}회`,
+      goalValue: '경기당 팀 합산 ≤ 4회',
       howToExecute:
-        '대포 웨이브를 밀어 넣은 뒤 1,300G 이상을 들고 있다면 욕심내지 말고 바로 귀환해 아이템 파워 스파이크를 교전에 반영하세요.',
-      impactScore: Math.min(42, Math.round(worstHoardVal * 8)),
+        '오브젝트 60초 카운트다운이 시작되면 아무도 혼자 어두운 구역에 들어가지 않고 본대와 동선을 묶어 5:5 구도를 유지하세요.',
+      impactScore: 46,
     });
   }
 
-  // 4. Pre-Objective Fatal Deaths & Isolated Deaths (MEDIUM)
+  // 3. Pillar 4: Teamfight Survival & Closing (MEDIUM — replaces excluded gold hoarding)
+  if (ctx.avgTeamfightSurvivalRate < 60) {
+    pushRec({
+      key: 'team_tf_survival',
+      metricKey: 'gold_efficiency_kp',
+      metricLabel: '④ 한타 생존율 · 마무리 전환',
+      difficulty: 'medium',
+      targetScope: 'TEAM',
+      targetName: '팀 전체',
+      title: '한타 생존율 60%+ 유지 및 승리 직후 포탑·바론 전환',
+      currentValue: `팀 평균 한타 생존율 ${ctx.avgTeamfightSurvivalRate}%`,
+      goalValue: '팀 한타 생존율 ≥ 60%',
+      howToExecute:
+        '무리한 선진입·잔존 추격을 줄여 교전 생존 인원을 남기고, 한타 승리 직후 귀환 대신 가장 가까운 포탑·오브젝트를 즉시 타격하세요.',
+      impactScore: Math.min(46, Math.round((62 - ctx.avgTeamfightSurvivalRate) * 2)),
+    });
+  }
+
+  // 4. Individual Pre-Objective Fatal Deaths & Isolated Deaths (MEDIUM)
   let worstFatalKey: string | null = null;
   let worstFatalScore = 0;
   for (const key of ctx.memberOrder) {

@@ -4,12 +4,19 @@ import {
   computeMemberRoleMastery,
   formatMemberMasteryForPrompt,
 } from '../../../src/lib/roleBenchmarks.ts';
+import {
+  computeMemberQuadrantDistribution,
+  computeTeamFourPillarSummary,
+  evaluateMatchFourPillars,
+  formatTeamPillarEvidenceForPrompt,
+} from '../../../src/lib/winPillars.ts';
 import { ROLE_LABELS } from '../../../src/types/analytics.ts';
 import type { AnalyzedMatch, RosterMember } from '../../../src/types/analytics.ts';
 
 /**
  * Compiles up to 100 Ranked Flex 5v5 matches into a compact, data-dense coaching dossier
- * so the AI Head Coach can inspect macro trends, roster lineups, personal stats, and every individual match.
+ * aligned with RiftPulse's 4 Win Pillars, 2-Layer Role Benchmarks, 2x2 Diagnostic Quadrant,
+ * and Noise Filter rules.
  */
 export function buildTeamCoachingDossier(
   matches: AnalyzedMatch[],
@@ -24,12 +31,18 @@ export function buildTeamCoachingDossier(
   }
 
   const fullSummary = computeTeamAnalytics(sorted, roster);
+  const fullFourPillars = computeTeamFourPillarSummary(sorted);
   const recentWindowSize = Math.min(15, Math.max(5, Math.floor(sorted.length / 3)));
   const recentSlice = sorted.slice(0, recentWindowSize);
   const earlierSlice = sorted.slice(recentWindowSize);
   const recentSummary = computeTeamAnalytics(recentSlice, roster);
+  const recentFourPillars = computeTeamFourPillarSummary(recentSlice);
   const earlierSummary =
     earlierSlice.length >= 3 ? computeTeamAnalytics(earlierSlice, roster) : null;
+  const earlierFourPillars =
+    earlierSlice.length >= 3 ? computeTeamFourPillarSummary(earlierSlice) : null;
+
+  const teamPillarEvidenceBlock = formatTeamPillarEvidenceForPrompt(sorted);
 
   // 5-man lineup combinations
   const lineupMap = new Map<string, { games: number; wins: number; gold15Sum: number }>();
@@ -55,7 +68,7 @@ export function buildTeamCoachingDossier(
     )
     .join('\n');
 
-  // 6-member detailed statistical breakdown
+  // 6-member detailed statistical breakdown (excluding noise metrics: goldHoard, controlWardsBought, firstBloodRate)
   const memberBlocks = fullSummary.memberOrder
     .map((mk) => {
       const p = fullSummary.memberAggregates[mk];
@@ -75,13 +88,24 @@ export function buildTeamCoachingDossier(
       return [
         `- ${p.displayName} [key:${p.memberKey} | 주포지션:${p.primaryRole ? ROLE_LABELS[p.primaryRole] : '-'} (${p.roleSummary})]:`,
         `  전적 ${p.games}판 ${p.wins}승(${p.winRate}%) | KDA ${p.avgKda} (${p.avgKills}/${p.avgDeaths}/${p.avgAssists}) | KP ${p.avgKp}%`,
-        `  라인전(10/15분): G10 ${formatSigned(p.avgGoldDiff10)} / G15 ${formatSigned(p.avgGoldDiff15)} / CS15 ${formatSigned(p.avgCsDiff15, 1)} / XP15 ${formatSigned(p.avgXpDiff15)} / 방패 ${p.avgTurretPlates} / 솔로킬 ${p.avgSoloKills} / 퍼블관여 ${p.firstBloodRate}%`,
-        `  성장·실속: CSPM ${p.avgCspm} / GPM ${p.avgGpm} / 귀환지연(1300G+) ${p.avgGoldHoardMinutes}분 / 유효딜 ${p.avgEffectiveDamageRatio}% / 딜효율 ${p.avgDamagePerGold}x / 가치데스 ${p.valueDeathRate}% (아쉬운데스 ${p.avgCostlyDeaths})`,
+        `  라인전(10/15분): G10 ${formatSigned(p.avgGoldDiff10)} / G15 ${formatSigned(p.avgGoldDiff15)} / CS15 ${formatSigned(p.avgCsDiff15, 1)} / XP15 ${formatSigned(p.avgXpDiff15)} / 방패 ${p.avgTurretPlates} / 솔로킬 ${p.avgSoloKills}`,
+        `  성장·전투: CSPM ${p.avgCspm} / GPM ${p.avgGpm} / 유효딜 ${p.avgEffectiveDamageRatio}% / 딜효율 ${p.avgDamagePerGold}x / 가치데스 ${p.valueDeathRate}% (손해데스 ${p.avgCostlyDeaths})`,
         `  오브젝트·제어: 오브젝트딜 ${p.avgObjectiveDamage.toLocaleString()} / 포탑딜 ${p.avgTurretDamage.toLocaleString()} / CC ${p.avgCcSeconds}초 / 피해경감 ${p.avgDamageMitigated.toLocaleString()} / 한타생존 ${p.avgTeamfightSurvivalRate}%`,
-        `  시야·생존: 제어와드 ${p.avgControlWards}개(권장 ${p.expectedControlWards}) / VSPM ${p.avgVspm} / 고립사 ${p.avgIsolatedDeaths}회(${p.isolatedDeathRate}%) / 오브젝트전데스 ${p.avgPreObjectiveDeaths}회`,
+        `  시야·리스크: VSPM ${p.avgVspm} / 와드제거 ${p.avgWardsCleared} / 고립사 ${p.avgIsolatedDeaths}회(${p.isolatedDeathRate}%) / 오브젝트전데스 ${p.avgPreObjectiveDeaths}회`,
         `  주력챔프: ${bestChamps || '없음'}${weakChamps ? ` | 저승률챔프: ${weakChamps}` : ''}`,
       ].join('\n');
     })
+    .join('\n');
+
+  // 2x2 Diagnostic Quadrant distribution per roster member
+  const quadrantBlocks = roster
+    .map((r) => {
+      const q = computeMemberQuadrantDistribution(sorted, r.memberKey);
+      if (q.totalGames === 0) return null;
+      const capTag = q.guardrailCapCount > 0 ? ` | Guardrail(B상한) ${q.guardrailCapCount}회` : '';
+      return `- ${r.displayName} (${q.totalGames}판): 완벽한승리 ${q.counts.perfect}(${q.rates.perfect}%) · 고군분투 ${q.counts.ace_loss}(${q.rates.ace_loss}%) · 팀운영편승 ${q.counts.bus_ride}(${q.rates.bus_ride}%) · 연쇄붕괴 ${q.counts.collapse}(${q.rates.collapse}%)${capTag} → 주된 패턴: ${q.dominantQuadrant.title}`;
+    })
+    .filter((line): line is string => Boolean(line))
     .join('\n');
 
   const duoLines = fullSummary.duoSynergies
@@ -108,7 +132,7 @@ export function buildTeamCoachingDossier(
   const objLines = fullSummary.objectiveBreakdown
     .map(
       (o) =>
-        `- ${o.label}: ${o.secured}/${o.total} 확보(${o.total > 0 ? Math.round((o.secured / o.total) * 100) : 0}%) · 60초전 와드 ${o.avgWards60s} / 제거 ${o.avgClears60s}`
+        `- ${o.label}: ${o.secured}/${o.total} 확보(${o.total > 0 ? Math.round((o.secured / o.total) * 100) : 0}%) · 평균 합류 인원차 ${typeof o.avgNumAdv === 'number' ? `${formatSigned(o.avgNumAdv, 2)}명` : '-'} · 우세 합류율 ${o.numAdvRate ?? 0}%`
     )
     .join('\n');
 
@@ -119,6 +143,7 @@ export function buildTeamCoachingDossier(
       const durMin = Math.round(m.gameDurationSec / 60);
       const objSec = m.objectiveWindows.filter((o) => o.securedByUs).length;
       const objTot = m.objectiveWindows.length;
+      const fp = evaluateMatchFourPillars(m);
       const pLine = m.players
         .map(
           (p) =>
@@ -128,7 +153,7 @@ export function buildTeamCoachingDossier(
       const throwTag = m.throwPoint ? ` THROW@${m.throwPoint.minute}m(-${m.throwPoint.dropGold}G)` : '';
       const missCount = m.missedOpportunities?.length ?? 0;
       const missTag = missCount > 0 ? ` MISS:${missCount}` : '';
-      return `#${i + 1} ${dateStr} ${m.win ? 'WIN' : 'LOSS'} ${durMin}m ${m.matchedRosterCount}인큐 g15:${formatSigned(m.goldDiff15)}G obj:${objSec}/${objTot}${throwTag}${missTag} [${m.compTag}] :: ${pLine}`;
+      return `#${i + 1} ${dateStr} ${m.win ? 'WIN' : 'LOSS'} ${durMin}m ${m.matchedRosterCount}인큐 기둥:${fp.passCount}/4 g15:${formatSigned(m.goldDiff15)}G obj:${objSec}/${objTot}${throwTag}${missTag} [${m.compTag}] :: ${pLine}`;
     })
     .join('\n');
 
@@ -195,20 +220,25 @@ export function buildTeamCoachingDossier(
         ].join('\n')
       : '';
 
+  const fmtNumAdv = (v: number | null | undefined) =>
+    typeof v === 'number' ? `${formatSigned(v, 2)}명` : '-';
+
   return [
     `=== 우리 6인 고정팀 자유랭크 5:5 데이터 브리핑 (총 ${sorted.length}경기) ===`,
-    `[팀 종합] ${fullSummary.totalMatches}판 ${fullSummary.wins}승 ${fullSummary.totalMatches - fullSummary.wins}패 (승률 ${fullSummary.winRate}%) | 평균 시간 ${Math.round(fullSummary.avgDurationSec / 60)}분 | 15분 골드 ${formatSigned(fullSummary.avgGoldDiff15)}G`,
-    `[운영 핵심] 15분 리드(+500G+) 승률 ${fullSummary.leadConversionRate}% (${fullSummary.leadAt15Wins}/${fullSummary.leadAt15Count}) | 역전패(스로우) ${fullSummary.throwMatchesCount}판 | 오브젝트 60초 전 시야 ${fullSummary.objectiveVisionScoreRate}% | 오브젝트 확보 ${fullSummary.objectiveSecureRate}% | 초반 교전 승률 ${fullSummary.earlySkirmishWinRate}% (평균 합류 ${fullSummary.avgSkirmishAllyJoiners}명)`,
-    earlierSummary
-      ? `[시기별 추세] 최근 ${recentSlice.length}판 승률 ${recentSummary.winRate}% (15분골드 ${formatSigned(recentSummary.avgGoldDiff15)}G, 시야 ${recentSummary.objectiveVisionScoreRate}%) vs 이전 ${earlierSlice.length}판 승률 ${earlierSummary.winRate}% (15분골드 ${formatSigned(earlierSummary.avgGoldDiff15)}G, 시야 ${earlierSummary.objectiveVisionScoreRate}%)`
+    `[팀 종합] ${fullSummary.totalMatches}판 ${fullSummary.wins}승 ${fullSummary.totalMatches - fullSummary.wins}패 (승률 ${fullSummary.winRate}%) | 평균 시간 ${Math.round(fullSummary.avgDurationSec / 60)}분 | 15분 골드 ${formatSigned(fullSummary.avgGoldDiff15)}G | 4대 기둥 3개↑ 충족률 ${fullFourPillars.threePlusRate}%`,
+    `[운영 핵심 (4대 기둥 기준)] 15분 리드(+500G+) 승률 ${fullSummary.leadConversionRate}% (${fullSummary.leadAt15Wins}/${fullSummary.leadAt15Count}) | 역전패(스로우) ${fullSummary.throwMatchesCount}판 | 오브젝트 확보 ${fullSummary.objectiveSecureRate}% (평균 합류 인원차 ${fmtNumAdv(fullFourPillars.avgObjNumAdv)}) | 오브젝트 직전 데스 ${fullFourPillars.avgPreObjDeaths}회 | 팀 한타 생존율 ${fullFourPillars.avgTfSurvival}% | 초반 교전 승률 ${fullSummary.earlySkirmishWinRate}% (평균 합류 ${fullSummary.avgSkirmishAllyJoiners}명)`,
+    earlierSummary && earlierFourPillars
+      ? `[시기별 추세] 최근 ${recentSlice.length}판 승률 ${recentSummary.winRate}% (기둥3+ ${recentFourPillars.threePlusRate}%, 15분골드 ${formatSigned(recentSummary.avgGoldDiff15)}G, 합류차 ${fmtNumAdv(recentFourPillars.avgObjNumAdv)}, 직전데스 ${recentFourPillars.avgPreObjDeaths}회, 한타생존 ${recentFourPillars.avgTfSurvival}%) vs 이전 ${earlierSlice.length}판 승률 ${earlierSummary.winRate}% (기둥3+ ${earlierFourPillars.threePlusRate}%, 15분골드 ${formatSigned(earlierSummary.avgGoldDiff15)}G, 합류차 ${fmtNumAdv(earlierFourPillars.avgObjNumAdv)}, 직전데스 ${earlierFourPillars.avgPreObjDeaths}회, 한타생존 ${earlierFourPillars.avgTfSurvival}%)`
       : `[시기별 추세] 현재 총 ${sorted.length}경기 누적 중`,
     '',
-    `[승리 vs 패배 핵심 지표 비교]`,
+    teamPillarEvidenceBlock,
+    '',
+    `[승리 vs 패배 핵심 지표 비교 (4대 기둥 기준)]`,
     fullSummary.winLossAnalysis.metricComparisons
       .map((r) => `- ${r.label}: 승 ${r.winValue} vs 패 ${r.lossValue} (${r.deltaNote})`)
       .join('\n'),
     '',
-    `[오브젝트별 장악력]`,
+    `[오브젝트별 장악력 (확보율 · 합류 인원 우세)]`,
     objLines,
     objectivePhaseSummaryLine ? `\n${objectivePhaseSummaryLine}` : '',
     '',
@@ -228,10 +258,13 @@ export function buildTeamCoachingDossier(
     `[듀오 시너지 TOP 8]`,
     duoLines || '- 데이터 없음',
     '',
+    `[고정 6인 2×2 진단 사분면 분포 (팀 4대 기둥 × 개인 2계층)]`,
+    quadrantBlocks || '- 데이터 없음',
+    '',
     `[고정 6인 개인별 상세 지표]`,
     memberBlocks,
     '',
-    `[고정 6인 포지션별 필수 성공 기준 누적 성적표 (표준 목표 + 상대 맞라이너 비교)]`,
+    `[고정 6인 2계층 역할 수행 누적 성적표 (기본 의무 60점 + 아키타입 특화 40점 · Guardrail B 상한)]`,
     roster
       .map((r) => computeMemberRoleMastery(sorted, r.memberKey))
       .filter((m): m is NonNullable<typeof m> => Boolean(m))

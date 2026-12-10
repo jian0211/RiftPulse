@@ -13,7 +13,6 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  Coins,
   Eye,
   Flame,
   Loader2,
@@ -736,12 +735,11 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         : 'bg-[#FEF9C3] text-[#A16207]';
 
   const wardCount = activeBeat.wardPins.length;
-  const totalVisionBar = ow
-    ? Math.max(1, ow.allyWardsPlaced60s + ow.allyWardsCleared60s + ow.enemyWardsPlaced60s)
-    : 1;
-  const allyVisionPct = ow
-    ? Math.round(((ow.allyWardsPlaced60s + ow.allyWardsCleared60s) / totalVisionBar) * 100)
-    : 50;
+  const allyJoinCount = ow?.allyNearCount ?? 0;
+  const enemyJoinCount = ow?.enemyNearCount ?? 0;
+  const joinNumDiff = allyJoinCount - enemyJoinCount;
+  const totalJoinCount = Math.max(1, allyJoinCount + enemyJoinCount);
+  const allyJoinPct = Math.round((allyJoinCount / totalJoinCount) * 100);
 
   return (
     <div
@@ -999,17 +997,21 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               </div>
             </div>
 
-            {/* Modal 2: 60s Vision & Situational Gauge */}
+            {/* Modal 2: Pillar ② Numerical Advantage & Situational Gauge */}
             <div className="rounded-2xl bg-white/95 border border-white/80 shadow-lg p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-extrabold text-[#121A14]">
-                  {ow ? '직전 60초 시야 · 합류' : '사망 시점 전황 스냅샷'}
+                  {ow ? '② 오브젝트 합류 인원 우세' : '③ 리스크 · 사망 전황 스냅샷'}
                 </span>
-                {ow?.setupPhase && (
+                {ow && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${setupBadgeClass}`}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      joinNumDiff >= 0
+                        ? 'bg-[#ECFCCB] text-[#3F6212]'
+                        : 'bg-[#FFE4E6] text-[#BE123C]'
+                    }`}
                   >
-                    {ow.setupPhase.label}
+                    인원차 {joinNumDiff >= 0 ? `+${joinNumDiff}` : joinNumDiff}명
                   </span>
                 )}
                 {death && (
@@ -1021,30 +1023,38 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
 
               {ow ? (
                 <>
-                  {/* Vision Comparison Bar */}
+                  {/* Numerical Advantage Comparison Bar (Pillar ② Primary) */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
                       <span className="font-bold text-[#3F6212]">
-                        아군 {ow.allyWardsPlaced60s}설치 · {ow.allyWardsCleared60s}제거
+                        아군 {allyJoinCount}명 합류
                       </span>
                       <span className="font-bold text-[#BE123C]">
-                        상대 {ow.enemyWardsPlaced60s}설치
+                        상대 {enemyJoinCount}명 합류
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-[#FFE4E6] overflow-hidden flex">
                       <div
                         className="h-full bg-[#84CC16] transition-all duration-500"
-                        style={{ width: `${Math.max(8, Math.min(92, allyVisionPct))}%` }}
+                        style={{ width: `${Math.max(10, Math.min(90, allyJoinPct))}%` }}
                       />
                     </div>
                   </div>
 
-                  {/* Numbers & Kill Score */}
+                  {/* Convergence & Kill Score */}
                   <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                     <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
-                      <p className="text-[10px] text-[#5A665C]">합류 인원</p>
-                      <p className="font-mono text-[11px] font-extrabold text-[#121A14] tabular-nums">
-                        아군 {ow.allyNearCount ?? 0} vs 상대 {ow.enemyNearCount ?? 0}
+                      <p className="text-[10px] text-[#5A665C]">합류 판정</p>
+                      <p
+                        className={`font-mono text-[11px] font-extrabold tabular-nums ${
+                          joinNumDiff >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                        }`}
+                      >
+                        {joinNumDiff > 0
+                          ? `수적 우세 (+${joinNumDiff})`
+                          : joinNumDiff === 0
+                            ? '동수 구도 (0)'
+                            : `수적 열세 (${joinNumDiff})`}
                       </p>
                     </div>
                     <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
@@ -1060,17 +1070,21 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 death && (
                   <div className="grid grid-cols-2 gap-1.5">
                     <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
-                      <p className="text-[10px] text-[#5A665C]">미사용 골드</p>
+                      <p className="text-[10px] text-[#5A665C]">데스 리스크 유형</p>
                       <p
-                        className={`font-mono text-[11px] font-extrabold tabular-nums ${
-                          (death.unspentGoldAtDeath || 0) >= 1300
+                        className={`font-mono text-[11px] font-extrabold ${
+                          death.nearObjective || death.isIsolated
                             ? 'text-[#BE123C]'
                             : 'text-[#121A14]'
                         }`}
                       >
-                        {death.unspentGoldAtDeath
-                          ? `${death.unspentGoldAtDeath.toLocaleString()}G`
-                          : '정보 없음'}
+                        {death.nearObjective
+                          ? '오브젝트 직전'
+                          : death.isIsolated
+                            ? '단독 고립사'
+                            : death.deathQuality === 'costly'
+                              ? '손해 데스'
+                              : '교전 교환'}
                       </p>
                     </div>
                     <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
@@ -1384,12 +1398,46 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
 
               {ow ? (
                 <>
-                  {/* Card 1: Vision & Wave Setup */}
+                  {/* Card 1: Convergence & Wave Priority (Pillar ② Primary) */}
+                  <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#121A14]">
+                        <Users className="w-3.5 h-3.5 text-[#4D7C0F]" />
+                        합류 인원 · 웨이브 주도권
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
+                          joinNumDiff >= 0
+                            ? 'bg-[#ECFCCB] text-[#3F6212]'
+                            : 'bg-[#FFE4E6] text-[#BE123C]'
+                        }`}
+                      >
+                        {allyJoinCount}v{enemyJoinCount} ({joinNumDiff >= 0 ? `+${joinNumDiff}` : joinNumDiff})
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#374151] leading-relaxed">
+                      {ow.convergencePhase?.summary ||
+                        `아군 ${allyJoinCount}명 vs 상대 ${enemyJoinCount}명 합류`}
+                    </p>
+                    {ow.playerDetails?.wavePushSummary && (
+                      <p className="text-[10px] font-medium text-[#4D7C0F] bg-[#ECFCCB]/60 rounded-lg px-2 py-1">
+                        웨이브: {ow.playerDetails.wavePushSummary}
+                      </p>
+                    )}
+                    {ow.playerDetails?.allyFarNotes &&
+                      ow.playerDetails.allyFarNotes.length > 0 && (
+                        <p className="text-[10px] text-[#B45309] bg-[#FEF9C3]/70 rounded-lg px-2 py-1">
+                          이탈/원거리: {ow.playerDetails.allyFarNotes.join(', ')}
+                        </p>
+                      )}
+                  </div>
+
+                  {/* Card 2: Map Vision Reference (Spatial Ward Pins — non-penalty) */}
                   <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] p-3 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#121A14]">
                         <Eye className="w-3.5 h-3.5 text-[#4D7C0F]" />
-                        시야 · 웨이브 세팅
+                        시야 위치 참고 (맵 핀 연동)
                       </span>
                       {ow.setupPhase && (
                         <span
@@ -1401,16 +1449,11 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                     </div>
                     <p className="text-[11px] text-[#374151] leading-relaxed">
                       {ow.setupPhase?.summary ||
-                        `아군 와드 ${ow.allyWardsPlaced60s}설치 · ${ow.allyWardsCleared60s}제거 vs 상대 ${ow.enemyWardsPlaced60s}설치`}
+                        `맵 와드 핀 ${wardCount}개 표시 중 (단순 개수보다 합류 인원 우세와 동선을 우선 확인하세요)`}
                     </p>
-                    {ow.playerDetails?.wavePushSummary && (
-                      <p className="text-[10px] font-medium text-[#4D7C0F] bg-[#ECFCCB]/60 rounded-lg px-2 py-1">
-                        웨이브: {ow.playerDetails.wavePushSummary}
-                      </p>
-                    )}
-                    {ow.playerDetails && (
+                    {ow.playerDetails && ow.playerDetails.wardContributors.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-0.5">
-                        {ow.playerDetails.wardContributors.slice(0, 3).map((w) => (
+                        {ow.playerDetails.wardContributors.slice(0, 4).map((w) => (
                           <span
                             key={w}
                             className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#E1E5DC] text-[#3F6212]"
@@ -1418,50 +1461,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                             시야: {w}
                           </span>
                         ))}
-                        {ow.playerDetails.zeroWardAllies.slice(0, 2).map((z) => (
-                          <span
-                            key={z}
-                            className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FFE4E6]/70 text-[#BE123C]"
-                          >
-                            미기여: {z}
-                          </span>
-                        ))}
                       </div>
                     )}
-                  </div>
-
-                  {/* Card 2: Convergence & Positioning */}
-                  <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] p-3 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#121A14]">
-                        <Users className="w-3.5 h-3.5 text-[#4D7C0F]" />
-                        합류 · 포지셔닝
-                      </span>
-                      {ow.convergencePhase && (
-                        <span className="text-[10px] font-bold text-[#5A665C]">
-                          {ow.convergencePhase.label}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-[#374151] leading-relaxed">
-                      {ow.convergencePhase?.summary ||
-                        `아군 ${ow.allyNearCount ?? 0}명 vs 상대 ${ow.enemyNearCount ?? 0}명 합류`}
-                    </p>
-                    {ow.playerDetails?.allyFarNotes &&
-                      ow.playerDetails.allyFarNotes.length > 0 && (
-                        <p className="text-[10px] text-[#B45309] bg-[#FEF9C3]/70 rounded-lg px-2 py-1">
-                          이탈/원거리: {ow.playerDetails.allyFarNotes.join(', ')}
-                        </p>
-                      )}
-                    {ow.playerDetails?.unspentGoldHolders &&
-                      ow.playerDetails.unspentGoldHolders.length > 0 && (
-                        <p className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#BE123C] bg-[#FFE4E6]/70 rounded-lg px-2 py-1 w-full">
-                          <Coins className="w-3 h-3 shrink-0" />
-                          <span className="truncate">
-                            미사용 골드: {ow.playerDetails.unspentGoldHolders.join(', ')}
-                          </span>
-                        </p>
-                      )}
                   </div>
 
                   {/* Card 3: Execution & Aftermath */}
@@ -1521,12 +1522,6 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                       <p className="text-[11px] font-semibold text-[#121A14] bg-white border border-[#E1E5DC] rounded-lg px-2.5 py-1.5">
                         교환 판정: {death.tradeSummary || '교전 발생'}
                       </p>
-                      {death.unspentGoldAtDeath && death.unspentGoldAtDeath >= 900 && (
-                        <p className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#BE123C] bg-[#FFE4E6]/70 rounded-lg px-2 py-1 w-full">
-                          <Coins className="w-3 h-3 shrink-0" />
-                          귀환 타이밍 놓침: 미사용 골드 {death.unspentGoldAtDeath.toLocaleString()}G 보유 중 사망
-                        </p>
-                      )}
                     </div>
 
                     {/* Vision & Coaching Advice Card for Death */}
@@ -1537,10 +1532,10 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                       </span>
                       <p className="text-[11px] text-[#D7E3D9] leading-relaxed">
                         {death.nearObjective
-                          ? '오브젝트 45초 전에는 단독 시야 체크를 피하고 서폿·정글이 함께 2인 이상으로 진입해 와드를 선점하세요.'
+                          ? '오브젝트 45초 전에는 단독 시야 체크를 피하고 서폿·정글이 함께 2인 이상으로 진입해 선합류 인원 우세를 확보하세요.'
                           : death.isIsolated
                             ? '아군과 거리가 벌어진 상태에서 사이드/정글 깊숙이 진입했습니다. 미니맵에서 상대 2명 이상 안 보이면 라인 정지 후 복귀하세요.'
-                            : '교전 직전 합류 각도와 미사용 골드 귀환 타이밍을 미리 콜하면 손실 데스를 크게 줄일 수 있습니다.'}
+                            : '교전 직전 합류 각도와 아군 포지션 체크를 미리 콜하면 손실 데스를 크게 줄일 수 있습니다.'}
                       </p>
                     </div>
                   </>

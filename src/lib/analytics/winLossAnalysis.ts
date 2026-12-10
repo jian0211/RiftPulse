@@ -12,15 +12,17 @@ function summarizeMatchSubset(list: AnalyzedMatch[]) {
     return {
       n: 0,
       avgGold15: 0,
-      avgCw: 0,
-      objVisionRate: 0,
+      avgEarlyDeaths14m: 0,
       objSecureRate: 0,
-      avgObjWards: 0,
+      avgObjNumAdv: null as number | null,
+      objNumAdvRate: 0,
       avgIso: 0,
       avgPreObj: 0,
+      avgCostly: 0,
+      avgTfSurvival: 0,
+      avgEffDmg: 0,
       skirmishWr: 0,
       avgSkJoin: 0,
-      avgHoard: 0,
       throwCount: 0,
       topDeathZone: '-',
       topPreObjVictims: '-',
@@ -29,17 +31,22 @@ function summarizeMatchSubset(list: AnalyzedMatch[]) {
   }
 
   let gold15Sum = 0;
-  let cwSum = 0;
+  let earlyDeathsSum = 0;
   let objTotal = 0;
-  let objPrep = 0;
   let objSecured = 0;
-  let objWards = 0;
+  let objNumAdvSum = 0;
+  let objNumAdvCount = 0;
+  let objNumAdvWins = 0;
   let isoSum = 0;
   let preObjSum = 0;
+  let costlySum = 0;
+  let tfSurvSum = 0;
+  let tfSurvCount = 0;
+  let effDmgSum = 0;
+  let effDmgCount = 0;
   let skTotal = 0;
   let skWins = 0;
   let skAllies = 0;
-  let hoardSum = 0;
   let throwCount = 0;
 
   const zoneCounts = new Map<string, number>();
@@ -48,12 +55,30 @@ function summarizeMatchSubset(list: AnalyzedMatch[]) {
 
   for (const m of list) {
     gold15Sum += m.goldDiff15;
+    earlyDeathsSum += (m.deathEvents || []).filter((d) => d.timestampSec <= 840).length;
     if (m.throwPoint) throwCount += 1;
+
+    const survVals = m.players
+      .map((p) => p.teamfightSurvivalRate)
+      .filter((v): v is number => typeof v === 'number');
+    if (survVals.length > 0) {
+      tfSurvSum += survVals.reduce((s, v) => s + v, 0) / survVals.length;
+      tfSurvCount += 1;
+    }
+
+    const effVals = m.players
+      .filter((p) => p.role !== 'SUP')
+      .map((p) => p.effectiveDamageRatio)
+      .filter((v): v is number => typeof v === 'number');
+    if (effVals.length > 0) {
+      effDmgSum += effVals.reduce((s, v) => s + v, 0) / effVals.length;
+      effDmgCount += 1;
+    }
+
     for (const p of m.players) {
-      cwSum += p.controlWardsBought;
       isoSum += p.isolatedDeaths;
       preObjSum += p.preObjectiveDeaths;
-      hoardSum += p.goldHoardMinutes;
+      costlySum += p.costlyDeaths ?? 0;
       if (p.preObjectiveDeaths > 0) {
         preObjByPlayer.set(
           p.displayName,
@@ -67,17 +92,24 @@ function summarizeMatchSubset(list: AnalyzedMatch[]) {
         );
       }
     }
+
     for (const w of m.objectiveWindows) {
       objTotal += 1;
-      if (w.allyWardsPlaced60s >= 2 || w.allyWardsCleared60s >= 2) objPrep += 1;
       if (w.securedByUs) objSecured += 1;
-      objWards += w.allyWardsPlaced60s;
+      if (typeof w.allyNearCount === 'number' && typeof w.enemyNearCount === 'number') {
+        const diff = w.allyNearCount - w.enemyNearCount;
+        objNumAdvSum += diff;
+        objNumAdvCount += 1;
+        if (diff >= 0) objNumAdvWins += 1;
+      }
     }
+
     for (const sk of m.earlySkirmishes) {
       skTotal += 1;
       if (sk.wonSkirmish) skWins += 1;
       skAllies += sk.allyParticipants;
     }
+
     for (const d of m.deathEvents) {
       if (d.isIsolated || d.nearObjective) {
         zoneCounts.set(d.zoneLabel, (zoneCounts.get(d.zoneLabel) || 0) + 1);
@@ -99,15 +131,19 @@ function summarizeMatchSubset(list: AnalyzedMatch[]) {
   return {
     n,
     avgGold15: Math.round(gold15Sum / n),
-    avgCw: Number((cwSum / n).toFixed(1)),
-    objVisionRate: objTotal > 0 ? Math.round((objPrep / objTotal) * 100) : 0,
+    avgEarlyDeaths14m: Number((earlyDeathsSum / n).toFixed(1)),
     objSecureRate: objTotal > 0 ? Math.round((objSecured / objTotal) * 100) : 0,
-    avgObjWards: objTotal > 0 ? Number((objWards / objTotal).toFixed(1)) : 0,
+    avgObjNumAdv:
+      objNumAdvCount > 0 ? Number((objNumAdvSum / objNumAdvCount).toFixed(2)) : null,
+    objNumAdvRate:
+      objNumAdvCount > 0 ? Math.round((objNumAdvWins / objNumAdvCount) * 100) : 0,
     avgIso: Number((isoSum / n).toFixed(1)),
     avgPreObj: Number((preObjSum / n).toFixed(1)),
+    avgCostly: Number((costlySum / n).toFixed(1)),
+    avgTfSurvival: tfSurvCount > 0 ? Math.round(tfSurvSum / tfSurvCount) : 50,
+    avgEffDmg: effDmgCount > 0 ? Math.round(effDmgSum / effDmgCount) : 45,
     skirmishWr: skTotal > 0 ? Math.round((skWins / skTotal) * 100) : 0,
     avgSkJoin: skTotal > 0 ? Number((skAllies / skTotal).toFixed(1)) : 0,
-    avgHoard: Number((hoardSum / n).toFixed(1)),
     throwCount,
     topDeathZone,
     topPreObjVictims: formatTopNames(preObjByPlayer),
@@ -127,56 +163,58 @@ export function computeWinLossCommonAnalysis(
   const hasW = w.n > 0;
   const hasL = l.n > 0;
 
+  const fmtNumAdv = (v: number | null) =>
+    v === null ? '-' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}명`;
+
+  // Strictly aligned to the 4 Win Pillars (excluded noise metrics removed)
   const metricComparisons: WinLossMetricCompareRow[] = [
     {
-      label: '15분 팀 골드 격차',
+      label: '① 15분 팀 골드 격차',
       winValue: hasW ? `${formatSigned(w.avgGold15)}G` : '-',
       lossValue: hasL ? `${formatSigned(l.avgGold15)}G` : '-',
       deltaNote:
         hasW && hasL ? `격차 ${formatSigned(w.avgGold15 - l.avgGold15)}G` : '-',
     },
     {
-      label: '오브젝트 60초 전 시야 선점',
-      winValue: hasW ? `${w.objVisionRate}%` : '-',
-      lossValue: hasL ? `${l.objVisionRate}%` : '-',
+      label: '② 오브젝트 합류 인원 우세',
+      winValue: hasW ? `${fmtNumAdv(w.avgObjNumAdv)} (확보 ${w.objSecureRate}%)` : '-',
+      lossValue: hasL ? `${fmtNumAdv(l.avgObjNumAdv)} (확보 ${l.objSecureRate}%)` : '-',
       deltaNote:
-        hasW && hasL ? `격차 ${formatSigned(w.objVisionRate - l.objVisionRate)}%p` : '-',
+        hasW && hasL && w.avgObjNumAdv !== null && l.avgObjNumAdv !== null
+          ? `격차 ${formatSigned(Number((w.avgObjNumAdv - l.avgObjNumAdv).toFixed(2)), 2)}명`
+          : '-',
     },
     {
-      label: '경기당 오브젝트 직전 데스',
+      label: '③ 오브젝트 직전 데스',
       winValue: hasW ? `${w.avgPreObj}회` : '-',
       lossValue: hasL ? `${l.avgPreObj}회` : '-',
       deltaNote:
         hasW && hasL
-          ? `패배 시 +${Number((l.avgPreObj - w.avgPreObj).toFixed(1))}회`
+          ? `패배 시 ${l.avgPreObj - w.avgPreObj >= 0 ? '+' : ''}${Number((l.avgPreObj - w.avgPreObj).toFixed(1))}회`
           : '-',
     },
     {
-      label: '경기당 단독 고립사',
-      winValue: hasW ? `${w.avgIso}회` : '-',
-      lossValue: hasL ? `${l.avgIso}회` : '-',
+      label: '③ 손해 데스 · 고립사',
+      winValue: hasW ? `손해 ${w.avgCostly} · 고립 ${w.avgIso}회` : '-',
+      lossValue: hasL ? `손해 ${l.avgCostly} · 고립 ${l.avgIso}회` : '-',
       deltaNote:
         hasW && hasL
-          ? `패배 시 +${Number((l.avgIso - w.avgIso).toFixed(1))}회`
+          ? `패배 시 고립 +${Number((l.avgIso - w.avgIso).toFixed(1))}회`
           : '-',
     },
     {
-      label: '경기당 팀 제어와드',
-      winValue: hasW ? `${w.avgCw}개` : '-',
-      lossValue: hasL ? `${l.avgCw}개` : '-',
+      label: '④ 팀 한타 생존율',
+      winValue: hasW ? `${w.avgTfSurvival}%` : '-',
+      lossValue: hasL ? `${l.avgTfSurvival}%` : '-',
       deltaNote:
-        hasW && hasL
-          ? `승리 시 +${Number((w.avgCw - l.avgCw).toFixed(1))}개`
-          : '-',
+        hasW && hasL ? `격차 ${formatSigned(w.avgTfSurvival - l.avgTfSurvival)}%p` : '-',
     },
     {
-      label: '15분 전 소규모 교전 승률',
-      winValue: hasW ? `${w.skirmishWr}%` : '-',
-      lossValue: hasL ? `${l.skirmishWr}%` : '-',
+      label: '④ 킬 직결 유효 딜',
+      winValue: hasW ? `${w.avgEffDmg}%` : '-',
+      lossValue: hasL ? `${l.avgEffDmg}%` : '-',
       deltaNote:
-        hasW && hasL
-          ? `합류 ${w.avgSkJoin}명 vs ${l.avgSkJoin}명`
-          : '-',
+        hasW && hasL ? `격차 ${formatSigned(w.avgEffDmg - l.avgEffDmg)}%p` : '-',
     },
   ];
 
@@ -184,157 +222,165 @@ export function computeWinLossCommonAnalysis(
   const lossCommonPatterns: WinLossPatternItem[] = [];
 
   if (hasW) {
-    // 1. Objective pre-vision dominance in wins
-    const wObjGoodGames = winMatches.filter((m) => {
-      const tot = m.objectiveWindows.length;
-      if (tot === 0) return false;
-      const prep = m.objectiveWindows.filter(
-        (x) => x.allyWardsPlaced60s >= 2 || x.allyWardsCleared60s >= 2
-      ).length;
-      return prep / tot >= 0.7;
+    // 1. Pillar 2: Objective Numerical Advantage in wins
+    const wObjNumGames = winMatches.filter((m) => {
+      const objs = m.objectiveWindows.filter(
+        (x) => typeof x.allyNearCount === 'number' && typeof x.enemyNearCount === 'number'
+      );
+      if (objs.length === 0) return false;
+      const avgDiff =
+        objs.reduce((s, x) => s + ((x.allyNearCount || 0) - (x.enemyNearCount || 0)), 0) /
+        objs.length;
+      return avgDiff >= 0;
     }).length;
-    if (wObjGoodGames > 0) {
-      const pct = Math.round((wObjGoodGames / w.n) * 100);
+    if (wObjNumGames > 0) {
+      const pct = Math.round((wObjNumGames / w.n) * 100);
       winCommonPatterns.push({
-        key: 'win_obj_vision',
-        category: '오브젝트 시야 선점',
-        headline: '오브젝트 60초 전 시야를 먼저 잡고 용·바론을 독식함',
-        winAvg: `시야 선점 ${w.objVisionRate}% · 확보 ${w.objSecureRate}%`,
+        key: 'win_obj_num_adv',
+        category: '② 오브젝트 합류 우세',
+        headline: '오브젝트 싸움 전 먼저 인원을 모아 수적 우세 조건으로 확보함',
+        winAvg: `인원차 ${fmtNumAdv(w.avgObjNumAdv)} · 확보 ${w.objSecureRate}%`,
         lossAvg: hasL
-          ? `시야 선점 ${l.objVisionRate}% · 확보 ${l.objSecureRate}%`
+          ? `인원차 ${fmtNumAdv(l.avgObjNumAdv)} · 확보 ${l.objSecureRate}%`
           : '패배 데이터 없음',
-        frequencyLabel: `승리 ${w.n}경기 중 ${wObjGoodGames}경기 공통 (${pct}%)`,
-        detail: `승리한 판에서는 오브젝트 직전 평균 와드 ${w.avgObjWards}개를 먼저 깔아 한타 구도를 유리하게 열었습니다.`,
-        gapScore: pct + Math.max(0, w.objVisionRate - l.objVisionRate),
+        frequencyLabel: `승리 ${w.n}경기 중 ${wObjNumGames}경기 공통 (${pct}%)`,
+        detail: `승리한 판에서는 용·유충·바론 생성 전 아군이 먼저 합류해 수적 우위에서 교전을 열었습니다.`,
+        gapScore: pct + Math.max(0, w.objSecureRate - l.objSecureRate),
       });
     }
 
-    // 2. Early skirmish faster join & win rate in wins
-    const wSkGoodGames = winMatches.filter((m) => {
-      if (m.earlySkirmishes.length === 0) return false;
-      const sw = m.earlySkirmishes.filter((s) => s.wonSkirmish).length;
-      return sw / m.earlySkirmishes.length >= 0.6;
+    // 2. Pillar 4: High Teamfight Survival in wins
+    const wSurvGames = winMatches.filter((m) => {
+      const vals = m.players
+        .map((p) => p.teamfightSurvivalRate)
+        .filter((v): v is number => typeof v === 'number');
+      if (vals.length === 0) return false;
+      return vals.reduce((s, v) => s + v, 0) / vals.length >= 60;
     }).length;
-    if (wSkGoodGames > 0) {
-      const pct = Math.round((wSkGoodGames / w.n) * 100);
+    if (wSurvGames > 0) {
+      const pct = Math.round((wSurvGames / w.n) * 100);
       winCommonPatterns.push({
-        key: 'win_early_skirmish',
-        category: '초반 교전 합류',
-        headline: '15분 전 소규모 교전에서 먼저 합류해 수적 우위를 점함',
-        winAvg: `승률 ${w.skirmishWr}% · 평균 ${w.avgSkJoin}명 합류`,
+        key: 'win_tf_survival',
+        category: '④ 한타 생존 · 마무리',
+        headline: '한타 생존율 60% 이상을 지켜내며 포탑·오브젝트 철거로 연결함',
+        winAvg: `생존율 ${w.avgTfSurvival}% · 유효 딜 ${w.avgEffDmg}%`,
         lossAvg: hasL
-          ? `승률 ${l.skirmishWr}% · 평균 ${l.avgSkJoin}명 합류`
+          ? `생존율 ${l.avgTfSurvival}% · 유효 딜 ${l.avgEffDmg}%`
           : '패배 데이터 없음',
-        frequencyLabel: `승리 ${w.n}경기 중 ${wSkGoodGames}경기 공통 (${pct}%)`,
-        detail: `초반 강가·유충 교전에 3명 이상 빠르게 붙어 초반 주도권과 오브젝트를 함께 챙겼습니다.`,
-        gapScore: pct + Math.max(0, w.skirmishWr - l.skirmishWr),
+        frequencyLabel: `승리 ${w.n}경기 중 ${wSurvGames}경기 공통 (${pct}%)`,
+        detail: `교전 승리 후 아군이 살아남아 포탑과 바론으로 게임을 닫는 패턴이 확실히 나타났습니다.`,
+        gapScore: pct + Math.max(0, w.avgTfSurvival - l.avgTfSurvival),
       });
     }
 
-    // 3. Clean positioning (0 pre-objective fatal deaths) in wins
-    const wCleanPosGames = winMatches.filter(
-      (m) => m.players.reduce((s, p) => s + p.preObjectiveDeaths, 0) === 0
+    // 3. Pillar 3: Pre-objective deaths suppressed (≤ 4) in wins
+    const wCleanRiskGames = winMatches.filter(
+      (m) => m.players.reduce((s, p) => s + p.preObjectiveDeaths, 0) <= 4
     ).length;
-    if (wCleanPosGames > 0) {
-      const pct = Math.round((wCleanPosGames / w.n) * 100);
+    if (wCleanRiskGames > 0) {
+      const pct = Math.round((wCleanRiskGames / w.n) * 100);
       winCommonPatterns.push({
-        key: 'win_zero_pre_obj',
-        category: '생존 · 턴 관리',
-        headline: '오브젝트 45초 전 치명적 데스 없이 5인 합류 구도를 유지함',
-        winAvg: `직전 데스 ${w.avgPreObj}회 · 고립사 ${w.avgIso}회`,
+        key: 'win_risk_control',
+        category: '③ 리스크 관리',
+        headline: '오브젝트 직전 데스를 4회 이하로 억제해 5인 합류 구도를 유지함',
+        winAvg: `직전 데스 ${w.avgPreObj}회 · 손해 데스 ${w.avgCostly}회`,
         lossAvg: hasL
-          ? `직전 데스 ${l.avgPreObj}회 · 고립사 ${l.avgIso}회`
+          ? `직전 데스 ${l.avgPreObj}회 · 손해 데스 ${l.avgCostly}회`
           : '패배 데이터 없음',
-        frequencyLabel: `승리 ${w.n}경기 중 ${wCleanPosGames}경기 공통 (${pct}%)`,
-        detail: `중요한 오브젝트 타이밍에 아무도 먼저 잘리지 않아 수적 열세 없이 한타를 설계했습니다.`,
-        gapScore: pct + Math.max(0, (l.avgPreObj - w.avgPreObj) * 20),
+        frequencyLabel: `승리 ${w.n}경기 중 ${wCleanRiskGames}경기 공통 (${pct}%)`,
+        detail: `중요한 오브젝트 직전 잘림을 막아 수적 열세 없이 한타를 설계했습니다.`,
+        gapScore: pct + Math.max(0, (l.avgPreObj - w.avgPreObj) * 18),
       });
     }
 
-    // 4. Strong 15m lead & zero throw snowball in wins
-    const wLeadCleanGames = winMatches.filter(
-      (m) => m.goldDiff15 >= 1000 && !m.throwPoint
-    ).length;
-    if (wLeadCleanGames > 0) {
-      const pct = Math.round((wLeadCleanGames / w.n) * 100);
+    // 4. Pillar 1: Strong 15m foundation (GD@15 ≥ 0) in wins
+    const wEarlyGames = winMatches.filter((m) => m.goldDiff15 >= 0).length;
+    if (wEarlyGames > 0) {
+      const pct = Math.round((wEarlyGames / w.n) * 100);
       winCommonPatterns.push({
-        key: 'win_clean_snowball',
-        category: '라인전 · 굳히기',
-        headline: '15분 골드 리드를 잡은 뒤 무리하지 않고 끝까지 굳힘',
-        winAvg: `15분 ${formatSigned(w.avgGold15)}G · 급락 ${w.throwCount}회`,
+        key: 'win_early_foundation',
+        category: '① 초반 기반',
+        headline: '15분 골드 0G 이상으로 초반 주도권을 잃지 않고 중반에 진입함',
+        winAvg: `15분 ${formatSigned(w.avgGold15)}G · 14분 데스 ${w.avgEarlyDeaths14m}회`,
         lossAvg: hasL
-          ? `15분 ${formatSigned(l.avgGold15)}G · 급락 ${l.throwCount}회`
+          ? `15분 ${formatSigned(l.avgGold15)}G · 14분 데스 ${l.avgEarlyDeaths14m}회`
           : '패배 데이터 없음',
-        frequencyLabel: `승리 ${w.n}경기 중 ${wLeadCleanGames}경기 공통 (${pct}%)`,
-        detail: `15분 시점 우위를 확보한 판에서는 무리한 선진입 없이 제어와드(${w.avgCw}개)로 시야를 조이며 마무리했습니다.`,
-        gapScore: pct + (hasL ? Math.max(0, (w.avgGold15 - l.avgGold15) / 40) : 20),
-      });
-    }
-
-    // 5. Consistent control ward investment in wins
-    const wCwGames = winMatches.filter(
-      (m) => m.players.reduce((s, p) => s + p.controlWardsBought, 0) >= 12
-    ).length;
-    if (wCwGames > 0) {
-      const pct = Math.round((wCwGames / w.n) * 100);
-      winCommonPatterns.push({
-        key: 'win_control_wards',
-        category: '팀 시야 투자',
-        headline: '팀원 전체가 제어와드를 꾸준히 투자해 맵 장악력을 유지함',
-        winAvg: `경기당 ${w.avgCw}개 구매`,
-        lossAvg: hasL ? `경기당 ${l.avgCw}개 구매` : '패배 데이터 없음',
-        frequencyLabel: `승리 ${w.n}경기 중 ${wCwGames}경기 공통 (${pct}%)`,
-        detail: `승리 경기에서는 서폿뿐 아니라 라이너·정글도 제어와드에 동참해 상대 기습을 원천 차단했습니다.`,
-        gapScore: pct + Math.max(0, (w.avgCw - l.avgCw) * 8),
+        frequencyLabel: `승리 ${w.n}경기 중 ${wEarlyGames}경기 공통 (${pct}%)`,
+        detail: `초반 라인전에서 무너지지 않고 굴릴 힘을 지켜낸 경기에서 압도적인 승률을 기록했습니다.`,
+        gapScore: pct + (hasL ? Math.max(0, (w.avgGold15 - l.avgGold15) / 45) : 20),
       });
     }
   }
 
   if (hasL) {
-    // 1. Pre-objective fatal deaths repeated in losses
+    // 1. Pillar 3: Pre-objective fatal deaths repeated in losses
     const lPreObjGames = lossMatches.filter(
-      (m) => m.players.reduce((s, p) => s + p.preObjectiveDeaths, 0) >= 2
+      (m) => m.players.reduce((s, p) => s + p.preObjectiveDeaths, 0) > 4
     ).length;
     if (lPreObjGames > 0) {
       const pct = Math.round((lPreObjGames / l.n) * 100);
       lossCommonPatterns.push({
         key: 'loss_pre_obj_deaths',
-        category: '치명적 데스 반복',
-        headline: '오브젝트 45초 전 먼저 잘리며 한타·오브젝트를 연쇄 헌납함',
+        category: '③ 리스크 관리 미달',
+        headline: '오브젝트 직전 데스가 5회 이상 누적되며 한타·오브젝트를 연쇄 헌납함',
         winAvg: hasW ? `경기당 ${w.avgPreObj}회` : '승리 데이터 없음',
         lossAvg: `경기당 ${l.avgPreObj}회`,
         frequencyLabel: `패배 ${l.n}경기 중 ${lPreObjGames}경기 반복 (${pct}%)`,
-        detail: `패배 경기 주요 피격: ${l.topPreObjVictims}. 오브젝트 1분 전 합류 콜만 지켜도 가장 크게 줄일 수 있는 실수입니다.`,
-        gapScore: pct + Math.max(0, (l.avgPreObj - w.avgPreObj) * 25),
+        detail: `패배 경기 주요 피격: ${l.topPreObjVictims}. 오브젝트 1분 전 단독 시야 체크 금지 콜이 최우선입니다.`,
+        gapScore: pct + Math.max(0, (l.avgPreObj - w.avgPreObj) * 22),
       });
     }
 
-    // 2. Objective 60s pre-vision deficit repeated in losses
-    const lObjPoorGames = lossMatches.filter((m) => {
-      const tot = m.objectiveWindows.length;
-      if (tot === 0) return false;
-      const prep = m.objectiveWindows.filter(
-        (x) => x.allyWardsPlaced60s >= 2 || x.allyWardsCleared60s >= 2
-      ).length;
-      return prep / tot <= 0.5;
+    // 2. Pillar 2: Objective Numerical Disadvantage in losses
+    const lObjNumLossGames = lossMatches.filter((m) => {
+      const objs = m.objectiveWindows.filter(
+        (x) => typeof x.allyNearCount === 'number' && typeof x.enemyNearCount === 'number'
+      );
+      if (objs.length === 0) return false;
+      const avgDiff =
+        objs.reduce((s, x) => s + ((x.allyNearCount || 0) - (x.enemyNearCount || 0)), 0) /
+        objs.length;
+      return avgDiff < 0;
     }).length;
-    if (lObjPoorGames > 0) {
-      const pct = Math.round((lObjPoorGames / l.n) * 100);
+    if (lObjNumLossGames > 0) {
+      const pct = Math.round((lObjNumLossGames / l.n) * 100);
       lossCommonPatterns.push({
-        key: 'loss_obj_vision',
-        category: '오브젝트 시야 실수',
-        headline: '오브젝트 60초 전 시야를 먼저 못 잡아 어두운 강가에 후진입함',
+        key: 'loss_obj_num_disadv',
+        category: '② 오브젝트 합류 열세',
+        headline: '오브젝트 생성 시 합류 인원이 상대보다 부족해 수적 열세 싸움이 반복됨',
         winAvg: hasW
-          ? `선점 ${w.objVisionRate}% · 와드 ${w.avgObjWards}개`
+          ? `인원차 ${fmtNumAdv(w.avgObjNumAdv)} · 확보 ${w.objSecureRate}%`
           : '승리 데이터 없음',
-        lossAvg: `선점 ${l.objVisionRate}% · 와드 ${l.avgObjWards}개`,
-        frequencyLabel: `패배 ${l.n}경기 중 ${lObjPoorGames}경기 반복 (${pct}%)`,
-        detail: `패배한 판의 오브젝트 확보율은 ${l.objSecureRate}%에 그쳤습니다. 오브젝트 75초 전 정글·서폿 동시 귀환이 핵심입니다.`,
-        gapScore: pct + Math.max(0, w.objVisionRate - l.objVisionRate),
+        lossAvg: `인원차 ${fmtNumAdv(l.avgObjNumAdv)} · 확보 ${l.objSecureRate}%`,
+        frequencyLabel: `패배 ${l.n}경기 중 ${lObjNumLossGames}경기 반복 (${pct}%)`,
+        detail: `오브젝트 40~60초 전 웨이브 정리 후 먼저 합류하거나, 인원 열세 시 과감히 교환하는 판단이 필요합니다.`,
+        gapScore: pct + Math.max(0, w.objSecureRate - l.objSecureRate),
       });
     }
 
-    // 3. Isolated deaths clustering in vulnerable zones
+    // 3. Pillar 4: Low Teamfight Survival in losses
+    const lLowSurvGames = lossMatches.filter((m) => {
+      const vals = m.players
+        .map((p) => p.teamfightSurvivalRate)
+        .filter((v): v is number => typeof v === 'number');
+      if (vals.length === 0) return false;
+      return vals.reduce((s, v) => s + v, 0) / vals.length < 55;
+    }).length;
+    if (lLowSurvGames > 0) {
+      const pct = Math.round((lLowSurvGames / l.n) * 100);
+      lossCommonPatterns.push({
+        key: 'loss_tf_survival',
+        category: '④ 한타 생존율 하락',
+        headline: '팀 한타 생존율이 55% 미만으로 떨어지며 교전 후 오브젝트를 내줌',
+        winAvg: hasW ? `생존율 ${w.avgTfSurvival}% · 유효 딜 ${w.avgEffDmg}%` : '승리 데이터 없음',
+        lossAvg: `생존율 ${l.avgTfSurvival}% · 유효 딜 ${l.avgEffDmg}%`,
+        frequencyLabel: `패배 ${l.n}경기 중 ${lLowSurvGames}경기 반복 (${pct}%)`,
+        detail: `무리한 선진입이나 진형 붕괴로 딜러진이 먼저 쓰러져 한타 지속력을 잃었습니다.`,
+        gapScore: pct + Math.max(0, w.avgTfSurvival - l.avgTfSurvival),
+      });
+    }
+
+    // 4. Isolated deaths clustering in vulnerable zones
     const lIsoGames = lossMatches.filter(
       (m) => m.players.reduce((s, p) => s + p.isolatedDeaths, 0) >= 5
     ).length;
@@ -342,7 +388,7 @@ export function computeWinLossCommonAnalysis(
       const pct = Math.round((lIsoGames / l.n) * 100);
       lossCommonPatterns.push({
         key: 'loss_isolated_deaths',
-        category: '고립사 패턴',
+        category: '③ 고립사 누적',
         headline: `${l.topDeathZone} 주변에서 아군 이탈 단독 고립사가 반복됨`,
         winAvg: hasW ? `경기당 ${w.avgIso}회` : '승리 데이터 없음',
         lossAvg: `경기당 ${l.avgIso}회`,
@@ -352,7 +398,7 @@ export function computeWinLossCommonAnalysis(
       });
     }
 
-    // 4. Mid-game Throw Point (losing won leads)
+    // 5. Mid-game Throw Point (losing won leads)
     if (l.throwCount > 0) {
       const pct = Math.round((l.throwCount / l.n) * 100);
       lossCommonPatterns.push({
@@ -362,66 +408,8 @@ export function computeWinLossCommonAnalysis(
         winAvg: hasW ? `급락 분기 ${w.throwCount}회` : '승리 데이터 없음',
         lossAvg: `급락 분기 ${l.throwCount}회`,
         frequencyLabel: `패배 ${l.n}경기 중 ${l.throwCount}경기 반복 (${pct}%)`,
-        detail: `패배 경기 평균 15분 골드가 ${formatSigned(l.avgGold15)}G인데도 중반 바론·용 앞 무리한 진입으로 리드를 내줬습니다.`,
-        gapScore: pct + 45,
-      });
-    }
-
-    // 5. Low control ward purchase in losses
-    const lLowCwGames = lossMatches.filter(
-      (m) => m.players.reduce((s, p) => s + p.controlWardsBought, 0) <= 9
-    ).length;
-    if (lLowCwGames > 0) {
-      const pct = Math.round((lLowCwGames / l.n) * 100);
-      lossCommonPatterns.push({
-        key: 'loss_control_wards',
-        category: '시야 투자 부족',
-        headline: '패배한 판에서 팀 전체 제어와드 구매량이 절반 수준으로 급감함',
-        winAvg: hasW ? `경기당 ${w.avgCw}개` : '승리 데이터 없음',
-        lossAvg: `경기당 ${l.avgCw}개`,
-        frequencyLabel: `패배 ${l.n}경기 중 ${lLowCwGames}경기 반복 (${pct}%)`,
-        detail: `불리해질수록 제어와드를 안 사는 악순환이 시야 암흑과 연쇄 고립사로 이어졌습니다.`,
-        gapScore: pct + Math.max(0, (w.avgCw - l.avgCw) * 10),
-      });
-    }
-
-    // 6. Early skirmish join deficit in losses
-    const lSkLossGames = lossMatches.filter((m) => {
-      if (m.earlySkirmishes.length === 0) return false;
-      const sw = m.earlySkirmishes.filter((s) => s.wonSkirmish).length;
-      return sw / m.earlySkirmishes.length <= 0.4;
-    }).length;
-    if (lSkLossGames > 0) {
-      const pct = Math.round((lSkLossGames / l.n) * 100);
-      lossCommonPatterns.push({
-        key: 'loss_early_skirmish',
-        category: '초반 교전 열세',
-        headline: '15분 전 소규모 교전에서 합류 인원이 밀리며 초반 흐름을 넘겨줌',
-        winAvg: hasW
-          ? `승률 ${w.skirmishWr}% (${w.avgSkJoin}명 합류)`
-          : '승리 데이터 없음',
-        lossAvg: `승률 ${l.skirmishWr}% (${l.avgSkJoin}명 합류)`,
-        frequencyLabel: `패배 ${l.n}경기 중 ${lSkLossGames}경기 반복 (${pct}%)`,
-        detail: `라인 주도권이 없는 상태에서 정글·서폿이 먼저 강가 교전을 열며 수적 열세(2 vs 3)가 반복됐습니다.`,
-        gapScore: pct + Math.max(0, w.skirmishWr - l.skirmishWr),
-      });
-    }
-
-    // 7. Gold hoarding increase in losses
-    const lHoardGames = lossMatches.filter(
-      (m) => m.players.reduce((s, p) => s + p.goldHoardMinutes, 0) >= 12
-    ).length;
-    if (lHoardGames > 0) {
-      const pct = Math.round((lHoardGames / l.n) * 100);
-      lossCommonPatterns.push({
-        key: 'loss_gold_hoard',
-        category: '귀환 지연(골드 묵히기)',
-        headline: '1,300G+를 들고 귀환을 미루다 아이템 차이로 한타에서 밀림',
-        winAvg: hasW ? `팀 합산 ${w.avgHoard}분` : '승리 데이터 없음',
-        lossAvg: `팀 합산 ${l.avgHoard}분`,
-        frequencyLabel: `패배 ${l.n}경기 중 ${lHoardGames}경기 반복 (${pct}%)`,
-        detail: `패배한 판에서 골드 묵히기가 크게 증가했습니다. 큰 교전·오브젝트 1분 전에는 무조건 귀환해 골드를 소비하세요.`,
-        gapScore: pct + Math.max(0, (l.avgHoard - w.avgHoard) * 5),
+        detail: `초반 리드 상태에서 시야 없는 선진입이나 오브젝트 직전 잘림으로 흐름을 넘겨주었습니다.`,
+        gapScore: pct + 40,
       });
     }
   }
@@ -438,4 +426,3 @@ export function computeWinLossCommonAnalysis(
     metricComparisons,
   };
 }
-
