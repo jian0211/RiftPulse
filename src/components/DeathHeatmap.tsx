@@ -2,8 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { formatSecToMinSec, OBJECTIVE_LABELS } from '../lib/analyticsEngine';
 import { DeathEvent, ROLE_LABELS, RosterMember } from '../types/analytics';
 
-const RIFT_MAP_SRC =
-  '/src/assets/images/summoners_rift_tactical_map_1796805249840.jpg';
+const RIFT_MAP_SRC = `${import.meta.env.BASE_URL}src/assets/images/summoners_rift_tactical_map_1796805249840.jpg`;
 
 const MIN_X = -120;
 const MAX_X = 14870;

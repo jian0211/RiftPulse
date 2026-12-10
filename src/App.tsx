@@ -19,7 +19,7 @@ import { MatchHistoryView } from './components/MatchHistoryView';
 import { OverviewView } from './components/OverviewView';
 import { TeamMacroView } from './components/TeamMacroView';
 import { TeamRosterView } from './components/TeamRosterView';
-import { api, ApiError, WorkspaceBundle } from './lib/api';
+import { api, ApiError, IS_STATIC_MODE, WorkspaceBundle } from './lib/api';
 import {
   computeTeamAnalytics,
   filterMatchesByQueue,
@@ -669,15 +669,25 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              disabled={syncing}
-              onClick={() => handleSyncRiot()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? '동기화 중' : 'Riot 동기화'}</span>
-            </button>
+            {IS_STATIC_MODE ? (
+              <span
+                title="GitHub Pages 읽기 전용 미리보기 모드입니다. 동기화 및 AI 생성 기능은 로컬 서버에서 사용할 수 있습니다."
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#131C2B] border border-[#283548] text-slate-300 whitespace-nowrap shrink-0"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
+                <span>스냅샷 미리보기 (읽기 전용)</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => handleSyncRiot()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <span>{syncing ? '동기화 중' : 'Riot 동기화'}</span>
+              </button>
+            )}
           </div>
         </header>
 

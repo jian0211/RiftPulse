@@ -1,17 +1,31 @@
 import {
   ActionItem,
+  AiCoachState,
   AnalyzedMatch,
   DifficultyLevel,
+  MatchCompEarlyAnalysis,
+  MatchDeepReview,
   MetricKey,
   RegionCode,
   RosterMember,
   TeamInfo,
 } from '../types/analytics';
 
+export const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
+
 export interface WorkspaceBundle {
   team: TeamInfo;
   matches: AnalyzedMatch[];
   actions: ActionItem[];
+}
+
+interface StaticSnapshot {
+  generatedAt: string;
+  ddragonVersion: string;
+  workspace: WorkspaceBundle;
+  coachState: AiCoachState;
+  compAnalyses: Record<string, MatchCompEarlyAnalysis>;
+  deepReviews: Record<string, MatchDeepReview>;
 }
 
 export class ApiError extends Error {
@@ -22,6 +36,33 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+let cachedSnapshotPromise: Promise<StaticSnapshot> | null = null;
+
+function loadSnapshot(): Promise<StaticSnapshot> {
+  if (!cachedSnapshotPromise) {
+    const url = `${import.meta.env.BASE_URL}snapshot.json`;
+    cachedSnapshotPromise = fetch(url).then(async (res) => {
+      if (!res.ok) {
+        throw new ApiError(
+          res.status,
+          '정적 스냅샷 데이터를 불러오지 못했습니다.',
+          'SNAPSHOT_LOAD_FAILED'
+        );
+      }
+      return (await res.json()) as StaticSnapshot;
+    });
+  }
+  return cachedSnapshotPromise;
+}
+
+function rejectReadOnly(actionLabel: string): never {
+  throw new ApiError(
+    400,
+    `GitHub Pages 읽기 전용 미리보기에서는 '${actionLabel}' 기능을 사용할 수 없습니다. 로컬 서버에서 실행해 주세요.`,
+    'STATIC_MODE'
+  );
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -47,22 +88,31 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  getWorkspace: () => request<WorkspaceBundle>('/api/workspace', { method: 'GET' }),
+  getWorkspace: async () => {
+    if (IS_STATIC_MODE) {
+      const snap = await loadSnapshot();
+      return snap.workspace;
+    }
+    return request<WorkspaceBundle>('/api/workspace', { method: 'GET' });
+  },
 
-  updateRoster: (payload: {
+  updateRoster: async (payload: {
     name: string;
     region: RegionCode;
     roster: RosterMember[];
-  }) =>
-    request<WorkspaceBundle>('/api/team/roster', {
+  }) => {
+    if (IS_STATIC_MODE) rejectReadOnly('팀 로스터 수정');
+    return request<WorkspaceBundle>('/api/team/roster', {
       method: 'PUT',
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  syncRiot: (
+  syncRiot: async (
     payload: { roster?: RosterMember[]; matchCount?: number; batchLimit?: number } = {}
-  ) =>
-    request<
+  ) => {
+    if (IS_STATIC_MODE) rejectReadOnly('Riot 전적 동기화');
+    return request<
       WorkspaceBundle & {
         syncedCount: number;
         candidateCount?: number;
@@ -73,87 +123,126 @@ export const api = {
     >('/api/riot/sync', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  getCoachState: () =>
-    request<import('../types/analytics').AiCoachState>('/api/coach/state', {
+  getCoachState: async () => {
+    if (IS_STATIC_MODE) {
+      const snap = await loadSnapshot();
+      return snap.coachState;
+    }
+    return request<AiCoachState>('/api/coach/state', {
       method: 'GET',
-    }),
+    });
+  },
 
-  generateCoachReport: () =>
-    request<{ report: import('../types/analytics').AiCoachReport }>('/api/coach/report', {
+  generateCoachReport: async () => {
+    if (IS_STATIC_MODE) rejectReadOnly('AI 감독 리포트 생성');
+    return request<{ report: import('../types/analytics').AiCoachReport }>('/api/coach/report', {
       method: 'POST',
-    }),
+    });
+  },
 
-  askCoach: (question: string) =>
-    request<{
+  askCoach: async (question: string) => {
+    if (IS_STATIC_MODE) rejectReadOnly('AI 감독 질문');
+    return request<{
       userMessage: import('../types/analytics').AiCoachChatMessage;
       coachMessage: import('../types/analytics').AiCoachChatMessage;
     }>('/api/coach/chat', {
       method: 'POST',
       body: JSON.stringify({ question }),
-    }),
+    });
+  },
 
-  clearCoachChat: () =>
-    request<{ ok: boolean }>('/api/coach/chat', {
+  clearCoachChat: async () => {
+    if (IS_STATIC_MODE) rejectReadOnly('대화 초기화');
+    return request<{ ok: boolean }>('/api/coach/chat', {
       method: 'DELETE',
-    }),
+    });
+  },
 
-  saveMatchNote: (matchId: string, note: string) =>
-    request<{ ok: boolean; matchId: string; note: string }>(
+  saveMatchNote: async (matchId: string, note: string) => {
+    if (IS_STATIC_MODE) rejectReadOnly('경기 메모 저장');
+    return request<{ ok: boolean; matchId: string; note: string }>(
       `/api/matches/${encodeURIComponent(matchId)}/note`,
       {
         method: 'PUT',
         body: JSON.stringify({ note }),
       }
-    ),
+    );
+  },
 
-  getMatchCompAnalysis: (matchId: string) =>
-    request<{
+  getMatchCompAnalysis: async (matchId: string) => {
+    if (IS_STATIC_MODE) {
+      const snap = await loadSnapshot();
+      const match = snap.workspace.matches.find((m) => m.matchId === matchId);
+      return {
+        matchId,
+        enemies: match?.enemies || [],
+        analysis: snap.compAnalyses[matchId] || null,
+        ddragonVersion: snap.ddragonVersion || '16.2.1',
+      };
+    }
+    return request<{
       matchId: string;
       enemies: import('../types/analytics').EnemyPlayerSlot[];
-      analysis: import('../types/analytics').MatchCompEarlyAnalysis | null;
+      analysis: MatchCompEarlyAnalysis | null;
       ddragonVersion: string;
     }>(`/api/matches/${encodeURIComponent(matchId)}/comp-analysis`, {
       method: 'GET',
-    }),
+    });
+  },
 
-  generateMatchCompAnalysis: (matchId: string, force = false) =>
-    request<{
+  generateMatchCompAnalysis: async (matchId: string, force = false) => {
+    if (IS_STATIC_MODE) rejectReadOnly('조합 AI 분석 생성');
+    return request<{
       matchId: string;
       enemies: import('../types/analytics').EnemyPlayerSlot[];
-      analysis: import('../types/analytics').MatchCompEarlyAnalysis;
+      analysis: MatchCompEarlyAnalysis;
       ddragonVersion: string;
     }>(`/api/matches/${encodeURIComponent(matchId)}/comp-analysis`, {
       method: 'POST',
       body: JSON.stringify({ force }),
-    }),
+    });
+  },
 
-  reanalyzeMatch: (matchId: string) =>
-    request<{ match: AnalyzedMatch }>(
+  reanalyzeMatch: async (matchId: string) => {
+    if (IS_STATIC_MODE) rejectReadOnly('경기 재분석');
+    return request<{ match: AnalyzedMatch }>(
       `/api/matches/${encodeURIComponent(matchId)}/reanalyze`,
       { method: 'POST' }
-    ),
+    );
+  },
 
-  getMatchDeepReview: (matchId: string) =>
-    request<{
+  getMatchDeepReview: async (matchId: string) => {
+    if (IS_STATIC_MODE) {
+      const snap = await loadSnapshot();
+      return {
+        matchId,
+        review: snap.deepReviews[matchId] || null,
+      };
+    }
+    return request<{
       matchId: string;
-      review: import('../types/analytics').MatchDeepReview | null;
+      review: MatchDeepReview | null;
     }>(`/api/matches/${encodeURIComponent(matchId)}/deep-review`, {
       method: 'GET',
-    }),
+    });
+  },
 
-  generateMatchDeepReview: (matchId: string, force = false) =>
-    request<{
+  generateMatchDeepReview: async (matchId: string, force = false) => {
+    if (IS_STATIC_MODE) rejectReadOnly('심층 AI 리뷰 생성');
+    return request<{
       matchId: string;
-      review: import('../types/analytics').MatchDeepReview;
+      review: MatchDeepReview;
       upgradedMatch: AnalyzedMatch | null;
     }>(`/api/matches/${encodeURIComponent(matchId)}/deep-review`, {
       method: 'POST',
       body: JSON.stringify({ force }),
-    }),
+    });
+  },
 
-  createAction: (payload: {
+  createAction: async (payload: {
     metricKey: MetricKey;
     difficulty: DifficultyLevel;
     targetScope: string;
@@ -162,21 +251,27 @@ export const api = {
     currentValue: string;
     goalValue: string;
     howToExecute: string;
-  }) =>
-    request<WorkspaceBundle>('/api/actions', {
+  }) => {
+    if (IS_STATIC_MODE) rejectReadOnly('액션 아이템 추가');
+    return request<WorkspaceBundle>('/api/actions', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  toggleAction: (actionId: string, status: 'open' | 'done') =>
-    request<WorkspaceBundle>(`/api/actions/${encodeURIComponent(actionId)}`, {
+  toggleAction: async (actionId: string, status: 'open' | 'done') => {
+    if (IS_STATIC_MODE) rejectReadOnly('액션 상태 변경');
+    return request<WorkspaceBundle>(`/api/actions/${encodeURIComponent(actionId)}`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
-    }),
+    });
+  },
 
-  deleteAction: (actionId: string) =>
-    request<WorkspaceBundle>(`/api/actions/${encodeURIComponent(actionId)}`, {
+  deleteAction: async (actionId: string) => {
+    if (IS_STATIC_MODE) rejectReadOnly('액션 아이템 삭제');
+    return request<WorkspaceBundle>(`/api/actions/${encodeURIComponent(actionId)}`, {
       method: 'DELETE',
-    }),
+    });
+  },
 };
 
