@@ -2,12 +2,10 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
-  BookOpen,
   Bot,
   Minus,
   TrendingUp,
 } from 'lucide-react';
-import { AnalysisPrinciplesView } from './AnalysisPrinciplesView';
 import { CoachAgentView } from './CoachAgentView';
 import { DeathHeatmap } from './DeathHeatmap';
 import { computeTeamAnalytics, formatSigned } from '../lib/analyticsEngine';
@@ -32,10 +30,9 @@ interface TrendsAndCoachViewProps {
   onAccumulateMatches: () => Promise<void>;
   onAddCoachAction: (action: AiCoachRecommendedAction) => Promise<void>;
   onSelectMember: (memberKey: string) => void;
-  onGoToReplay: () => void;
 }
 
-type SubTab = 'trends' | 'coach' | 'principles';
+type SubTab = 'trends' | 'coach';
 
 interface TrendDeltaMetric {
   key: string;
@@ -90,7 +87,6 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
   onAccumulateMatches,
   onAddCoachAction,
   onSelectMember,
-  onGoToReplay,
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('trends');
 
@@ -250,26 +246,12 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
             <Bot className="w-3.5 h-3.5" />
             <span>AI 감독실 (종합 리포트 · 질문)</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('principles')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
-              subTab === 'principles'
-                ? 'bg-[#192436] text-[#E6C577]'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>승리 기준 · 분석 원칙</span>
-          </button>
         </div>
 
         <p className="text-xs text-slate-400">
           {subTab === 'trends'
             ? '이전 경기 대비 최근 좋아진 부분과 아직 보완할 부분을 한눈에 비교합니다.'
-            : subTab === 'coach'
-              ? '최대 100경기 누적 데이터 기반 AI 감독 종합 진단 및 1:1 전술 질의응답'
-              : '우리 팀 4대 승리 기둥과 2계층 역할 아키타입 평가 기준을 확인합니다.'}
+            : '최대 100경기 누적 데이터 기반 AI 감독 종합 진단 및 1:1 전술 질의응답'}
         </p>
       </div>
 
@@ -285,11 +267,6 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
           onAccumulateMatches={onAccumulateMatches}
           onAddCoachAction={onAddCoachAction}
           onSelectMember={onSelectMember}
-        />
-      ) : subTab === 'principles' ? (
-        <AnalysisPrinciplesView
-          matches={sortedMatches}
-          onGoToLatestMatch={onGoToReplay}
         />
       ) : sortedMatches.length === 0 ? (
         <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-10 text-center text-sm text-slate-400">

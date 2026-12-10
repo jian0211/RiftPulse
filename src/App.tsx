@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Crosshair,
   ExternalLink,
   LayoutDashboard,
@@ -11,6 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { AnalysisPrinciplesView } from './components/AnalysisPrinciplesView';
 import { IndividualView } from './components/IndividualView';
 import { LatestMatchView } from './components/LatestMatchView';
 import { OverviewView } from './components/OverviewView';
@@ -39,7 +41,7 @@ import {
   RosterMember,
 } from './types/analytics';
 
-type NavView = 'overview' | 'replay' | 'trends' | 'individual' | 'roster';
+type NavView = 'overview' | 'replay' | 'trends' | 'principles' | 'individual' | 'roster';
 
 const TEAM_NAV_ITEMS: Array<{
   id: Exclude<NavView, 'individual' | 'roster'>;
@@ -48,13 +50,15 @@ const TEAM_NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: '홈 대시보드', icon: LayoutDashboard },
   { id: 'replay', label: '경기 리플레이', icon: Crosshair },
-  { id: 'trends', label: '전체 트렌드 · AI · 원칙', icon: TrendingUp },
+  { id: 'trends', label: '전체 트렌드 · AI 감독', icon: TrendingUp },
+  { id: 'principles', label: '승리 기준 · 분석 원칙', icon: BookOpen },
 ];
 
 const VIEW_TITLES: Record<NavView, string> = {
   overview: '홈 대시보드 (5분 브리핑)',
   replay: '경기 리플레이 (4-Tab 정밀 분석)',
-  trends: '전체 트렌드 · AI 감독 · 승리 원칙',
+  trends: '전체 트렌드 · AI 감독실',
+  principles: '우리 팀 승리 기준 · 분석 원칙',
   individual: '개인 성장 페이지',
   roster: '설정 · 6인 멤버 & Riot 동기화',
 };
@@ -838,7 +842,13 @@ export default function App() {
               onAccumulateMatches={handleAccumulateMatches}
               onAddCoachAction={handleAddCoachAction}
               onSelectMember={(mk) => navigateToMember(mk)}
-              onGoToReplay={() => navigateToTeamView('replay')}
+            />
+          )}
+
+          {activeView === 'principles' && (
+            <AnalysisPrinciplesView
+              matches={filteredMatches}
+              onGoToLatestMatch={() => navigateToTeamView('replay')}
             />
           )}
 
