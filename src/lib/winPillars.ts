@@ -30,6 +30,8 @@ export interface TeamPillarEvidenceStat {
   order: number;
   title: string;
   phaseLabel: string;
+  phaseType: 'timeline' | 'spanning';
+  shortRule: string;
   question: string;
   whyItMatters: string;
   actionRule: string;
@@ -42,6 +44,15 @@ export interface TeamPillarEvidenceStat {
   missWinRate: number | null;
   missSample: string;
   winRateGap: number | null;
+}
+
+export interface ExcludedNoiseMetric {
+  id: string;
+  name: string;
+  mythBelief: string;
+  reason: string;
+  replacedByPillarId: WinPillarId;
+  replacedByLabel: string;
 }
 
 function avg(vals: number[]): number {
@@ -275,6 +286,8 @@ export function computeTeamPillarEvidence(
       order: 1,
       title: '초반 기반',
       phaseLabel: '0~14분 라인전',
+      phaseType: 'timeline',
+      shortRule: '15분 골드차 ≥ 0G · 14분 전 데스 ≤ 10',
       question: '초반에 굴릴 힘(골드·주도권)을 잃지 않고 버텼는가?',
       whyItMatters:
         '우리 팀 전적에서 15분 골드가 0G 이상이면 승률이 급상승하지만, 초반에 터지면 역전 빈도가 극도로 낮습니다. 무리한 킬각보다 안 터지는 라인전이 1순위입니다.',
@@ -290,6 +303,8 @@ export function computeTeamPillarEvidence(
       order: 2,
       title: '오브젝트 설계',
       phaseLabel: '14~25분 중반 운영',
+      phaseType: 'timeline',
+      shortRule: '합류 인원 우세 (아군 ≥ 상대)',
       question: '용·유충·전령·바론 싸움을 수적 우세 조건에서 시작했는가?',
       whyItMatters:
         '단순 와드 개수보다 "오브젝트 생성 전 누가 먼저 모여 인원 우세를 만들었는가"가 우리 팀 승패를 압도적으로 가릅니다.',
@@ -305,6 +320,8 @@ export function computeTeamPillarEvidence(
       order: 3,
       title: '리스크 관리',
       phaseLabel: '전 구간 실수 억제',
+      phaseType: 'spanning',
+      shortRule: '오브젝트 직전 데스 ≤ 4회',
       question: '안 죽어도 될 타이밍(오브젝트 직전·고립)에 흐름을 넘겨주지 않았는가?',
       whyItMatters:
         '교환 이득이 없는 손해 데스와 오브젝트 직전 잘림이 겹치면, 유리하던 게임도 한 번에 무너집니다.',
@@ -320,6 +337,8 @@ export function computeTeamPillarEvidence(
       order: 4,
       title: '전투 · 마무리',
       phaseLabel: '12분+ 한타 & 철거',
+      phaseType: 'timeline',
+      shortRule: '팀 한타 생존율 ≥ 60%',
       question: '한타에서 살아서 딜을 넣고 포탑·오브젝트 철거로 연결했는가?',
       whyItMatters:
         '한타 생존율이 60% 이상인 경기에서 승률이 압도적입니다. 킬 교환 후 살아남아야 포탑과 바론으로 게임을 닫을 수 있습니다.',
@@ -332,3 +351,33 @@ export function computeTeamPillarEvidence(
     },
   ];
 }
+
+export const EXCLUDED_NOISE_METRICS: ExcludedNoiseMetric[] = [
+  {
+    id: 'obj_wards_60s',
+    name: '오브젝트 60초 전 와드 단순 개수',
+    mythBelief: '"오브젝트 직전에 와드를 많이 박으면 시야 싸움에서 이긴다"',
+    reason:
+      '3~5분 전에 미리 박아둔 제어와드를 놓치고, 실제 우리 팀 전적에서도 와드 개수보다 "오브젝트 직전 안 잘리고 먼저 인원이 모이는 것"이 승패를 압도적으로 갈랐습니다.',
+    replacedByPillarId: 'objective',
+    replacedByLabel: '② 오브젝트 합류 인원 우세로 대체',
+  },
+  {
+    id: 'gold_hoard',
+    name: '골드 미사용 시간 (Gold Hoard)',
+    mythBelief: '"돈을 안 쓰고 들고 있으면 스노우볼 손해이므로 무조건 감점해야 한다"',
+    reason:
+      '이기는 판에서 킬을 많이 먹고 오래 살아남아 귀환이 늦어지면 오히려 수치가 높게 나오는 역전 현상이 있어 패널티 지표로 부적합합니다.',
+    replacedByPillarId: 'combat',
+    replacedByLabel: '④ 한타 생존율 · 유효 딜로 대체',
+  },
+  {
+    id: 'control_wards_fb',
+    name: '단순 제어와드 구매 수 · 퍼스트블러드',
+    mythBelief: '"제어와드를 많이 사고 퍼블을 따면 유리한 게임이다"',
+    reason:
+      '실제 팀 전적에서 패배한 판의 제어와드 구매 수와 퍼블 관여율이 오히려 더 높아, 단독 승패 판단 기준으로 쓰면 오해를 유발합니다.',
+    replacedByPillarId: 'early',
+    replacedByLabel: '① 15분 골드차 · 손해 데스 억제로 대체',
+  },
+];

@@ -334,3 +334,55 @@ export function analyzeTeamCompIdentity(
     winPlanHint,
   };
 }
+
+export interface ArchetypeRadarPoint {
+  axis: string;
+  coreDuty: number;
+  withArchetype: number;
+}
+
+const ROLE_RADAR_BASE: Record<Role, [number, number, number, number, number]> = {
+  // [성장·라인전, 화력·철거, CC·변수, 생존·탱킹, 시야·합류]
+  TOP: [65, 45, 40, 60, 45],
+  JUG: [55, 45, 50, 55, 65],
+  MID: [65, 55, 45, 50, 60],
+  ADC: [70, 70, 25, 60, 35],
+  SUP: [25, 25, 50, 60, 75],
+};
+
+const ARCHETYPE_RADAR_BOOST: Record<
+  ChampionArchetypeId,
+  [number, number, number, number, number]
+> = {
+  sup_tank: [5, 5, 40, 35, 15],
+  sup_enchanter: [10, 5, 15, 35, 25],
+  sup_catcher: [5, 15, 45, 10, 25],
+  sup_mage: [30, 55, 15, 5, 10],
+  jug_tank: [5, 5, 40, 40, 15],
+  jug_bruiser: [20, 25, 20, 25, 20],
+  jug_carry: [40, 45, 5, 15, 10],
+  top_tank: [5, 5, 40, 35, 20],
+  top_split: [25, 45, 10, 20, 10],
+  top_ranged: [30, 50, 10, 10, 10],
+  mid_mage: [20, 40, 15, 25, 10],
+  mid_assassin: [20, 35, 30, 15, 20],
+  mid_roam: [10, 20, 40, 10, 35],
+  adc_hyper: [25, 30, 5, 25, 10],
+  adc_utility: [10, 15, 50, 20, 25],
+  adc_lane: [25, 25, 20, 15, 25],
+};
+
+export function getArchetypeRadarData(
+  role: Role,
+  archetypeId: ChampionArchetypeId
+): ArchetypeRadarPoint[] {
+  const axes = ['성장·라인전', '화력·철거', 'CC·변수', '생존·탱킹', '시야·합류'];
+  const base = ROLE_RADAR_BASE[role];
+  const boost = ARCHETYPE_RADAR_BOOST[archetypeId] || [20, 20, 20, 20, 20];
+
+  return axes.map((axis, i) => ({
+    axis,
+    coreDuty: base[i],
+    withArchetype: Math.min(100, base[i] + boost[i]),
+  }));
+}
