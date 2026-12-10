@@ -116,19 +116,40 @@ export default function App() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  const syncUrlToState = useCallback((memberKey: string | null) => {
-    try {
-      const url = new URL(window.location.href);
-      if (memberKey) {
-        url.searchParams.set('member', memberKey);
-      } else {
-        url.searchParams.delete('member');
+function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'> {
+  if (
+    rawView === 'replay' ||
+    rawView === 'trends' ||
+    rawView === 'principles' ||
+    rawView === 'roster'
+  ) {
+    return rawView;
+  }
+  return 'overview';
+}
+
+  const syncUrlToState = useCallback(
+    (target: { view?: NavView; memberKey?: string | null }) => {
+      try {
+        const url = new URL(window.location.href);
+        if (target.view === 'individual' && target.memberKey) {
+          url.searchParams.delete('view');
+          url.searchParams.set('member', target.memberKey);
+        } else {
+          url.searchParams.delete('member');
+          if (target.view && target.view !== 'overview') {
+            url.searchParams.set('view', target.view);
+          } else {
+            url.searchParams.delete('view');
+          }
+        }
+        window.history.pushState(target, '', url.toString());
+      } catch {
+        // Ignore history API restrictions in sandboxed environments
       }
-      window.history.pushState({ memberKey }, '', url.toString());
-    } catch {
-      // Ignore history API restrictions in sandboxed environments
-    }
-  }, []);
+    },
+    []
+  );
 
   const navigateToMember = useCallback(
     (memberKey: string, pushUrl = true) => {
@@ -136,7 +157,7 @@ export default function App() {
       setActiveView('individual');
       setMobileMenuOpen(false);
       if (pushUrl) {
-        syncUrlToState(memberKey);
+        syncUrlToState({ view: 'individual', memberKey });
       }
     },
     [syncUrlToState]
@@ -147,7 +168,7 @@ export default function App() {
       setActiveView(view);
       setMobileMenuOpen(false);
       if (pushUrl) {
-        syncUrlToState(null);
+        syncUrlToState({ view });
       }
     },
     [syncUrlToState]
@@ -165,13 +186,15 @@ export default function App() {
       if (coachState?.latestReport) {
         setCoachReport(coachState.latestReport);
       }
-      const urlParam = new URLSearchParams(window.location.search).get('member');
+      const searchParams = new URLSearchParams(window.location.search);
+      const urlParam = searchParams.get('member');
       const matchedFromUrl = findMemberByUrlParam(data.team.roster, urlParam);
       if (matchedFromUrl) {
         setSelectedMemberKey(matchedFromUrl.memberKey);
         setActiveView('individual');
       } else {
         setSelectedMemberKey((prev) => prev || data.team.roster[0]?.memberKey || '');
+        setActiveView(parseViewFromUrl(searchParams.get('view')));
       }
       setSelectedMatchId((prev) => prev || data.matches[0]?.matchId || null);
 
@@ -226,13 +249,14 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       if (!workspace) return;
-      const urlParam = new URLSearchParams(window.location.search).get('member');
+      const searchParams = new URLSearchParams(window.location.search);
+      const urlParam = searchParams.get('member');
       const matched = findMemberByUrlParam(workspace.team.roster, urlParam);
       if (matched) {
         setSelectedMemberKey(matched.memberKey);
         setActiveView('individual');
       } else {
-        setActiveView((prev) => (prev === 'individual' ? 'overview' : prev));
+        setActiveView(parseViewFromUrl(searchParams.get('view')));
       }
     };
     window.addEventListener('popstate', onPopState);
