@@ -3,6 +3,7 @@ import {
   BookOpen,
   Crosshair,
   ExternalLink,
+  HelpCircle,
   LayoutDashboard,
   Menu,
   RefreshCw,
@@ -59,6 +60,21 @@ const VIEW_TITLES: Record<NavView, string> = {
   principles: '우리 팀 승리 기준 · 분석 원칙',
   individual: '개인 성장 페이지',
   roster: '설정 · 6인 멤버 & Riot 동기화',
+};
+
+const VIEW_DESCRIPTIONS: Record<NavView, string> = {
+  overview:
+    '최근 경기 승률과 핵심 지표, AI 감독 5분 브리핑 및 다음 판 보이스 콜 약속을 한눈에 확인합니다.',
+  replay:
+    '개별 경기의 골드·승률 흐름, 포지션별 점수, 오브젝트 60초 전 시야·교전, 데스 히트맵을 정밀 복기합니다.',
+  trends:
+    '누적 경기의 시간대별 승률·조합·듀오 시너지 트렌드를 살피고 AI 감독과 1:1 전술 코칭을 진행합니다.',
+  principles:
+    '4대 승리 조건, 포지션·아키타입별 2계층 채점 기준 등 우리 팀의 실제 승리 공식과 분석 원칙을 안내합니다.',
+  individual:
+    '선택한 멤버의 5대 능력치 레이더, 주력 챔피언·아키타입 숙련도, 개인 미션과 최근 경기 성적을 확인합니다.',
+  roster:
+    '고정 6인 로스터 계정 정보를 관리하고 Riot Match-V5 API에서 자유랭크 5:5 (3인+) 경기를 동기화합니다.',
 };
 
 function findMemberByUrlParam(
@@ -717,6 +733,33 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 max-w-[1440px] w-full mx-auto">
+          <div className="mb-6 flex items-center gap-2">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-50">
+              {activeView === 'individual'
+                ? `${
+                    workspace.team.roster.find(
+                      (m) => m.memberKey === selectedMemberKey
+                    )?.displayName || '멤버'
+                  } 개인 성장 페이지`
+                : VIEW_TITLES[activeView]}
+            </h1>
+            <div className="group relative inline-flex items-center">
+              <button
+                type="button"
+                aria-label="페이지 설명 보기"
+                className="p-1 text-slate-400 hover:text-[#E6C577] focus:text-[#E6C577] transition-colors cursor-help focus:outline-none"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+              <div
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 z-40 w-72 sm:w-80 rounded-lg border border-[#2C3E57] bg-[#131C2B] px-3.5 py-2.5 text-xs leading-relaxed text-slate-200 shadow-xl"
+              >
+                {VIEW_DESCRIPTIONS[activeView]}
+              </div>
+            </div>
+          </div>
+
           {activeView === 'overview' && (
             <OverviewView
               matches={filteredMatches}
