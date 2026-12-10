@@ -117,7 +117,12 @@ export const api = {
   },
 
   syncRiot: async (
-    payload: { roster?: RosterMember[]; matchCount?: number; batchLimit?: number } = {}
+    payload: {
+      roster?: RosterMember[];
+      matchCount?: number;
+      batchLimit?: number;
+      seasonId?: string;
+    } = {}
   ) => {
     if (IS_STATIC_MODE) rejectReadOnly('Riot 전적 동기화');
     return request<

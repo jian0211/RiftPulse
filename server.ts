@@ -27,6 +27,7 @@ import {
   syncTeamMatchesFromRiot,
 } from './server/riotAnalyzer.ts';
 import { FIXED_SQUAD_ROSTER } from './server/roster.ts';
+import { getSyncSeasonTimeRange } from './src/lib/seasons.ts';
 
 dotenv.config();
 
@@ -215,7 +216,7 @@ function getTeamBundle() {
   const teamRow = ensureFixedSquadTeam();
   const matchRows = db
     .prepare(
-      'SELECT match_id, payload_json, note, source FROM matches WHERE team_id = ? ORDER BY game_creation DESC LIMIT 100'
+      'SELECT match_id, payload_json, note, source FROM matches WHERE team_id = ? ORDER BY game_creation DESC LIMIT 500'
     )
     .all(FIXED_TEAM_ID) as MatchRow[];
   const actionRows = db
@@ -323,7 +324,10 @@ async function startServer() {
       ? sanitizeFixedRoster(req.body.roster, prevRoster)
       : prevRoster;
     const region = (teamRow.region as RegionCode) || 'kr';
-    const matchCount = Math.min(100, Math.max(5, Number(req.body?.matchCount || 20)));
+    const seasonId =
+      typeof req.body?.seasonId === 'string' ? req.body.seasonId.trim() : undefined;
+    const seasonRange = getSyncSeasonTimeRange(seasonId);
+    const matchCount = Math.min(300, Math.max(5, Number(req.body?.matchCount || 20)));
     const batchLimit = Math.min(35, Math.max(5, Number(req.body?.batchLimit || 25)));
     const existingRows = db
       .prepare(
@@ -367,6 +371,8 @@ async function startServer() {
         roster,
         matchCount,
         batchLimit,
+        startTimeSec: seasonRange.startTimeSec,
+        endTimeSec: seasonRange.endTimeSec,
         existingMatchIds,
         apiKey,
       });

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { db } from '../server/db.ts';
 import { RiotApiError, syncTeamMatchesFromRiot } from '../server/riotAnalyzer.ts';
 import { FIXED_SQUAD_ROSTER } from '../server/roster.ts';
+import { getSyncSeasonTimeRange } from '../src/lib/seasons.ts';
 import type { AnalyzedMatch, RegionCode, RosterMember } from '../src/types/analytics.ts';
 
 const FIXED_TEAM_ID = 'fixed-squad-6';
@@ -93,7 +94,9 @@ async function main() {
   const teamRow = ensureFixedSquadTeam();
   const roster = JSON.parse(teamRow.roster_json) as RosterMember[];
   const region = (teamRow.region as RegionCode) || 'kr';
-  const matchCount = Math.min(100, Math.max(5, Number(process.env.MATCH_COUNT || 20)));
+  const seasonId = process.env.SEASON_ID?.trim() || '2026';
+  const seasonRange = getSyncSeasonTimeRange(seasonId);
+  const matchCount = Math.min(300, Math.max(5, Number(process.env.MATCH_COUNT || (seasonId === 'recent' ? 20 : 200))));
   const batchLimit = Math.min(35, Math.max(5, Number(process.env.BATCH_LIMIT || 25)));
 
   const existingRows = db
@@ -125,7 +128,7 @@ async function main() {
   }
 
   console.log(
-    `Starting Riot sync for team "${teamRow.name}" (${region}, ${roster.length} members, matchCount=${matchCount}, batchLimit=${batchLimit}, cached=${existingMatchIds.size})...`
+    `Starting Riot sync for team "${teamRow.name}" (${region}, ${roster.length} members, season=${seasonId} [${seasonRange.label}], matchCount=${matchCount}, batchLimit=${batchLimit}, cached=${existingMatchIds.size})...`
   );
 
   try {
@@ -141,6 +144,8 @@ async function main() {
       roster,
       matchCount,
       batchLimit,
+      startTimeSec: seasonRange.startTimeSec,
+      endTimeSec: seasonRange.endTimeSec,
       existingMatchIds,
       apiKey,
     });

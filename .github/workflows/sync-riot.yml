@@ -6,10 +6,14 @@ on:
     - cron: '0 */6 * * *'
   workflow_dispatch:
     inputs:
-      match_count:
-        description: '최근 조회할 경기 수 (5~100)'
+      season_id:
+        description: '수집 기준 시즌 (2026 / 2026_s3 / 2026_s2 / 2026_s1 / recent)'
         required: false
-        default: '20'
+        default: '2026'
+      match_count:
+        description: '최대 탐색 경기 수 (5~300)'
+        required: false
+        default: '200'
       batch_limit:
         description: '1회 최대 신규 분석 경기 수 (5~35)'
         required: false
@@ -53,7 +57,8 @@ jobs:
       - name: Sync latest matches from Riot API
         env:
           RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}
-          MATCH_COUNT: ${{ inputs.match_count || '20' }}
+          SEASON_ID: ${{ inputs.season_id || '2026' }}
+          MATCH_COUNT: ${{ inputs.match_count || '200' }}
           BATCH_LIMIT: ${{ inputs.batch_limit || '25' }}
         run: npm run sync:riot
 

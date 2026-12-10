@@ -99,7 +99,7 @@ async function main() {
 
   const matchRows = db
     .prepare(
-      "SELECT match_id, payload_json, note, source FROM matches WHERE team_id = ? AND source != 'sample' AND match_id NOT LIKE 'KR_SAMPLE_%' ORDER BY game_creation DESC LIMIT 100"
+      "SELECT match_id, payload_json, note, source FROM matches WHERE team_id = ? AND source != 'sample' AND match_id NOT LIKE 'KR_SAMPLE_%' ORDER BY game_creation DESC LIMIT 500"
     )
     .all(FIXED_TEAM_ID) as MatchRow[];
 

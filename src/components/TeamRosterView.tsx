@@ -6,6 +6,7 @@ import {
   TeamAggregateSummary,
   TeamInfo,
 } from '../types/analytics';
+import { SYNC_SEASON_OPTIONS, SyncSeasonId } from '../lib/seasons';
 
 interface TeamRosterViewProps {
   team: TeamInfo;
@@ -15,7 +16,12 @@ interface TeamRosterViewProps {
     region: RegionCode;
     roster: RosterMember[];
   }) => Promise<void>;
-  onSyncRiot: (roster: RosterMember[], matchCount: number) => Promise<void>;
+  onSyncRiot: (
+    roster: RosterMember[],
+    matchCount: number,
+    batchLimit?: number,
+    seasonId?: SyncSeasonId
+  ) => Promise<void>;
   syncing: boolean;
   syncError: string | null;
   syncSuccessMsg: string | null;
@@ -33,7 +39,8 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
   const [teamName, setTeamName] = useState(team.name);
   const [region, setRegion] = useState<RegionCode>(team.region);
   const [roster, setRoster] = useState<RosterMember[]>(team.roster);
-  const [matchCount, setMatchCount] = useState(20);
+  const [seasonId, setSeasonId] = useState<SyncSeasonId>('2026');
+  const [matchCount, setMatchCount] = useState(200);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -225,27 +232,45 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-3">
           <select
+            value={seasonId}
+            onChange={(e) => setSeasonId(e.target.value as SyncSeasonId)}
+            aria-label="동기화 기준 롤 시즌 선택"
+            className="px-3.5 py-2 text-xs bg-[#1B2F22] border border-[#2A4534] rounded-full text-[#F7FAF7] focus:outline-none focus:border-[#84CC16]"
+          >
+            {SYNC_SEASON_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <select
             value={matchCount}
             onChange={(e) => setMatchCount(Number(e.target.value))}
             aria-label="동기화할 최대 자유랭크 경기 수"
             className="px-3.5 py-2 text-xs font-mono bg-[#1B2F22] border border-[#2A4534] rounded-full text-[#F7FAF7] focus:outline-none focus:border-[#84CC16]"
           >
-            <option value={10}>최근 자유랭크 3인+ 최대 10판</option>
             <option value={20}>최근 자유랭크 3인+ 최대 20판</option>
             <option value={50}>장기 누적 수집 · 최대 50판</option>
-            <option value={100}>AI 감독용 풀 데이터 · 최대 100판</option>
+            <option value={100}>시즌 누적 수집 · 최대 100판</option>
+            <option value={200}>시즌 풀 데이터 · 최대 200판</option>
+            <option value={300}>연간 시즌 전체 · 최대 300판</option>
           </select>
 
           <button
             type="button"
             disabled={syncing}
-            onClick={() => onSyncRiot(roster, matchCount)}
+            onClick={() => onSyncRiot(roster, matchCount, 25, seasonId)}
             className="inline-flex items-center gap-2 px-5 py-2 text-xs font-extrabold rounded-full bg-[#84CC16] hover:bg-[#9BE22B] text-[#121A14] transition-colors cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? '6인 전적 조회 및 분석 중...' : 'Riot API 경기 동기화'}
+            {syncing ? '시즌 자랭 6인 전적 조회 중...' : '시즌 자랭 동기화'}
           </button>
         </div>
+
+        <p className="text-[11px] text-[#A3B8A9]">
+          {SYNC_SEASON_OPTIONS.find((o) => o.id === seasonId)?.description}
+        </p>
 
         {syncError && (
           <div
@@ -263,13 +288,12 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
         )}
 
         <div className="border-t border-[#2A4534] pt-4 text-xs text-[#A3B8A9] space-y-1.5 leading-relaxed">
-          <p className="font-bold text-[#F7FAF7]">Riot 개발자 API 키 연결 및 100경기 누적 안내</p>
+          <p className="font-bold text-[#F7FAF7]">시즌 단위 자유랭크(3인+) 누적 수집 안내</p>
           <p>
-            1. Riot Developer Portal에서 발급받은 API 키를 GitHub Secrets 또는 <code className="font-mono text-[#84CC16]">.env</code>에{' '}
-            <code className="font-mono text-[#84CC16]">RIOT_API_KEY</code> 이름으로 저장하세요.
+            1. <strong className="text-[#F7FAF7]">2026 시즌 전체 / S1~S3</strong>를 선택하면 Riot Match-V5의 <code className="font-mono text-[#84CC16]">queue=440</code> + 기간 필터 + 페이지네이션으로 시즌 중 6인 중 3명 이상이 함께한 자유랭크를 전수 탐색합니다.
           </p>
           <p>
-            2. <strong className="text-[#F7FAF7]">최대 100판</strong>을 선택하면 Riot 속도 제한을 지키기 위해 한 번에 신규 최대 25경기씩 안전하게 분석·저장합니다. 미수집 경기가 남아 있다면 버튼을 한 번 더 눌러 100경기까지 누적할 수 있습니다.
+            2. Riot API 속도 제한을 지키기 위해 1회 실행당 신규 최대 25경기씩 안전하게 분석·저장합니다. 이미 저장된 경기는 자동 스킵되므로, 미수집 경기가 남아 있다면 버튼을 한 번 더 눌러 이어서 수집하세요.
           </p>
         </div>
       </section>

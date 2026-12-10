@@ -281,6 +281,7 @@ export interface AnalyzedMatch {
   matchId: string;
   queueId: number;
   queueLabel: string;
+  gameVersion?: string;
   gameCreation: number;
   gameDurationSec: number;
   win: boolean;

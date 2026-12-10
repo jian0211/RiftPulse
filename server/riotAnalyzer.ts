@@ -251,6 +251,8 @@ export async function syncTeamMatchesFromRiot(params: {
   roster: RosterMember[];
   matchCount?: number;
   batchLimit?: number;
+  startTimeSec?: number;
+  endTimeSec?: number;
   existingMatchIds?: Set<string>;
   apiKey: string;
 }): Promise<{
@@ -262,9 +264,11 @@ export async function syncTeamMatchesFromRiot(params: {
   rateLimitedPartial: boolean;
 }> {
   const host = getAllowedRegionHost(params.region);
-  const targetPool = Math.min(100, Math.max(5, params.matchCount || 20));
+  const targetPool = Math.min(300, Math.max(5, params.matchCount || 20));
   const batchLimit = Math.min(35, Math.max(5, params.batchLimit || Math.min(25, targetPool)));
   const existingIds = params.existingMatchIds || new Set<string>();
+  const hasTimeRange =
+    typeof params.startTimeSec === 'number' || typeof params.endTimeSec === 'number';
 
   const validRoster = params.roster.filter(
     (m) => m.gameName.trim() && m.tagLine.trim()
@@ -313,27 +317,49 @@ export async function syncTeamMatchesFromRiot(params: {
     );
   }
 
-  // 2. Fetch up to 100 Ranked Flex 5v5 (queue=440) match IDs per member to discover up to 100 shared 3+ squad matches
-  const idsPerMember = targetPool > 30 ? 100 : 60;
+  // 2. Fetch Ranked Flex 5v5 (queue=440) match IDs per member with season time range & pagination
+  const maxPagesPerMember = hasTimeRange || targetPool > 80 ? 4 : 1;
+  const pageSize = hasTimeRange || targetPool > 30 ? 100 : 60;
   const matchFrequency = new Map<string, number>();
+
   for (const member of resolvedMembers) {
-    const idsUrl = `https://${host}/lol/match/v5/matches/by-puuid/${encodeURIComponent(member.puuid!)}/ids?queue=440&start=0&count=${idsPerMember}`;
-    const memberMatchIds = await riotFetch<string[]>(idsUrl, params.apiKey).catch(
-      (err) => {
-        if (
-          err instanceof RiotApiError &&
-          (err.code === 'RIOT_KEY_INVALID' || err.code === 'RIOT_RATE_LIMIT')
-        ) {
-          throw err;
-        }
-        return [] as string[];
+    const uniqueForMember = new Set<string>();
+    for (let page = 0; page < maxPagesPerMember; page += 1) {
+      const startOffset = page * pageSize;
+      const query = new URLSearchParams({
+        queue: '440',
+        start: String(startOffset),
+        count: String(pageSize),
+      });
+      if (typeof params.startTimeSec === 'number') {
+        query.set('startTime', String(Math.floor(params.startTimeSec)));
       }
-    );
-    const uniqueForMember = new Set(memberMatchIds);
+      if (typeof params.endTimeSec === 'number') {
+        query.set('endTime', String(Math.floor(params.endTimeSec)));
+      }
+      const idsUrl = `https://${host}/lol/match/v5/matches/by-puuid/${encodeURIComponent(member.puuid!)}/ids?${query.toString()}`;
+      const memberMatchIds = await riotFetch<string[]>(idsUrl, params.apiKey).catch(
+        (err) => {
+          if (
+            err instanceof RiotApiError &&
+            (err.code === 'RIOT_KEY_INVALID' || err.code === 'RIOT_RATE_LIMIT')
+          ) {
+            throw err;
+          }
+          return [] as string[];
+        }
+      );
+      for (const mid of memberMatchIds) {
+        uniqueForMember.add(mid);
+      }
+      await sleep(75);
+      if (memberMatchIds.length < pageSize) {
+        break;
+      }
+    }
     for (const mid of uniqueForMember) {
       matchFrequency.set(mid, (matchFrequency.get(mid) || 0) + 1);
     }
-    await sleep(75);
   }
 
   const squadCandidateIds = Array.from(matchFrequency.entries())
@@ -2020,6 +2046,7 @@ function parseRiotMatchAndTimeline(
     matchId: detail.metadata.matchId,
     queueId,
     queueLabel: QUEUE_LABELS[queueId] || `큐 #${queueId}`,
+    gameVersion: typeof info.gameVersion === 'string' ? info.gameVersion : undefined,
     gameCreation: Number(info.gameCreation || Date.now()),
     gameDurationSec: durationSec,
     win,

@@ -483,7 +483,8 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
   const handleSyncRiot = async (
     roster?: RosterMember[],
     matchCount = 20,
-    batchLimit = 25
+    batchLimit = 25,
+    seasonId?: string
   ) => {
     setSyncing(true);
     setSyncError(null);
@@ -493,6 +494,7 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
         roster: roster || workspace.team.roster,
         matchCount,
         batchLimit,
+        seasonId,
       });
       setWorkspace({
         team: res.team,
