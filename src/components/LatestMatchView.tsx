@@ -10,10 +10,8 @@ import {
   Layers,
   Map as MapIcon,
   Plus,
-  Save,
   ShieldCheck,
   Swords,
-  Users,
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
 import { DeathHeatmap } from './DeathHeatmap';
@@ -61,19 +59,6 @@ interface LatestMatchViewProps {
 }
 
 export type MatchTab = 'draft' | 'flow' | 'roles' | 'stats';
-
-const OBJ_LABELS: Record<'VOID_GRUB' | 'DRAGON' | 'RIFT_HERALD' | 'BARON_NASHOR', string> = {
-  VOID_GRUB: '공허 유충',
-  DRAGON: '드래곤',
-  RIFT_HERALD: '협곡의 전령',
-  BARON_NASHOR: '바론 내셔',
-};
-
-function formatClock(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 function pillarStatusStyle(status: PillarStatus): {
   badge: string;
@@ -136,10 +121,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     }
   };
 
-  const [objFilter, setObjFilter] = useState<'all' | 'success' | 'fail'>('all');
   const [pinning, setPinning] = useState(false);
-  const [noteDraft, setNoteDraft] = useState('');
-  const [savingNote, setSavingNote] = useState(false);
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
@@ -153,10 +135,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   }, [sortedMatches, selectedMatchId]);
 
   const match = sortedMatches[selectedIndex] || null;
-
-  useEffect(() => {
-    setNoteDraft(match?.note || '');
-  }, [match?.matchId, match?.note]);
 
   const fourPillars = useMemo(
     () => (match ? evaluateMatchFourPillars(match) : null),
@@ -200,81 +178,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     return { ourComp, enemyComp };
   }, [match]);
 
-  const phaseBreakdown = useMemo(() => {
-    if (!match) return [];
-    const gt = match.goldTimeline || [];
-    const goldAt = (min: number) => {
-      const exact = gt.find((pt) => pt.minute === min);
-      if (exact) return exact.teamGoldDiff;
-      const before = [...gt].reverse().find((pt) => pt.minute <= min);
-      return before ? before.teamGoldDiff : 0;
-    };
-    const finalGold = gt.length > 0 ? gt[gt.length - 1].teamGoldDiff : match.goldDiff15 || 0;
-    const deaths = match.deathEvents || [];
-    const objs = match.objectiveWindows || [];
-
-    const earlyDeaths = deaths.filter((d) => d.timestampSec <= 840);
-    const midDeaths = deaths.filter((d) => d.timestampSec > 840 && d.timestampSec <= 1500);
-    const lateDeaths = deaths.filter((d) => d.timestampSec > 1500);
-
-    const earlyObjs = objs.filter((o) => o.timestampSec <= 840);
-    const midObjs = objs.filter((o) => o.timestampSec > 840 && o.timestampSec <= 1500);
-    const lateObjs = objs.filter((o) => o.timestampSec > 1500);
-
-    const gd14 = goldAt(14);
-    const gd25 = goldAt(25);
-
-    return [
-      {
-        phase: '초반 · 라인전',
-        window: '0 ~ 14분',
-        goldDelta: gd14,
-        deaths: earlyDeaths.length,
-        isolated: earlyDeaths.filter((d) => d.isIsolated).length,
-        objsTotal: earlyObjs.length,
-        objsSecured: earlyObjs.filter((o) => o.securedByUs).length,
-        summary:
-          gd14 >= 1000
-            ? '초반 라인전과 소규모 교전에서 확실한 주도권을 잡았습니다.'
-            : gd14 >= -500
-              ? '초반을 큰 손실 없이 비등하게 넘겼습니다.'
-              : '초반 데스 누적으로 14분 시점 골드 열세를 안고 중반에 진입했습니다.',
-      },
-      {
-        phase: '중반 · 오브젝트 교전',
-        window: '14 ~ 25분',
-        goldDelta: gd25 - gd14,
-        deaths: midDeaths.length,
-        isolated: midDeaths.filter((d) => d.isIsolated).length,
-        objsTotal: midObjs.length,
-        objsSecured: midObjs.filter((o) => o.securedByUs).length,
-        summary:
-          gd25 - gd14 >= 1500
-            ? '중반 오브젝트 싸움에서 격차를 크게 벌리며 주도권을 굳혔습니다.'
-            : gd25 - gd14 <= -1500
-              ? '중반 구간에서 급격히 골드가 뒤집혔습니다. 오브젝트 직전 데스와 합류 순서를 점검하세요.'
-              : '중반 교전이 팽팽하게 전개되었습니다.',
-      },
-      {
-        phase: '후반 · 바론 & 마무리',
-        window: '25분 ~ 종료',
-        goldDelta: finalGold - gd25,
-        deaths: lateDeaths.length,
-        isolated: lateDeaths.filter((d) => d.isIsolated).length,
-        objsTotal: lateObjs.length,
-        objsSecured: lateObjs.filter((o) => o.securedByUs).length,
-        summary:
-          match.gameDurationSec <= 1500
-            ? '25분 이전에 경기가 종료되었습니다.'
-            : finalGold - gd25 >= 1500
-              ? '후반 한타와 바론·포탑 마무리로 승부를 결정지었습니다.'
-              : finalGold - gd25 <= -1500
-                ? '후반 결정적 한타·고립 데스로 흐름을 내주었습니다.'
-                : '막판까지 치열한 공방 끝에 승부가 갈렸습니다.',
-      },
-    ];
-  }, [match]);
-
   if (!match || !fourPillars) {
     return (
       <div className="rp-card p-10 text-center space-y-4">
@@ -300,12 +203,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   const totalAssists = match.players.reduce((s, p) => s + p.assists, 0);
   const durationMin = Math.floor(match.gameDurationSec / 60);
   const durationSec = match.gameDurationSec % 60;
-
-  const filteredObjectives = (match.objectiveWindows || []).filter((o) => {
-    if (objFilter === 'success') return o.securedByUs;
-    if (objFilter === 'fail') return !o.securedByUs;
-    return true;
-  });
 
   const promisePinned = legacyReport
     ? actions.some(
@@ -518,155 +415,11 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
 
       {/* TAB 2: CHRONOLOGICAL MAP STORYTELLING & GAME FLOW */}
       {activeTab === 'flow' && (
-        <div className="space-y-5">
-          {/* Unified Full-Stage Pinned Map Storytelling + Floating Side HUDs + Synced Gold Chart */}
-          <MatchStorytellingStage
-            match={match}
-            ddragonVersion={ddragonVersion}
-            onMatchUpgraded={onMatchUpgraded}
-          />
-
-          {/* 3-Phase Chronological Breakdown */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {phaseBreakdown.map((ph, idx) => (
-              <div
-                key={ph.phase}
-                className="rp-card p-5 space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#121A14]">
-                    <span className="font-mono text-[#4D7C0F] mr-1.5">0{idx + 1}</span>
-                    {ph.phase}
-                  </span>
-                  <span className="text-[11px] font-mono text-[#5A665C]">{ph.window}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl p-2.5 font-mono tabular-nums">
-                  <div>
-                    <p className="text-[10px] text-[#5A665C]">골드 변화</p>
-                    <p
-                      className={`text-xs font-extrabold mt-0.5 ${
-                        ph.goldDelta >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
-                      }`}
-                    >
-                      {formatSigned(Math.round(ph.goldDelta / 100) / 10, 1)}k
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-[#5A665C]">팀 데스</p>
-                    <p className="text-xs font-extrabold text-[#121A14] mt-0.5">
-                      {ph.deaths}회
-                      {ph.isolated > 0 && (
-                        <span className="text-[10px] text-[#BE123C]"> (고립{ph.isolated})</span>
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-[#5A665C]">오브젝트</p>
-                    <p className="text-xs font-extrabold text-[#4D7C0F] mt-0.5">
-                      {ph.objsSecured}/{ph.objsTotal}
-                    </p>
-                  </div>
-                </div>
-                <p className="text-xs text-[#5A665C] leading-relaxed">{ph.summary}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* Objective Windows Timeline */}
-          <section className="rp-card overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E1E5DC] flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#121A14]">
-                주요 오브젝트 교전 타임라인 ({match.objectiveWindows.length}건)
-              </h3>
-              <div className="flex items-center gap-1 bg-[#F2F4F0] border border-[#E1E5DC] rounded-full p-1 text-xs">
-                {(
-                  [
-                    ['all', '전체'],
-                    ['success', '확보'],
-                    ['fail', '헌납'],
-                  ] as const
-                ).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setObjFilter(k)}
-                    className={`px-3 py-1 rounded-full cursor-pointer transition-all ${
-                      objFilter === k
-                        ? 'bg-[#132118] text-[#F7FAF7] font-bold'
-                        : 'text-[#5A665C] hover:text-[#121A14] font-medium'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredObjectives.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#5A665C]">
-                해당 조건의 오브젝트 기록이 없습니다.
-              </div>
-            ) : (
-              <div className="divide-y divide-[#E1E5DC]">
-                {filteredObjectives.map((ow, idx) => {
-                  const numDiff = (ow.allyNearCount || 0) - (ow.enemyNearCount || 0);
-                  return (
-                    <div
-                      key={`${ow.objectiveType}-${ow.timestampSec}-${idx}`}
-                      className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F7F8F5] transition-colors"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs font-bold text-[#121A14] w-12">
-                          {formatClock(ow.timestampSec)}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 text-[11px] font-bold rounded-full border ${
-                            ow.securedByUs
-                              ? 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]'
-                              : 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]'
-                          }`}
-                        >
-                          {ow.securedByUs ? '확보' : '헌납'}
-                        </span>
-                        <div>
-                          <p className="text-xs font-bold text-[#121A14]">
-                            {OBJ_LABELS[ow.objectiveType]}
-                          </p>
-                          <p className="text-[11px] text-[#5A665C]">
-                            {ow.outcomeLabel || (ow.securedByUs ? '오브젝트 확보 성공' : '오브젝트 내줌')}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[#5A665C]">
-                        <span className="inline-flex items-center gap-1">
-                          <Users className="w-3.5 h-3.5 text-[#8A978C]" />
-                          합류 아군 {ow.allyNearCount} vs 상대 {ow.enemyNearCount}{' '}
-                          <strong
-                            className={
-                              numDiff >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
-                            }
-                          >
-                            ({numDiff >= 0 ? '+' : ''}
-                            {numDiff})
-                          </strong>
-                        </span>
-                        <span className="text-[#C8D0BF]">|</span>
-                        <span>
-                          직전 킬교환 {ow.preKillsForUs}:{ow.preKillsForEnemy}
-                        </span>
-                        <span className="text-[#C8D0BF]">|</span>
-                        <span>
-                          직후 킬교환 {ow.afterKillsForUs}:{ow.afterKillsForEnemy}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
+        <MatchStorytellingStage
+          match={match}
+          ddragonVersion={ddragonVersion}
+          onMatchUpgraded={onMatchUpgraded}
+        />
       )}
 
       {/* TAB 3: 2-LAYER ROLE SCORECARDS */}
@@ -872,44 +625,6 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         </div>
       )}
 
-      {/* Team Match Reflection Note */}
-      {onSaveNote && match && (
-        <section className="rp-card p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-[#121A14]">
-                팀 경기 회고 메모
-              </h3>
-              <p className="text-xs text-[#5A665C]">
-                이 경기에서 팀원들과 나눈 피드백이나 다음 판 기억할 점을 간단히 기록해 두세요.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={savingNote}
-              onClick={async () => {
-                setSavingNote(true);
-                try {
-                  await onSaveNote(match.matchId, noteDraft);
-                } finally {
-                  setSavingNote(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full bg-[#132118] hover:bg-[#1B2F22] text-[#F7FAF7] cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              <Save className="w-3.5 h-3.5 text-[#84CC16]" />
-              <span>{savingNote ? '저장 중...' : '메모 저장'}</span>
-            </button>
-          </div>
-          <textarea
-            rows={2}
-            value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
-            placeholder="예: 바론 60초 전 전원 귀환 콜 잊지 않기 / 6분 유충 합류 매우 좋았음"
-            className="w-full px-3.5 py-2.5 text-xs bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-          />
-        </section>
-      )}
     </div>
   );
 };

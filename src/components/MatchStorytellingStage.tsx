@@ -752,8 +752,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         height: `${Math.max(240, beats.length * 44)}vh`,
       }}
     >
-      {/* Compact 3-Column Pinned Stage (Unobstructed Center Map + Left/Right HUD Rails) */}
-      <section className="lg:sticky lg:top-[74px] lg:h-[calc(100vh-114px)] lg:min-h-[520px] lg:max-h-[650px] rounded-[24px] overflow-hidden border border-[#243B2D] bg-[#09120D] shadow-2xl relative flex flex-col">
+      {/* Full-Height 3-Column Pinned Stage (Large Unobstructed Square Map + Left/Right HUD Rails) */}
+      <section className="lg:sticky lg:top-[74px] lg:h-[calc(100vh-90px)] lg:min-h-[600px] rounded-[24px] overflow-hidden border border-[#243B2D] bg-[#09120D] shadow-2xl relative flex flex-col">
         {/* TOP SLIM CONTROL BAR */}
         <header className="shrink-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[#1B2F22] bg-[#0D1A12]/95 backdrop-blur-md">
           {/* Left Title & Spotlight Zoom Pill */}
@@ -1106,7 +1106,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 </div>
               </div>
 
-              <div className="h-[88px] w-full">
+              <div className="h-[112px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={match.goldTimeline || []}
@@ -1163,9 +1163,12 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
             </div>
           </aside>
 
-          {/* CENTER PURE SQUARE MAP VIEWPORT (Zero UI overlays over the map) */}
-          <div className="order-first lg:order-none flex flex-col items-center justify-center min-h-[320px] lg:min-h-0">
-            <div className="relative w-full max-w-[440px] xl:max-w-[500px] aspect-square max-h-full mx-auto">
+          {/* CENTER PURE SQUARE MAP VIEWPORT (Fills maximum available square inside full-height stage) */}
+          <div
+            className="order-first lg:order-none flex items-center justify-center min-h-[340px] sm:min-h-[440px] aspect-square lg:aspect-auto lg:min-h-0 lg:min-w-0 lg:w-full lg:h-full"
+            style={{ containerType: 'size' }}
+          >
+            <div className="relative w-[min(100cqw,100cqh)] h-[min(100cqw,100cqh)]">
               <RiftCameraMap
                 stageMode
                 spotlightMode={isSpotlightZoom}
