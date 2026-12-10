@@ -87,6 +87,7 @@ interface RiftCameraMapProps {
   showWardsOverride?: boolean;
   showChampionsOverride?: boolean;
   tacticalDimOverride?: boolean;
+  spotlightMode?: boolean;
 }
 
 const FALLBACK_LOCAL_MAP = `${import.meta.env.BASE_URL}src/assets/images/summoners_rift_tactical_map_1796805249840.jpg`;
@@ -99,6 +100,21 @@ function toneHex(tone?: 'lime' | 'warn' | 'danger'): string {
   if (tone === 'danger') return '#FB7185';
   if (tone === 'warn') return '#FACC15';
   return '#84CC16';
+}
+
+export function getWardItemId(wardType?: string): string {
+  const t = (wardType || '').toUpperCase();
+  if (t.includes('CONTROL') || t.includes('VISION')) return '2055';
+  if (t.includes('BLUE')) return '3363';
+  return '3340';
+}
+
+function getWardLabel(wardType?: string): string {
+  const t = (wardType || '').toUpperCase();
+  if (t.includes('CONTROL') || t.includes('VISION')) return '제어 와드';
+  if (t.includes('BLUE')) return '망원형 개조 와드';
+  if (t.includes('SIGHT')) return '시야 와드';
+  return '투명 와드';
 }
 
 export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
@@ -124,6 +140,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
   showWardsOverride,
   showChampionsOverride,
   tacticalDimOverride,
+  spotlightMode = false,
 }) => {
   const [imgStage, setImgStage] = useState<'official' | 'local' | 'svg'>('official');
   const [tacticalDimState, setTacticalDim] = useState(true);
@@ -337,7 +354,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
         onPointerUp={handlePointerUp}
         className={
           stageMode
-            ? `relative aspect-square h-full max-w-full mx-auto overflow-visible select-none ${
+            ? `relative aspect-square w-full h-full mx-auto rounded-2xl overflow-hidden border border-[#243B2D] bg-[#0C1510] shadow-inner select-none ${
                 zoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : ''
               }`
             : `relative aspect-square w-full mx-auto rounded-2xl overflow-hidden border border-[#2A4534] bg-[#0C1510] select-none ${
@@ -606,7 +623,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
               );
             })}
 
-            {/* Layer 5.5: Actual 60s Ward Pins (Placed / Control / Cleared) */}
+            {/* Layer 5.5: Actual 60s Ward Pins with Official LoL Ward Images */}
             {showWards &&
               wardPins.map((wp, wIdx) => {
                 const { xPct, yPct } = projectRiftCoord(wp.x, wp.y);
@@ -619,15 +636,26 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                   : isAlly
                     ? '#84CC16'
                     : '#FB7185';
-                const rVision = (isControl ? 6.8 : 5.4) * invScale;
-                const pinSize = 1.65 * invScale;
+                const rVision = (isControl ? 7.0 : 5.6) * invScale;
+                const iconR = (isControl ? 2.25 : 1.95) * invScale;
+                const wardItemId = getWardItemId(wp.wardType);
+                const wardClipId = `rp-ward-clip-${wIdx}-${wp.timestampSec}`;
+                const wardImgHref = `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${wardItemId}.png`;
+                const wardTooltip = `${isAlly ? '아군' : '상대'} ${getWardLabel(wp.wardType)} · ${
+                  isCleared ? '제거' : '설치'
+                }${wp.actorName ? ` (${wp.actorName})` : ''}`;
 
                 return (
                   <g
                     key={`ward-${wp.timestampSec}-${wIdx}`}
-                    pointerEvents="none"
-                    opacity={isCleared ? 0.52 : 0.96}
+                    opacity={isCleared ? 0.62 : 0.98}
                   >
+                    <title>{wardTooltip}</title>
+                    <defs>
+                      <clipPath id={wardClipId}>
+                        <circle cx={xPct} cy={yPct} r={iconR} />
+                      </clipPath>
+                    </defs>
                     {/* Vision aura ring for active placed wards */}
                     {!isCleared && (
                       <circle
@@ -637,49 +665,52 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                         fill={color}
                         fillOpacity={isAlly ? 0.13 : 0.1}
                         stroke={color}
-                        strokeOpacity={isAlly ? 0.42 : 0.35}
+                        strokeOpacity={isAlly ? 0.44 : 0.36}
                         strokeWidth={0.28 * invScale}
                         strokeDasharray={
                           isControl ? undefined : `${1.0 * invScale} ${0.8 * invScale}`
                         }
+                        pointerEvents="none"
                       />
                     )}
-                    {/* Control ward diamond vs regular ward beacon */}
-                    {isControl ? (
-                      <polygon
-                        points={`${xPct},${yPct - pinSize * 1.15} ${xPct + pinSize},${yPct} ${xPct},${yPct + pinSize * 1.15} ${xPct - pinSize},${yPct}`}
-                        fill={color}
-                        stroke="#132118"
-                        strokeWidth={0.42 * invScale}
-                      />
-                    ) : (
-                      <circle
-                        cx={xPct}
-                        cy={yPct}
-                        r={pinSize * 0.85}
-                        fill={isCleared ? '#132118' : color}
-                        stroke={isCleared ? color : '#132118'}
-                        strokeWidth={0.45 * invScale}
-                      />
-                    )}
-                    {/* Cleared ward X mark */}
+                    {/* Outer team-colored bezel */}
+                    <circle
+                      cx={xPct}
+                      cy={yPct}
+                      r={iconR + 0.42 * invScale}
+                      fill="#0C1510"
+                      stroke={color}
+                      strokeWidth={(isControl ? 0.58 : 0.48) * invScale}
+                    />
+                    {/* Official Ward Item Icon */}
+                    <image
+                      href={wardImgHref}
+                      x={xPct - iconR}
+                      y={yPct - iconR}
+                      width={iconR * 2}
+                      height={iconR * 2}
+                      clipPath={`url(#${wardClipId})`}
+                      preserveAspectRatio="xMidYMid slice"
+                    />
+                    {/* Cleared ward X overlay */}
                     {isCleared && (
                       <g
-                        stroke={color}
-                        strokeWidth={0.45 * invScale}
+                        stroke="#FB7185"
+                        strokeWidth={0.55 * invScale}
                         strokeLinecap="round"
+                        pointerEvents="none"
                       >
                         <line
-                          x1={xPct - pinSize * 0.65}
-                          y1={yPct - pinSize * 0.65}
-                          x2={xPct + pinSize * 0.65}
-                          y2={yPct + pinSize * 0.65}
+                          x1={xPct - iconR * 0.72}
+                          y1={yPct - iconR * 0.72}
+                          x2={xPct + iconR * 0.72}
+                          y2={yPct + iconR * 0.72}
                         />
                         <line
-                          x1={xPct + pinSize * 0.65}
-                          y1={yPct - pinSize * 0.65}
-                          x2={xPct - pinSize * 0.65}
-                          y2={yPct + pinSize * 0.65}
+                          x1={xPct + iconR * 0.72}
+                          y1={yPct - iconR * 0.72}
+                          x2={xPct - iconR * 0.72}
+                          y2={yPct + iconR * 0.72}
                         />
                       </g>
                     )}
@@ -687,22 +718,60 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                 );
               })}
 
-            {/* Layer 6: Active Focus Target Reticle */}
+            {/* Layer 6: Active Focus Target Reticle (Enhanced Magnifier Ring in Spotlight Mode) */}
             {focusProjected && (
               <g pointerEvents="none">
+                {spotlightMode && (
+                  <circle
+                    cx={focusProjected.xPct}
+                    cy={focusProjected.yPct}
+                    r={10.8 * invScale}
+                    fill={toneHex(focusTarget?.tone)}
+                    fillOpacity="0.08"
+                    stroke={toneHex(focusTarget?.tone)}
+                    strokeOpacity="0.45"
+                    strokeWidth={0.35 * invScale}
+                    className="rp-pulse-ring"
+                  />
+                )}
                 <circle
                   cx={focusProjected.xPct}
                   cy={focusProjected.yPct}
-                  r={6.8 * invScale}
+                  r={(spotlightMode ? 7.6 : 6.8) * invScale}
                   fill="none"
                   stroke={toneHex(focusTarget?.tone)}
-                  strokeWidth={0.55 * invScale}
+                  strokeWidth={(spotlightMode ? 0.65 : 0.55) * invScale}
                   strokeDasharray={`${1.8 * invScale} ${1.2 * invScale}`}
                 />
               </g>
             )}
 
-            {/* Layer 6.5: Real 10-Champion Position Snapshot Icons */}
+            {/* Layer 6.2: Tactical Proximity Tethers from Focal Event to Nearby Allies */}
+            {showChampions &&
+              focusProjected &&
+              focusTarget &&
+              (spotlightMode || zoom >= 1.85) &&
+              championSnapshots
+                .filter((s) => s.isAlly && Math.hypot(s.x - focusTarget.x, s.y - focusTarget.y) <= 4600)
+                .map((snap, tIdx) => {
+                  const { xPct, yPct } = projectRiftCoord(snap.x, snap.y);
+                  return (
+                    <line
+                      key={`tether-${snap.role}-${tIdx}`}
+                      x1={focusProjected.xPct}
+                      y1={focusProjected.yPct}
+                      x2={xPct}
+                      y2={yPct}
+                      stroke="#84CC16"
+                      strokeOpacity="0.34"
+                      strokeWidth={0.32 * invScale}
+                      strokeDasharray={`${1.1 * invScale} ${0.9 * invScale}`}
+                      pointerEvents="none"
+                    />
+                  );
+                })}
+
+            {/* Layer 6.5: Real 10-Champion Position Snapshot Icons (All Allies & Enemies) */}
             {showChampions &&
               championSnapshots.length > 0 &&
               [...championSnapshots]
@@ -716,7 +785,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                   const isHighlighted =
                     Boolean(highlightChampionName) &&
                     snap.championName === highlightChampionName;
-                  const r = (isHighlighted ? 3.45 : 2.75) * invScale;
+                  const r = (isHighlighted ? 3.55 : snap.isAlly ? 3.0 : 2.65) * invScale;
                   const ringColor = isHighlighted
                     ? '#FACC15'
                     : snap.isAlly
@@ -727,9 +796,22 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                   const imgHref = champId
                     ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${champId}.png`
                     : '';
+                  const shortLabel =
+                    snap.displayName.length > 6
+                      ? `${snap.displayName.slice(0, 5)}…`
+                      : snap.displayName;
+                  const showNameplate = snap.isAlly && zoom >= 1.75;
+                  const tooltipText = `[${snap.isAlly ? '아군' : '상대'}] ${snap.displayName} (${
+                    snap.championName
+                  })${snap.level ? ` · Lv.${snap.level}` : ''}${
+                    typeof snap.currentGold === 'number'
+                      ? ` · 미사용 ${snap.currentGold.toLocaleString()}G`
+                      : ''
+                  }`;
 
                   return (
-                    <g key={`snap-${snap.isAlly ? 'a' : 'e'}-${snap.role}-${sIdx}`} pointerEvents="none">
+                    <g key={`snap-${snap.isAlly ? 'a' : 'e'}-${snap.role}-${sIdx}`}>
+                      <title>{tooltipText}</title>
                       <defs>
                         <clipPath id={clipId}>
                           <circle cx={xPct} cy={yPct} r={r} />
@@ -743,6 +825,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                           fill="#FB7185"
                           fillOpacity="0.28"
                           className="rp-pulse-ring"
+                          pointerEvents="none"
                         />
                       )}
                       <circle
@@ -751,7 +834,7 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                         r={r + 0.55 * invScale}
                         fill="#0C1510"
                         stroke={ringColor}
-                        strokeWidth={(isHighlighted ? 0.85 : 0.62) * invScale}
+                        strokeWidth={(isHighlighted ? 0.88 : snap.isAlly ? 0.72 : 0.58) * invScale}
                       />
                       {imgHref ? (
                         <image
@@ -774,6 +857,32 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                         >
                           {snap.championName.slice(0, 2)}
                         </text>
+                      )}
+                      {/* Compact Ally Nameplate Pill when Zoomed In */}
+                      {showNameplate && (
+                        <g pointerEvents="none">
+                          <rect
+                            x={xPct - 5.2 * invScale}
+                            y={yPct + r + 0.7 * invScale}
+                            width={10.4 * invScale}
+                            height={2.5 * invScale}
+                            rx={1.1 * invScale}
+                            fill="#09120D"
+                            fillOpacity="0.86"
+                            stroke={isHighlighted ? '#FACC15' : '#2A4534'}
+                            strokeWidth={0.22 * invScale}
+                          />
+                          <text
+                            x={xPct}
+                            y={yPct + r + 2.45 * invScale}
+                            textAnchor="middle"
+                            fontSize={1.65 * invScale}
+                            fontWeight="700"
+                            fill={isHighlighted ? '#FEF08A' : '#ECFCCB'}
+                          >
+                            {shortLabel}
+                          </text>
+                        </g>
                       )}
                     </g>
                   );

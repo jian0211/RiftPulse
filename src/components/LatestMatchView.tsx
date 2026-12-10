@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_DDRAGON_VERSION } from '../lib/constants';
 import {
   Activity,
@@ -116,10 +116,25 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   onGoToSync,
 }) => {
   const [activeTab, setActiveTab] = useState<MatchTab>(initialTab);
+  const tabAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  const handleTabChange = (tabId: MatchTab) => {
+    setActiveTab(tabId);
+    if (tabAnchorRef.current) {
+      const top = tabAnchorRef.current.getBoundingClientRect().top;
+      const mobileOffset = window.innerWidth < 1024 ? 56 : 0;
+      if (top < mobileOffset) {
+        window.scrollTo({
+          top: window.scrollY + top - mobileOffset,
+          behavior: 'smooth',
+        });
+      }
+    }
+  };
 
   const [objFilter, setObjFilter] = useState<'all' | 'success' | 'fail'>('all');
   const [pinning, setPinning] = useState(false);
@@ -465,32 +480,35 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         </div>
       </section>
 
-      {/* 4-STEP ANALYSIS TAB NAVIGATION */}
-      <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E1E5DC] rounded-full p-1.5 shadow-xs">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
-                active
-                  ? 'bg-[#132118] text-[#F7FAF7] shadow-sm'
-                  : 'text-[#5A665C] hover:text-[#121A14] hover:bg-[#F7F8F5]'
-              }`}
-            >
-              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#84CC16]' : ''}`} />
-              <span>
-                <span className={`font-mono mr-1 ${active ? 'text-[#84CC16]' : 'text-[#8A978C]'}`}>
-                  {tab.step}
+      {/* 4-STEP ANALYSIS TAB NAVIGATION (Sticky with subtle breathing room) */}
+      <div ref={tabAnchorRef} className="!mt-2 h-0" aria-hidden="true" />
+      <div className="!mt-0 sticky top-14 lg:top-0 z-30 -mx-2 px-2 pt-3 pb-2 bg-[#F2F4F0]/90 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-[#E1E5DC] rounded-3xl sm:rounded-full p-1.5 shadow-sm">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabChange(tab.id)}
+                className={`flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#132118] text-[#F7FAF7] shadow-sm'
+                    : 'text-[#5A665C] hover:text-[#121A14] hover:bg-[#F7F8F5]'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#84CC16]' : ''}`} />
+                <span>
+                  <span className={`font-mono mr-1 ${active ? 'text-[#84CC16]' : 'text-[#8A978C]'}`}>
+                    {tab.step}
+                  </span>
+                  {tab.label}
                 </span>
-                {tab.label}
-              </span>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* TAB 1: DRAFT & COMP */}

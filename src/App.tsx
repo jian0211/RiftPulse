@@ -810,7 +810,7 @@ export default function App() {
         </header>
 
         {/* Active View Viewport */}
-        <main className="flex-1 p-4 sm:p-7 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-5 lg:px-5 lg:py-5 xl:px-6 max-w-[1680px] w-full">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#121A14]">

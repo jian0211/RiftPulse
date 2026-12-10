@@ -26,6 +26,7 @@ import {
   Sparkles,
   Swords,
   Users,
+  ZoomIn,
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
 import {
@@ -43,6 +44,7 @@ import {
   MapWardPin,
   MissedOpportunityEvent,
   ObjectiveVisionWindow,
+  Role,
   ROLE_LABELS,
 } from '../types/analytics';
 
@@ -78,6 +80,9 @@ export interface RichStoryBeat {
   x: number;
   y: number;
   zoom: number;
+  isSpotlight: boolean;
+  spotlightReason?: string;
+  hasEstimatedPositions?: boolean;
   objective?: ObjectiveVisionWindow;
   death?: DeathEvent;
   wardPins: MapWardPin[];
@@ -87,30 +92,148 @@ export interface RichStoryBeat {
   isNearThrowPoint?: boolean;
 }
 
+const DEFAULT_ROLE_COORDS: Record<Role, { x: number; y: number }> = {
+  TOP: { x: 2600, y: 12100 },
+  JUG: { x: 5200, y: 7400 },
+  MID: { x: 7400, y: 7400 },
+  ADC: { x: 12000, y: 2700 },
+  SUP: { x: 11200, y: 3400 },
+};
+
+function estimateZoneCoord(zoneHint: string, role: Role): { x: number; y: number } {
+  if (zoneHint.includes('탑')) return { x: 2600, y: 12200 };
+  if (zoneHint.includes('바텀')) return { x: 12100, y: 2600 };
+  if (zoneHint.includes('미드')) return { x: 7450, y: 7450 };
+  if (zoneHint.includes('바론') || zoneHint.includes('전령') || zoneHint.includes('유충')) {
+    return { x: 5050, y: 10350 };
+  }
+  if (zoneHint.includes('드래곤')) return { x: 9850, y: 4450 };
+  if (zoneHint.includes('정글')) return { x: 4800, y: 6200 };
+  if (zoneHint.includes('본진') || zoneHint.includes('기지')) return { x: 1800, y: 1800 };
+  return DEFAULT_ROLE_COORDS[role];
+}
+
+function clampRift(v: number): number {
+  return Math.max(450, Math.min(14450, Math.round(v)));
+}
+
 function buildFallbackSnapshots(
   match: AnalyzedMatch,
-  beat: { kind: 'objective' | 'death'; x: number; y: number; death?: DeathEvent }
+  beat: {
+    kind: 'objective' | 'death';
+    x: number;
+    y: number;
+    death?: DeathEvent;
+    objective?: ObjectiveVisionWindow;
+  }
 ): MapChampionSnapshot[] {
-  if (beat.kind === 'death' && beat.death) {
-    const snaps: MapChampionSnapshot[] = [
-      {
-        role: beat.death.victimRole,
-        championName: beat.death.championName,
-        displayName: beat.death.victimName,
+  const snaps: MapChampionSnapshot[] = [];
+
+  if (beat.kind === 'objective' && beat.objective) {
+    const nearNames = beat.objective.playerDetails?.allyNearNames || [];
+    const farNotes = beat.objective.playerDetails?.allyFarNotes || [];
+    let nearSlot = 0;
+
+    match.players.forEach((p, idx) => {
+      const farNote = farNotes.find(
+        (n) => n.includes(p.displayName) || n.includes(p.championName)
+      );
+      const isNear =
+        !farNote &&
+        (nearNames.some((n) => n.includes(p.displayName) || n.includes(p.championName)) ||
+          nearNames.length === 0);
+
+      let px: number;
+      let py: number;
+      if (isNear) {
+        const angle = (nearSlot / Math.max(1, match.players.length)) * Math.PI * 2 + 0.5;
+        const radius = 950 + (nearSlot % 2) * 520;
+        px = clampRift(beat.x + Math.cos(angle) * radius);
+        py = clampRift(beat.y + Math.sin(angle) * radius);
+        nearSlot += 1;
+      } else {
+        const est = estimateZoneCoord(farNote || '', p.role);
+        px = clampRift(est.x + ((idx % 3) - 1) * 320);
+        py = clampRift(est.y + ((idx % 2) - 0.5) * 320);
+      }
+
+      snaps.push({
+        role: p.role,
+        championName: p.championName,
+        displayName: p.displayName,
         isAlly: true,
-        x: beat.death.x,
-        y: beat.death.y,
-        currentGold: beat.death.unspentGoldAtDeath,
-      },
-    ];
-    if (beat.death.killerChampion) {
+        x: px,
+        y: py,
+      });
+    });
+
+    const enemyNearCount = Math.min(
+      (match.enemies || []).length,
+      Math.max(1, beat.objective.enemyNearCount ?? 2)
+    );
+    (match.enemies || []).slice(0, enemyNearCount).forEach((e, idx) => {
+      const angle = (idx / Math.max(1, enemyNearCount)) * Math.PI * 1.4 - 0.8;
+      const radius = 1150 + (idx % 2) * 420;
+      snaps.push({
+        role: e.role,
+        championName: e.championName,
+        displayName: e.championName,
+        isAlly: false,
+        x: clampRift(beat.x + Math.cos(angle) * radius),
+        y: clampRift(beat.y + Math.sin(angle) * radius),
+      });
+    });
+
+    return snaps;
+  }
+
+  if (beat.kind === 'death' && beat.death) {
+    const victim = beat.death;
+    snaps.push({
+      role: victim.victimRole,
+      championName: victim.championName,
+      displayName: victim.victimName,
+      isAlly: true,
+      x: victim.x,
+      y: victim.y,
+      currentGold: victim.unspentGoldAtDeath,
+    });
+
+    // Place remaining 4 allies so the full team picture is visible even without re-synced timeline frames
+    let allyOffset = 0;
+    match.players.forEach((p) => {
+      if (p.role === victim.victimRole && p.championName === victim.championName) return;
+      let px: number;
+      let py: number;
+      if (victim.isIsolated) {
+        const base = DEFAULT_ROLE_COORDS[p.role];
+        px = clampRift(base.x);
+        py = clampRift(base.y);
+      } else {
+        const angle = (allyOffset / 4) * Math.PI * 2 + 0.9;
+        const radius = allyOffset < 2 ? 1850 : 4800;
+        px = clampRift(victim.x + Math.cos(angle) * radius);
+        py = clampRift(victim.y + Math.sin(angle) * radius);
+      }
+      allyOffset += 1;
+      snaps.push({
+        role: p.role,
+        championName: p.championName,
+        displayName: p.displayName,
+        isAlly: true,
+        x: px,
+        y: py,
+      });
+    });
+
+    if (victim.killerChampion) {
       snaps.push({
         role: 'MID',
-        championName: beat.death.killerChampion,
-        displayName: beat.death.killerChampion,
+        championName: victim.killerChampion,
+        displayName: victim.killerChampion,
         isAlly: false,
-        x: Math.min(14600, beat.death.x + 520),
-        y: Math.min(14600, beat.death.y + 380),
+        x: clampRift(victim.x + 520),
+        y: clampRift(victim.y + 380),
       });
     }
     return snaps;
@@ -125,7 +248,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [overviewZoom, setOverviewZoom] = useState(false);
+  const [zoomMode, setZoomMode] = useState<'auto' | 'overview' | 'detail'>('auto');
   const [upgrading, setUpgrading] = useState(false);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
 
@@ -139,11 +262,24 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const isProgrammaticScrollRef = useRef(false);
 
-  // Build up to 8 rich chronological beats with full situational telemetry
+  // Build up to 8 rich chronological beats with full situational telemetry + spotlight zoom detection
   const beats: RichStoryBeat[] = useMemo(() => {
     const raw: RichStoryBeat[] = [];
     const missedList = match.missedOpportunities || [];
     const throwMin = match.throwPoint?.minute ?? null;
+    const goldTl = match.goldTimeline || [];
+
+    const goldSwingAt = (minute: number) => {
+      if (goldTl.length === 0) return 0;
+      const atMin = (m: number) => {
+        const found =
+          goldTl.find((p) => p.minute === m) ||
+          [...goldTl].reverse().find((p) => p.minute <= m) ||
+          goldTl[0];
+        return found?.teamGoldDiff ?? 0;
+      };
+      return atMin(minute) - atMin(Math.max(0, minute - 2));
+    };
 
     const findNearMissed = (tsSec: number) =>
       missedList.find((m) => Math.abs(m.timestampSec - tsSec) <= 55) || null;
@@ -151,6 +287,32 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     (match.objectiveWindows || []).forEach((ow, idx) => {
       const coord = OBJECTIVE_COORDS[ow.objectiveType];
       const minute = Math.max(0, Math.round(ow.timestampSec / 60));
+      const relatedMissed = findNearMissed(ow.timestampSec);
+      const isNearThrowPoint = throwMin !== null && Math.abs(throwMin - minute) <= 1;
+      const swing = Math.abs(goldSwingAt(minute));
+      const isBaron = ow.objectiveType === 'BARON_NASHOR';
+      const isHeavyFight =
+        (ow.preKillsForUs ?? 0) +
+          (ow.preKillsForEnemy ?? 0) +
+          (ow.afterKillsForUs ?? 0) +
+          (ow.afterKillsForEnemy ?? 0) >=
+        2;
+      const isSpotlight = Boolean(
+        isBaron || isNearThrowPoint || relatedMissed || swing >= 1200 || isHeavyFight
+      );
+      const spotlightReason = isNearThrowPoint
+        ? '흐름 반전 승부처'
+        : isBaron
+          ? '바론 핵심 교전'
+          : relatedMissed
+            ? '코칭 핵심 구간'
+            : swing >= 1200
+              ? '대규모 골드 스윙'
+              : isHeavyFight
+                ? '주요 한타 교전'
+                : undefined;
+
+      const hasRealSnaps = Boolean(ow.championSnapshots && ow.championSnapshots.length > 0);
       raw.push({
         id: `obj-${ow.objectiveType}-${ow.timestampSec}-${idx}`,
         kind: 'objective',
@@ -165,13 +327,23 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         tone: ow.securedByUs ? 'lime' : 'danger',
         x: coord.x,
         y: coord.y,
-        zoom: 2.1,
+        zoom: isSpotlight ? 2.55 : 1.65,
+        isSpotlight,
+        spotlightReason,
+        hasEstimatedPositions: !hasRealSnaps,
         objective: ow,
         wardPins: ow.wardPins || [],
-        championSnapshots: ow.championSnapshots || [],
+        championSnapshots: hasRealSnaps
+          ? ow.championSnapshots!
+          : buildFallbackSnapshots(match, {
+              kind: 'objective',
+              x: coord.x,
+              y: coord.y,
+              objective: ow,
+            }),
         highlightChampionName: null,
-        relatedMissed: findNearMissed(ow.timestampSec),
-        isNearThrowPoint: throwMin !== null && Math.abs(throwMin - minute) <= 1,
+        relatedMissed,
+        isNearThrowPoint,
       });
     });
 
@@ -183,6 +355,21 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
       const tooClose = raw.some((b) => Math.abs(b.timestampSec - d.timestampSec) < 25);
       if (tooClose && raw.length >= 6) return;
       const minute = Math.max(0, Math.round(d.timestampSec / 60));
+      const relatedMissed = findNearMissed(d.timestampSec);
+      const isNearThrowPoint = throwMin !== null && Math.abs(throwMin - minute) <= 1;
+      const isSpotlight = Boolean(
+        d.nearObjective || isNearThrowPoint || (d.unspentGoldAtDeath || 0) >= 1200 || relatedMissed
+      );
+      const spotlightReason = d.nearObjective
+        ? '오브젝트 직전 픽'
+        : isNearThrowPoint
+          ? '흐름 반전 데스'
+          : (d.unspentGoldAtDeath || 0) >= 1200
+            ? '미귀환 고립 손실'
+            : relatedMissed
+              ? '코칭 핵심 구간'
+              : undefined;
+      const hasRealSnaps = Boolean(d.championSnapshots && d.championSnapshots.length > 0);
       raw.push({
         id: `death-${d.id}`,
         kind: 'death',
@@ -199,22 +386,26 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         tone: d.nearObjective ? 'danger' : 'warn',
         x: d.x,
         y: d.y,
-        zoom: 2.25,
+        zoom: isSpotlight ? 2.65 : 1.75,
+        isSpotlight,
+        spotlightReason,
+        hasEstimatedPositions: !hasRealSnaps,
         death: d,
         wardPins: d.wardPins || [],
-        championSnapshots:
-          d.championSnapshots && d.championSnapshots.length > 0
-            ? d.championSnapshots
-            : buildFallbackSnapshots(match, { kind: 'death', x: d.x, y: d.y, death: d }),
+        championSnapshots: hasRealSnaps
+          ? d.championSnapshots!
+          : buildFallbackSnapshots(match, { kind: 'death', x: d.x, y: d.y, death: d }),
         highlightChampionName: d.championName,
-        relatedMissed: findNearMissed(d.timestampSec),
-        isNearThrowPoint: throwMin !== null && Math.abs(throwMin - minute) <= 1,
+        relatedMissed,
+        isNearThrowPoint,
       });
     });
 
     if (raw.length === 0 && (match.deathEvents || []).length > 0) {
-      (match.deathEvents || []).slice(0, 5).forEach((d) => {
+      (match.deathEvents || []).slice(0, 5).forEach((d, idx) => {
         const minute = Math.max(0, Math.round(d.timestampSec / 60));
+        const hasRealSnaps = Boolean(d.championSnapshots && d.championSnapshots.length > 0);
+        const isSpotlight = idx === 0 || (d.unspentGoldAtDeath || 0) >= 1200;
         raw.push({
           id: `death-${d.id}`,
           kind: 'death',
@@ -227,13 +418,15 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
           tone: d.deathQuality === 'value' ? 'lime' : 'warn',
           x: d.x,
           y: d.y,
-          zoom: 2.1,
+          zoom: isSpotlight ? 2.5 : 1.65,
+          isSpotlight,
+          spotlightReason: isSpotlight ? '주요 교전 확대' : undefined,
+          hasEstimatedPositions: !hasRealSnaps,
           death: d,
           wardPins: d.wardPins || [],
-          championSnapshots:
-            d.championSnapshots && d.championSnapshots.length > 0
-              ? d.championSnapshots
-              : buildFallbackSnapshots(match, { kind: 'death', x: d.x, y: d.y, death: d }),
+          championSnapshots: hasRealSnaps
+            ? d.championSnapshots!
+            : buildFallbackSnapshots(match, { kind: 'death', x: d.x, y: d.y, death: d }),
           highlightChampionName: d.championName,
           relatedMissed: findNearMissed(d.timestampSec),
           isNearThrowPoint: throwMin !== null && Math.abs(throwMin - minute) <= 1,
@@ -248,7 +441,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   useEffect(() => {
     setActiveIdx(0);
     setPlaying(false);
-    setOverviewZoom(false);
+    setZoomMode('auto');
     setUpgradeError(null);
   }, [match.matchId]);
 
@@ -264,6 +457,9 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   );
 
   // Desktop section-level scroll pinning: scroll progress through outer track drives activeIdx
+  // Offset accounts for the sticky 4-tab bar above the pinned stage (lg:top-[74px])
+  const STICKY_STAGE_TOP = 74;
+
   useEffect(() => {
     if (beats.length <= 1) return;
     const onScroll = () => {
@@ -272,9 +468,9 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
       const track = trackRef.current;
       if (!track) return;
       const rect = track.getBoundingClientRect();
-      const scrollableDistance = rect.height - window.innerHeight;
+      const scrollableDistance = rect.height - (window.innerHeight - STICKY_STAGE_TOP);
       if (scrollableDistance <= 40) return;
-      const scrolled = -rect.top;
+      const scrolled = STICKY_STAGE_TOP - rect.top;
       if (scrolled < -100 || scrolled > scrollableDistance + 100) return;
       const progress = Math.max(0, Math.min(0.9999, scrolled / scrollableDistance));
       const idx = Math.min(beats.length - 1, Math.floor(progress * beats.length));
@@ -290,16 +486,18 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     (idx: number) => {
       const clamped = Math.max(0, Math.min(beats.length - 1, idx));
       setPlaying(false);
-      setOverviewZoom(false);
+      setZoomMode('auto');
       setActiveIdx(clamped);
 
       if (window.innerWidth >= 1024 && trackRef.current && beats.length > 1) {
         const rect = trackRef.current.getBoundingClientRect();
         const trackTopAbs = window.scrollY + rect.top;
-        const scrollableDistance = rect.height - window.innerHeight;
+        const scrollableDistance = rect.height - (window.innerHeight - STICKY_STAGE_TOP);
         if (scrollableDistance > 40) {
           const targetY =
-            trackTopAbs + ((clamped + 0.35) / beats.length) * scrollableDistance;
+            trackTopAbs -
+            STICKY_STAGE_TOP +
+            ((clamped + 0.35) / beats.length) * scrollableDistance;
           isProgrammaticScrollRef.current = true;
           window.scrollTo({ top: targetY, behavior: 'smooth' });
           window.setTimeout(() => {
@@ -334,7 +532,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   useEffect(() => {
     if (!playing || beats.length <= 1) return;
     const timer = window.setInterval(() => {
-      setOverviewZoom(false);
+      setZoomMode('auto');
       setActiveIdx((prev) => {
         const next = prev + 1;
         if (next >= beats.length) {
@@ -380,19 +578,30 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     [beats]
   );
 
+  const effectiveZoom = useMemo(() => {
+    if (!activeBeat) return 1;
+    if (zoomMode === 'overview') return 1;
+    if (zoomMode === 'detail') return 2.7;
+    return activeBeat.zoom;
+  }, [activeBeat, zoomMode]);
+
+  const isSpotlightZoom = Boolean(
+    activeBeat && (zoomMode === 'detail' || (zoomMode === 'auto' && activeBeat.isSpotlight))
+  );
+
   const focusTarget: RiftFocusTarget | null = useMemo(() => {
     if (!activeBeat) return null;
     return {
       x: activeBeat.x,
       y: activeBeat.y,
-      zoom: overviewZoom ? 1 : activeBeat.zoom,
+      zoom: effectiveZoom,
       clock: activeBeat.clock,
       title: activeBeat.title,
       subtitle: activeBeat.subtitle,
       badge: activeBeat.badge,
       tone: activeBeat.tone,
     };
-  }, [activeBeat, overviewZoom]);
+  }, [activeBeat, effectiveZoom]);
 
   // Gold diff at current beat minute + 2-min swing
   const goldStats = useMemo(() => {
@@ -410,57 +619,102 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     return { current, swing: current - prev, minute: activeBeat.minute };
   }, [match.goldTimeline, activeBeat]);
 
-  // Involved champions strip for Right Panel ("Members" area)
-  const involvedChampions = useMemo(() => {
-    if (!activeBeat) return { allies: [] as { championName: string; label: string }[], enemies: [] as { championName: string; label: string }[] };
-    const allies: { championName: string; label: string }[] = [];
-    const enemies: { championName: string; label: string }[] = [];
+  // Full 5-ally situational presence (near vs far) + nearby enemies for Right Panel
+  const teamPresence = useMemo(() => {
+    if (!activeBeat) {
+      return {
+        allies: [] as {
+          championName: string;
+          label: string;
+          role: Role;
+          isNear: boolean;
+          distance: number | null;
+          currentGold?: number;
+        }[],
+        enemies: [] as { championName: string; label: string; isNear: boolean }[],
+        nearAllyCount: 0,
+      };
+    }
 
-    if (activeBeat.championSnapshots.length > 0) {
-      // Pick champions within 4800 units of the focal point first
-      const near = activeBeat.championSnapshots
-        .map((s) => ({
-          s,
-          d: Math.hypot(s.x - activeBeat.x, s.y - activeBeat.y),
-        }))
-        .sort((a, b) => a.d - b.d);
+    const allySnaps = activeBeat.championSnapshots.filter((s) => s.isAlly);
+    const enemySnaps = activeBeat.championSnapshots.filter((s) => !s.isAlly);
 
-      near.forEach(({ s, d }) => {
-        if (d > 5000 && s.championName !== activeBeat.highlightChampionName) return;
-        const item = { championName: s.championName, label: s.displayName };
-        if (s.isAlly) allies.push(item);
-        else enemies.push(item);
+    const allies = match.players.map((p) => {
+      const snap = allySnaps.find(
+        (s) => s.role === p.role || s.championName === p.championName
+      );
+      const distance = snap ? Math.round(Math.hypot(snap.x - activeBeat.x, snap.y - activeBeat.y)) : null;
+      const isNear =
+        distance !== null
+          ? distance <= 4800 || p.championName === activeBeat.highlightChampionName
+          : false;
+      return {
+        championName: p.championName,
+        label: p.displayName,
+        role: p.role,
+        isNear,
+        distance,
+        currentGold: snap?.currentGold,
+      };
+    });
+
+    // Sort near allies first, then by closest distance
+    allies.sort((a, b) => {
+      if (a.isNear !== b.isNear) return a.isNear ? -1 : 1;
+      return (a.distance ?? 99999) - (b.distance ?? 99999);
+    });
+
+    const enemies = enemySnaps
+      .map((s) => ({
+        championName: s.championName,
+        label: s.displayName,
+        dist: Math.hypot(s.x - activeBeat.x, s.y - activeBeat.y),
+      }))
+      .sort((a, b) => a.dist - b.dist)
+      .filter((e, idx) => e.dist <= 5200 || idx < 2)
+      .slice(0, 5)
+      .map((e) => ({
+        championName: e.championName,
+        label: e.label,
+        isNear: e.dist <= 4800,
+      }));
+
+    if (enemies.length === 0 && activeBeat.death?.killerChampion) {
+      enemies.push({
+        championName: activeBeat.death.killerChampion,
+        label: `킬러 ${activeBeat.death.killerChampion}`,
+        isNear: true,
       });
     }
 
-    // Fallback using objective playerDetails or death victim/killer
-    if (allies.length === 0 && activeBeat.death) {
-      allies.push({
-        championName: activeBeat.death.championName,
-        label: activeBeat.death.victimName,
-      });
-      if (activeBeat.death.killerChampion) {
-        enemies.push({
-          championName: activeBeat.death.killerChampion,
-          label: `킬러 ${activeBeat.death.killerChampion}`,
-        });
-      }
-    } else if (allies.length === 0 && activeBeat.objective?.playerDetails) {
-      const nearNames = activeBeat.objective.playerDetails.allyNearNames || [];
-      match.players.forEach((p) => {
-        if (nearNames.some((n) => n.includes(p.displayName) || n.includes(p.championName))) {
-          allies.push({ championName: p.championName, label: p.displayName });
-        }
-      });
-      if (allies.length === 0) {
-        match.players.slice(0, 5).forEach((p) => {
-          allies.push({ championName: p.championName, label: p.displayName });
-        });
-      }
-    }
-
-    return { allies: allies.slice(0, 5), enemies: enemies.slice(0, 5) };
+    return {
+      allies,
+      enemies,
+      nearAllyCount: allies.filter((a) => a.isNear).length,
+    };
   }, [activeBeat, match.players]);
+
+  const wardBreakdown = useMemo(() => {
+    const pins = activeBeat?.wardPins || [];
+    let allyStealth = 0;
+    let allyControl = 0;
+    let enemyPlaced = 0;
+    let cleared = 0;
+    pins.forEach((wp) => {
+      if (wp.action === 'cleared') {
+        cleared += 1;
+        return;
+      }
+      const isCtrl = wp.wardType === 'CONTROL_WARD' || wp.wardType === 'VISION_WARD';
+      if (wp.team === 'ally') {
+        if (isCtrl) allyControl += 1;
+        else allyStealth += 1;
+      } else {
+        enemyPlaced += 1;
+      }
+    });
+    return { allyStealth, allyControl, enemyPlaced, cleared, total: pins.length };
+  }, [activeBeat]);
 
   if (!activeBeat || beats.length === 0) return null;
 
@@ -498,76 +752,66 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         height: `${Math.max(240, beats.length * 44)}vh`,
       }}
     >
-      {/* Full-Section Pinned Stage */}
-      <section className="lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:min-h-[650px] lg:max-h-[840px] rounded-[28px] overflow-hidden border border-[#243B2D] bg-[#09120D] shadow-2xl relative flex flex-col">
-        {/* BACKGROUND / CENTER HERO: Full-Bleed Real Summoner's Rift Map */}
-        <div className="relative flex-1 min-h-[420px] lg:min-h-0 lg:absolute lg:inset-0">
-          <RiftCameraMap
-            stageMode
-            ddragonVersion={ddragonVersion}
-            focusTarget={focusTarget}
-            deathEvents={match.deathEvents || []}
-            objectiveWindows={match.objectiveWindows || []}
-            routePoints={routePoints}
-            activeRouteIndex={activeIdx}
-            wardPins={activeBeat.wardPins}
-            championSnapshots={activeBeat.championSnapshots}
-            highlightChampionName={activeBeat.highlightChampionName}
-            showChampionsOverride={showChampions}
-            showWardsOverride={showWards}
-            showHeatmapOverride={showHeatmap}
-            showRouteOverride={showRoute}
-            tacticalDimOverride={tacticalDim}
-            onSelectRoutePoint={(idx) => jumpToBeat(idx)}
-          />
-
-          {/* Subtle vignette gradients at edges so floating frosted cards pop cleanly */}
-          <div className="pointer-events-none hidden lg:block absolute inset-y-0 left-0 w-72 bg-gradient-to-r from-[#09120D]/60 via-[#09120D]/20 to-transparent" />
-          <div className="pointer-events-none hidden lg:block absolute inset-y-0 right-0 w-80 bg-gradient-to-l from-[#09120D]/65 via-[#09120D]/20 to-transparent" />
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#09120D]/75 to-transparent" />
-        </div>
-
-        {/* TOP FLOATING CONTROL BAR (Over Map Top) */}
-        <header className="relative lg:absolute lg:top-3.5 lg:inset-x-4 z-20 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 lg:px-0 lg:py-0 pointer-events-none">
-          {/* Left Title Pill */}
-          <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[#111E16]/88 backdrop-blur-xl border border-[#2A4534] shadow-lg">
+      {/* Compact 3-Column Pinned Stage (Unobstructed Center Map + Left/Right HUD Rails) */}
+      <section className="lg:sticky lg:top-[74px] lg:h-[calc(100vh-114px)] lg:min-h-[520px] lg:max-h-[650px] rounded-[24px] overflow-hidden border border-[#243B2D] bg-[#09120D] shadow-2xl relative flex flex-col">
+        {/* TOP SLIM CONTROL BAR */}
+        <header className="shrink-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[#1B2F22] bg-[#0D1A12]/95 backdrop-blur-md">
+          {/* Left Title & Spotlight Zoom Pill */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-2 h-2 rounded-full bg-[#84CC16] animate-pulse shrink-0" />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-mono text-[10px] font-bold tracking-wider text-[#84CC16]">
                   MOMENT {String(activeIdx + 1).padStart(2, '0')} /{' '}
                   {String(beats.length).padStart(2, '0')}
                 </span>
-                <span className="font-mono text-[11px] font-bold text-[#F7FAF7] tabular-nums px-1.5 py-0.5 rounded bg-[#1B2F22] border border-[#2A4534]">
+                <span className="font-mono text-[10px] font-bold text-[#F7FAF7] tabular-nums px-1.5 py-0.5 rounded bg-[#1B2F22] border border-[#2A4534]">
                   {activeBeat.clock}
                 </span>
+                {isSpotlightZoom ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#84CC16]/18 text-[#BEF264] border border-[#84CC16]/45">
+                    <ZoomIn className="w-2.5 h-2.5" />
+                    <span>
+                      {activeBeat.spotlightReason || '정밀 확대'} · {effectiveZoom.toFixed(1)}x
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1B2F22] border border-[#2A4534] text-[#A3B8A9] tabular-nums">
+                    {effectiveZoom.toFixed(1)}x
+                  </span>
+                )}
+                {activeBeat.hasEstimatedPositions && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#1B2F22] border border-[#2A4534] text-[#A3B8A9]">
+                    추정 포지션
+                  </span>
+                )}
               </div>
-              <p className="text-xs font-extrabold text-[#F7FAF7] truncate max-w-[230px] sm:max-w-[320px]">
+              <p className="text-xs font-extrabold text-[#F7FAF7] truncate max-w-[260px] sm:max-w-[420px]">
                 {activeBeat.title}
               </p>
             </div>
           </div>
 
-          {/* Center/Right Playback & Upgrade Pills */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          {/* Right Playback & Zoom Controls */}
+          <div className="flex flex-wrap items-center gap-1.5">
             {!hasRealMapSnapshots && onMatchUpgraded && (
               <button
                 type="button"
                 onClick={handleUpgradeSnapshots}
                 disabled={upgrading}
                 title="Riot 타임라인에서 실제 와드 좌표와 10명 챔피언 위치를 불러옵니다"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-[#ECFCCB] hover:bg-[#D9F99D] text-[#3F6212] border border-[#BEF264] shadow-md cursor-pointer transition-colors disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#ECFCCB] hover:bg-[#D9F99D] text-[#3F6212] border border-[#BEF264] shadow-sm cursor-pointer transition-colors disabled:opacity-60"
               >
                 {upgrading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3 h-3 animate-spin" />
                 ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-3 h-3" />
                 )}
-                <span>{upgrading ? '좌표 동기화 중...' : '와드·챔프 위치 불러오기'}</span>
+                <span>{upgrading ? '좌표 동기화 중...' : '실제 좌표 동기화'}</span>
               </button>
             )}
 
-            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#111E16]/88 backdrop-blur-xl border border-[#2A4534] shadow-lg">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#111E16] border border-[#2A4534]">
               <button
                 type="button"
                 onClick={() => jumpToBeat(activeIdx - 1)}
@@ -581,10 +825,10 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 type="button"
                 onClick={() => {
                   if (!playing && activeIdx >= beats.length - 1) setActiveIdx(0);
-                  setOverviewZoom(false);
+                  setZoomMode('auto');
                   setPlaying((v) => !v);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#84CC16] hover:bg-[#A3E635] text-[#121A14] cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#84CC16] hover:bg-[#A3E635] text-[#121A14] cursor-pointer transition-colors"
               >
                 {playing ? (
                   <>
@@ -609,29 +853,47 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setOverviewZoom((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white/92 hover:bg-white text-[#121A14] border border-white/70 shadow-lg cursor-pointer transition-colors"
-            >
-              <Maximize2 className="w-3 h-3 text-[#4D7C0F]" />
-              <span>{overviewZoom ? '교전 확대' : '1.0x 전체 맵'}</span>
-            </button>
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#111E16] border border-[#2A4534]">
+              <button
+                type="button"
+                onClick={() => setZoomMode((m) => (m === 'overview' ? 'auto' : 'overview'))}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                  zoomMode === 'overview'
+                    ? 'bg-white text-[#121A14]'
+                    : 'text-[#D7E3D9] hover:text-white'
+                }`}
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span>1.0x 전체</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomMode((m) => (m === 'detail' ? 'auto' : 'detail'))}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                  zoomMode === 'detail'
+                    ? 'bg-[#84CC16] text-[#121A14]'
+                    : 'text-[#D7E3D9] hover:text-white'
+                }`}
+              >
+                <ZoomIn className="w-3 h-3" />
+                <span>정밀 확대</span>
+              </button>
+            </div>
           </div>
         </header>
 
         {upgradeError && (
-          <div className="relative lg:absolute lg:top-16 lg:left-1/2 lg:-translate-x-1/2 z-30 mx-4 lg:mx-0 px-3 py-1.5 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[11px] font-semibold border border-[#FECDD3] shadow">
+          <div className="shrink-0 mx-3.5 mt-2 px-3 py-1.5 rounded-xl bg-[#FFE4E6] text-[#BE123C] text-[11px] font-semibold border border-[#FECDD3]">
             {upgradeError}
           </div>
         )}
 
-        {/* FLOATING SIDE HUD MODALS (Desktop: Float over left & right of big map; Mobile: Clean grid below map) */}
-        <div className="relative z-10 flex-1 grid grid-cols-1 md:grid-cols-2 lg:block gap-3 p-3.5 lg:p-0 pointer-events-none">
-          {/* LEFT FLOATING MODAL STACK (Map Layers + Vision/Status + Mini Gold Chart) */}
-          <aside className="pointer-events-auto lg:absolute lg:left-4 lg:top-[76px] lg:bottom-4 lg:w-[272px] xl:w-[292px] flex flex-col gap-2.5 lg:overflow-y-auto pr-0.5">
-            {/* Modal 1: Map Layers & Legend (Reference's Cameras Control Card) */}
-            <div className="rounded-2xl bg-white/92 backdrop-blur-xl border border-white/80 shadow-xl p-3.5 space-y-2.5">
+        {/* 3-COLUMN STAGE BODY: Left Telemetry Rail | Centered Compact Map | Right Briefing Rail */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)_316px] xl:grid-cols-[256px_minmax(0,1fr)_336px] gap-3 p-3">
+          {/* LEFT TELEMETRY RAIL (Map Layers + Vision/Status + Mini Gold Chart) */}
+          <aside className="flex flex-col gap-2.5 lg:min-h-0 lg:overflow-y-auto pr-0.5">
+            {/* Modal 1: Map Layers & Official Ward Legend */}
+            <div className="rounded-2xl bg-white/95 border border-white/80 shadow-lg p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-extrabold text-[#121A14] tracking-tight">
                   맵 오버레이 레이어
@@ -679,13 +941,13 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                       key={item.label}
                       type="button"
                       onClick={item.onClick}
-                      className={`flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                      className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
                         item.active
                           ? 'bg-[#132118] text-[#F7FAF7] border-[#2A4534] shadow-sm'
                           : 'bg-[#F7F8F5] text-[#5A665C] border-[#E1E5DC] hover:border-[#C8D0BF]'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-1.5 truncate">
+                      <span className="inline-flex items-center gap-1 truncate">
                         <Icon
                           className={`w-3 h-3 shrink-0 ${
                             item.active ? 'text-[#84CC16]' : 'text-[#8A978C]'
@@ -709,18 +971,22 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 })}
               </div>
 
-              {/* Compact Visual Legend */}
+              {/* Compact Visual Legend with Official LoL Ward Icons */}
               <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[#E1E5DC] text-[10px] text-[#5A665C]">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#84CC16]" />
-                  아군·와드
+                  <img
+                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/3340.png`}
+                    alt="투명 와드"
+                    className="w-3.5 h-3.5 rounded-full ring-1 ring-[#84CC16]"
+                  />
+                  투명와드
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#FB7185]" />
-                  상대·와드
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rotate-45 bg-[#F472B6] inline-block" />
+                  <img
+                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/2055.png`}
+                    alt="제어 와드"
+                    className="w-3.5 h-3.5 rounded-full ring-1 ring-[#F472B6]"
+                  />
                   제어와드
                 </span>
                 <button
@@ -733,8 +999,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               </div>
             </div>
 
-            {/* Modal 2: 60s Vision & Situational Gauge (Reference's Locks/Battery Card) */}
-            <div className="rounded-2xl bg-white/92 backdrop-blur-xl border border-white/80 shadow-xl p-3.5 space-y-2.5">
+            {/* Modal 2: 60s Vision & Situational Gauge */}
+            <div className="rounded-2xl bg-white/95 border border-white/80 shadow-lg p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-extrabold text-[#121A14]">
                   {ow ? '직전 60초 시야 · 합류' : '사망 시점 전황 스냅샷'}
@@ -757,7 +1023,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 <>
                   {/* Vision Comparison Bar */}
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                    <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
                       <span className="font-bold text-[#3F6212]">
                         아군 {ow.allyWardsPlaced60s}설치 · {ow.allyWardsCleared60s}제거
                       </span>
@@ -765,7 +1031,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                         상대 {ow.enemyWardsPlaced60s}설치
                       </span>
                     </div>
-                    <div className="h-2 rounded-full bg-[#FFE4E6] overflow-hidden flex">
+                    <div className="h-1.5 rounded-full bg-[#FFE4E6] overflow-hidden flex">
                       <div
                         className="h-full bg-[#84CC16] transition-all duration-500"
                         style={{ width: `${Math.max(8, Math.min(92, allyVisionPct))}%` }}
@@ -774,16 +1040,16 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                   </div>
 
                   {/* Numbers & Kill Score */}
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2.5 py-1.5">
+                  <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
                       <p className="text-[10px] text-[#5A665C]">합류 인원</p>
-                      <p className="font-mono text-xs font-extrabold text-[#121A14] tabular-nums">
+                      <p className="font-mono text-[11px] font-extrabold text-[#121A14] tabular-nums">
                         아군 {ow.allyNearCount ?? 0} vs 상대 {ow.enemyNearCount ?? 0}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2.5 py-1.5">
+                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
                       <p className="text-[10px] text-[#5A665C]">직전 → 직후 킬</p>
-                      <p className="font-mono text-xs font-extrabold text-[#121A14] tabular-nums">
+                      <p className="font-mono text-[11px] font-extrabold text-[#121A14] tabular-nums">
                         {ow.preKillsForUs ?? 0}:{ow.preKillsForEnemy ?? 0} →{' '}
                         {ow.afterKillsForUs ?? 0}:{ow.afterKillsForEnemy ?? 0}
                       </p>
@@ -792,11 +1058,11 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 </>
               ) : (
                 death && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2.5 py-1.5">
-                      <p className="text-[10px] text-[#5A665C]">사망 시 미사용 골드</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
+                      <p className="text-[10px] text-[#5A665C]">미사용 골드</p>
                       <p
-                        className={`font-mono text-xs font-extrabold tabular-nums ${
+                        className={`font-mono text-[11px] font-extrabold tabular-nums ${
                           (death.unspentGoldAtDeath || 0) >= 1300
                             ? 'text-[#BE123C]'
                             : 'text-[#121A14]'
@@ -807,9 +1073,9 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                           : '정보 없음'}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2.5 py-1.5">
+                    <div className="rounded-xl bg-[#F7F8F5] border border-[#E1E5DC] px-2 py-1.5">
                       <p className="text-[10px] text-[#5A665C]">주변 60초 와드</p>
-                      <p className="font-mono text-xs font-extrabold text-[#121A14] tabular-nums">
+                      <p className="font-mono text-[11px] font-extrabold text-[#121A14] tabular-nums">
                         {wardCount > 0 ? `${wardCount}개 감지` : '시야 없음'}
                       </p>
                     </div>
@@ -819,12 +1085,12 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
             </div>
 
             {/* Modal 3: Compact Team Gold Timeline Sparkline (Synced to Active Moment!) */}
-            <div className="rounded-2xl bg-white/92 backdrop-blur-xl border border-white/80 shadow-xl p-3.5 space-y-1.5 mt-auto">
+            <div className="rounded-2xl bg-white/95 border border-white/80 shadow-lg p-3 space-y-1.5 mt-auto">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-extrabold text-[#121A14]">
                   시간순 팀 골드 격차
                 </span>
-                <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                <div className="flex items-center gap-1 font-mono text-[11px] tabular-nums">
                   <span
                     className={`font-extrabold ${
                       goldStats.current >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
@@ -840,7 +1106,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                 </div>
               </div>
 
-              <div className="h-[104px] w-full">
+              <div className="h-[88px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={match.goldTimeline || []}
@@ -897,8 +1163,33 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
             </div>
           </aside>
 
-          {/* RIGHT FLOATING BRIEFING PANEL (Reference's Smart Home Right Side Panel) */}
-          <aside className="pointer-events-auto lg:absolute lg:right-4 lg:top-[76px] lg:bottom-4 lg:w-[320px] xl:w-[356px] rounded-2xl bg-white/95 backdrop-blur-xl border border-white/85 shadow-2xl p-4 flex flex-col gap-3 lg:overflow-hidden">
+          {/* CENTER PURE SQUARE MAP VIEWPORT (Zero UI overlays over the map) */}
+          <div className="order-first lg:order-none flex flex-col items-center justify-center min-h-[320px] lg:min-h-0">
+            <div className="relative w-full max-w-[440px] xl:max-w-[500px] aspect-square max-h-full mx-auto">
+              <RiftCameraMap
+                stageMode
+                spotlightMode={isSpotlightZoom}
+                ddragonVersion={ddragonVersion}
+                focusTarget={focusTarget}
+                deathEvents={match.deathEvents || []}
+                objectiveWindows={match.objectiveWindows || []}
+                routePoints={routePoints}
+                activeRouteIndex={activeIdx}
+                wardPins={activeBeat.wardPins}
+                championSnapshots={activeBeat.championSnapshots}
+                highlightChampionName={activeBeat.highlightChampionName}
+                showChampionsOverride={showChampions}
+                showWardsOverride={showWards}
+                showHeatmapOverride={showHeatmap}
+                showRouteOverride={showRoute}
+                tacticalDimOverride={tacticalDim}
+                onSelectRoutePoint={(idx) => jumpToBeat(idx)}
+              />
+            </div>
+          </div>
+
+          {/* RIGHT BRIEFING PANEL */}
+          <aside className="rounded-2xl bg-white/95 border border-white/85 shadow-xl p-3.5 flex flex-col gap-2.5 lg:min-h-0 lg:overflow-hidden">
             {/* Title & Verdict */}
             <div className="space-y-1 shrink-0">
               <div className="flex items-center justify-between gap-2">
@@ -919,58 +1210,88 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               </p>
             </div>
 
-            {/* Involved Champions Strip (Reference's "Member" Avatars) */}
-            {(involvedChampions.allies.length > 0 || involvedChampions.enemies.length > 0) && (
+            {/* Full 5-Ally Presence Strip + Nearby Enemies */}
+            {teamPresence.allies.length > 0 && (
               <div className="shrink-0 space-y-1.5">
                 <div className="flex items-center justify-between text-[10px] font-bold text-[#5A665C]">
-                  <span>교전 반경 관여 챔피언</span>
-                  <span className="font-mono">
-                    아군 {involvedChampions.allies.length} · 상대 {involvedChampions.enemies.length}
+                  <span>아군 전원 포지션 (합류 {teamPresence.nearAllyCount}/5)</span>
+                  <span className="font-mono text-[#8A978C]">
+                    근접 강조 · 원거리 흐림
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 bg-[#F7F8F5] border border-[#E1E5DC] rounded-xl px-2.5 py-2">
-                  <div className="flex items-center -space-x-1.5">
-                    {involvedChampions.allies.map((c, i) => (
-                      <div key={`ally-${c.championName}-${i}`} title={c.label}>
+                <div className="bg-[#F7F8F5] border border-[#E1E5DC] rounded-xl px-2.5 py-2 space-y-1.5">
+                  <div className="grid grid-cols-5 gap-1">
+                    {teamPresence.allies.map((a) => (
+                      <div
+                        key={`ally-all-${a.role}-${a.championName}`}
+                        title={`${a.label} (${a.championName}) · ${
+                          a.isNear ? '교전 반경 합류' : '원거리 위치'
+                        }${a.distance !== null ? ` · 거리 ${(a.distance / 1000).toFixed(1)}k` : ''}`}
+                        className={`flex flex-col items-center gap-0.5 transition-opacity ${
+                          a.isNear ? 'opacity-100' : 'opacity-45'
+                        }`}
+                      >
                         <ChampionAvatar
-                          championName={c.championName}
+                          championName={a.championName}
                           ddragonVersion={ddragonVersion}
                           size="sm"
                           tone="ally"
-                          className="ring-2 ring-white"
+                          className={
+                            a.isNear
+                              ? 'ring-2 ring-[#84CC16]'
+                              : 'ring-1 ring-[#C8D0BF] grayscale-[40%]'
+                          }
                         />
+                        <span className="text-[9px] font-bold text-[#121A14] truncate max-w-[48px]">
+                          {a.label}
+                        </span>
+                        <span
+                          className={`font-mono text-[8px] font-bold px-1 rounded ${
+                            a.isNear
+                              ? 'bg-[#ECFCCB] text-[#3F6212]'
+                              : 'bg-white text-[#8A978C]'
+                          }`}
+                        >
+                          {a.isNear
+                            ? '합류'
+                            : a.distance !== null
+                              ? `${(a.distance / 1000).toFixed(1)}k`
+                              : '원거리'}
+                        </span>
                       </div>
                     ))}
                   </div>
-                  {involvedChampions.enemies.length > 0 && (
-                    <>
-                      <span className="font-mono text-[10px] font-bold text-[#8A978C]">VS</span>
-                      <div className="flex items-center -space-x-1.5">
-                        {involvedChampions.enemies.map((c, i) => (
+                  {teamPresence.enemies.length > 0 && (
+                    <div className="flex items-center justify-between pt-1.5 border-t border-[#E1E5DC]">
+                      <span className="font-mono text-[9px] font-bold text-[#BE123C]">
+                        감지된 상대 ({teamPresence.enemies.length})
+                      </span>
+                      <div className="flex items-center -space-x-1">
+                        {teamPresence.enemies.map((c, i) => (
                           <div key={`enemy-${c.championName}-${i}`} title={c.label}>
                             <ChampionAvatar
                               championName={c.championName}
                               ddragonVersion={ddragonVersion}
                               size="sm"
                               tone="enemy"
-                              className="ring-2 ring-white"
+                              className="ring-1 ring-white !w-6 !h-6"
                             />
                           </div>
                         ))}
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               </div>
             )}
 
-            {/* Horizontal 8-Moment Timeline Strip (Reference's 11 12 13 [14] 15 16 17 Date Strip) */}
-            <div className="shrink-0 space-y-1.5">
+            {/* Horizontal 8-Moment Timeline Strip (with Spotlight Zoom indicator) */}
+            <div className="shrink-0 space-y-1">
               <div className="flex items-center justify-between text-[10px] font-bold text-[#5A665C]">
                 <span>핵심 전환점 타임라인</span>
-                <span className="font-mono">← / → 키보드 이동</span>
+                <span className="font-mono">← / → 이동</span>
               </div>
-              <div className="grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-4 gap-1">
                 {beats.map((b, idx) => {
                   const isActive = idx === activeIdx;
                   const dotColor =
@@ -984,7 +1305,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                       key={b.id}
                       type="button"
                       onClick={() => jumpToBeat(idx)}
-                      className={`flex flex-col items-center justify-center py-1.5 px-1 rounded-xl border transition-all cursor-pointer ${
+                      title={b.isSpotlight ? `${b.title} (정밀 확대 순간)` : b.title}
+                      className={`relative flex flex-col items-center justify-center py-1 px-1 rounded-xl border transition-all cursor-pointer ${
                         isActive
                           ? 'bg-[#132118] border-[#2A4534] text-[#F7FAF7] shadow-md scale-[1.02]'
                           : 'bg-[#F7F8F5] border-[#E1E5DC] text-[#5A665C] hover:border-[#C8D0BF]'
@@ -995,9 +1317,16 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                         <span className="font-mono text-[10px] font-extrabold">
                           0{idx + 1}
                         </span>
+                        {b.isSpotlight && (
+                          <ZoomIn
+                            className={`w-2.5 h-2.5 ${
+                              isActive ? 'text-[#84CC16]' : 'text-[#4D7C0F]'
+                            }`}
+                          />
+                        )}
                       </div>
                       <span
-                        className={`font-mono text-[9px] tabular-nums mt-0.5 ${
+                        className={`font-mono text-[9px] tabular-nums ${
                           isActive ? 'text-[#A3B8A9]' : 'text-[#8A978C]'
                         }`}
                       >
@@ -1009,8 +1338,47 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               </div>
             </div>
 
-            {/* Detailed Situational Feed Cards (Reference's Activity Feed) */}
+            {/* Detailed Situational Feed Cards */}
             <div className="flex-1 lg:overflow-y-auto space-y-2 pr-0.5">
+              {/* Automatic Zoom-In Deep Dive Card on Spotlight Moments */}
+              {isSpotlightZoom && (
+                <div className="rounded-xl bg-[#ECFCCB]/55 border border-[#BEF264] p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#3F6212]">
+                      <ZoomIn className="w-3.5 h-3.5 text-[#4D7C0F]" />
+                      정밀 확대 상세 브리핑
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-[#3F6212]">
+                      {effectiveZoom.toFixed(1)}x
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-center font-mono tabular-nums">
+                    <div className="rounded-lg bg-white/85 border border-[#D9F99D] px-1.5 py-1">
+                      <p className="text-[9px] text-[#5A665C]">2분 골드</p>
+                      <p
+                        className={`text-[11px] font-extrabold ${
+                          goldStats.swing >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
+                        }`}
+                      >
+                        {formatSigned(goldStats.swing)}G
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-white/85 border border-[#D9F99D] px-1.5 py-1">
+                      <p className="text-[9px] text-[#5A665C]">아군 와드</p>
+                      <p className="text-[11px] font-extrabold text-[#121A14]">
+                        투명{wardBreakdown.allyStealth}·제어{wardBreakdown.allyControl}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-white/85 border border-[#D9F99D] px-1.5 py-1">
+                      <p className="text-[9px] text-[#5A665C]">상대/제거</p>
+                      <p className="text-[11px] font-extrabold text-[#121A14]">
+                        {wardBreakdown.enemyPlaced} / {wardBreakdown.cleared}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {ow ? (
                 <>
                   {/* Card 1: Vision & Wave Setup */}

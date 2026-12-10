@@ -260,10 +260,20 @@ export function parseRiotMatchAndTimeline(
   ): MapChampionSnapshot[] => {
     const fIdx = Math.max(0, Math.min(frames.length - 1, Math.round(tsMs / 60000)));
     const pFrames = frames[fIdx]?.participantFrames || {};
+    const prevFrames = fIdx > 0 ? frames[fIdx - 1]?.participantFrames || {} : {};
+    const nextFrames = fIdx < frames.length - 1 ? frames[fIdx + 1]?.participantFrames || {} : {};
     const list: MapChampionSnapshot[] = [];
     pIdToPart.forEach((meta, pid) => {
       const pf = pFrames[String(pid)];
-      const pos = overrides?.get(pid) || pf?.position;
+      const rawPos =
+        overrides?.get(pid) ||
+        pf?.position ||
+        prevFrames[String(pid)]?.position ||
+        nextFrames[String(pid)]?.position;
+      const pos =
+        rawPos && (rawPos.x !== 0 || rawPos.y !== 0)
+          ? rawPos
+          : prevFrames[String(pid)]?.position || nextFrames[String(pid)]?.position;
       if (!pos || (pos.x === 0 && pos.y === 0)) return;
       const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
       list.push({
