@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { AnalysisPrinciplesView } from './components/AnalysisPrinciplesView';
 import { IndividualView } from './components/IndividualView';
-import { LatestMatchView } from './components/LatestMatchView';
+import { LatestMatchView, MatchTab } from './components/LatestMatchView';
 import { OverviewView } from './components/OverviewView';
 import { TeamRosterView } from './components/TeamRosterView';
 import { TrendsAndCoachView } from './components/TrendsAndCoachView';
@@ -84,6 +84,8 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<NavView>('overview');
+  const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'coach'>('trends');
+  const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('flow');
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('flex');
   const [selectedMemberKey, setSelectedMemberKey] = useState<string>('');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
@@ -794,12 +796,22 @@ export default function App() {
               onCreateCustomAction={handleCreateCustomAction}
               onToggleAction={handleToggleAction}
               onDeleteAction={handleDeleteAction}
-              onInspectMatch={(matchId) => {
+              onInspectMatch={(matchId, tab = 'flow') => {
                 setSelectedMatchId(matchId);
+                setReplayInitialTab(tab);
                 navigateToTeamView('replay');
               }}
+              onSelectMember={(mk) => navigateToMember(mk)}
               onGoToSync={() => navigateToTeamView('roster')}
-              onGoToCoach={() => navigateToTeamView('trends')}
+              onGoToCoach={() => {
+                setTrendsSubTab('coach');
+                navigateToTeamView('trends');
+              }}
+              onGoToTrends={() => {
+                setTrendsSubTab('trends');
+                navigateToTeamView('trends');
+              }}
+              onGoToPrinciples={() => navigateToTeamView('principles')}
             />
           )}
 
@@ -810,6 +822,7 @@ export default function App() {
               actions={workspace.actions}
               ddragonVersion={workspace.team.ddragonVersion}
               selectedMatchId={selectedMatchId}
+              initialTab={replayInitialTab}
               onSelectMatch={setSelectedMatchId}
               onSelectMember={(mk) => navigateToMember(mk)}
               onAddTeamPromise={handleAddTeamPromise}
@@ -838,6 +851,7 @@ export default function App() {
               syncing={syncing}
               syncError={syncError}
               externalReport={coachReport}
+              initialSubTab={trendsSubTab}
               onReportUpdated={setCoachReport}
               onAccumulateMatches={handleAccumulateMatches}
               onAddCoachAction={handleAddCoachAction}

@@ -54,6 +54,7 @@ interface LatestMatchViewProps {
   actions: ActionItem[];
   ddragonVersion?: string;
   selectedMatchId: string | null;
+  initialTab?: MatchTab;
   onSelectMatch: (matchId: string) => void;
   onSelectMember: (memberKey: string) => void;
   onAddTeamPromise: (promise: {
@@ -69,7 +70,7 @@ interface LatestMatchViewProps {
   onGoToSync: () => void;
 }
 
-type MatchTab = 'draft' | 'flow' | 'roles' | 'stats';
+export type MatchTab = 'draft' | 'flow' | 'roles' | 'stats';
 
 const OBJ_LABELS: Record<'VOID_GRUB' | 'DRAGON' | 'RIFT_HERALD' | 'BARON_NASHOR', string> = {
   VOID_GRUB: '공허 유충',
@@ -116,13 +117,18 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   actions,
   ddragonVersion = '16.2.1',
   selectedMatchId,
+  initialTab = 'flow',
   onSelectMatch,
   onSelectMember,
   onAddTeamPromise,
   onSaveNote,
   onGoToSync,
 }) => {
-  const [activeTab, setActiveTab] = useState<MatchTab>('flow');
+  const [activeTab, setActiveTab] = useState<MatchTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [objFilter, setObjFilter] = useState<'all' | 'success' | 'fail'>('all');
   const [pinning, setPinning] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');

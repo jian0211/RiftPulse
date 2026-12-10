@@ -3,15 +3,16 @@ import {
   ArrowRight,
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Compass,
-  Flame,
   MessageSquare,
   Plus,
   RefreshCw,
-  Shield,
   Sparkles,
   Trash2,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import {
   computeTeamCoachingBriefing,
@@ -30,6 +31,7 @@ import {
   TeamCoachingHorizon,
   TeamVoiceCallPromise,
 } from '../types/analytics';
+import type { MatchTab } from './LatestMatchView';
 
 interface OverviewViewProps {
   matches: AnalyzedMatch[];
@@ -56,9 +58,12 @@ interface OverviewViewProps {
   }) => Promise<void>;
   onToggleAction: (actionId: string, nextStatus: 'open' | 'done') => Promise<void>;
   onDeleteAction: (actionId: string) => Promise<void>;
-  onInspectMatch: (matchId: string) => void;
+  onInspectMatch: (matchId: string, tab?: MatchTab) => void;
+  onSelectMember: (memberKey: string) => void;
   onGoToSync: () => void;
   onGoToCoach: () => void;
+  onGoToTrends: () => void;
+  onGoToPrinciples: () => void;
 }
 
 function formatShortDate(ts: number): string {
@@ -82,11 +87,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onToggleAction,
   onDeleteAction,
   onInspectMatch,
+  onSelectMember,
   onGoToSync,
   onGoToCoach,
+  onGoToTrends,
+  onGoToPrinciples,
 }) => {
   const [horizon, setHorizon] = useState<TeamCoachingHorizon>('recent5');
   const [pinningKey, setPinningKey] = useState<string | null>(null);
+  const [expandedCardKeys, setExpandedCardKeys] = useState<Record<string, boolean>>({});
+  const [expandedActionIds, setExpandedActionIds] = useState<Record<string, boolean>>({});
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [customDifficulty, setCustomDifficulty] = useState<DifficultyLevel>('easy');
@@ -105,6 +115,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const activeBannerSummary = aiTeam?.bannerSummary || briefing.bannerSummary;
   const activeGrowthDirectionTag =
     aiTeam?.growthDirectionTag || briefing.growthDirectionTag;
+
   const activeStrengths = useMemo(() => {
     if (aiTeam?.strengths && aiTeam.strengths.length > 0) {
       return aiTeam.strengths.map((s, idx) => ({
@@ -170,6 +181,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     [teamActions]
   );
 
+  const toggleCardDetail = (key: string) => {
+    setExpandedCardKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleActionDetail = (id: string) => {
+    setExpandedActionIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const handlePinVoicePromise = async (promise: TeamVoiceCallPromise) => {
     setPinningKey(promise.key);
     try {
@@ -217,7 +236,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             저장된 자유랭크 5:5 경기가 아직 없습니다
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            6명 중 3인 이상 함께한 실제 자유랭크 5:5 경기를 Riot API에서 동기화하면 5분 팀 핵심 브리핑과 최근 1경기 집중 리포트가 바로 생성됩니다.
+            6명 중 3인 이상 함께한 자유랭크 5:5 경기를 동기화하면 핵심 브리핑이 생성됩니다.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -235,38 +254,52 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const { asymmetry } = briefing;
   const visibleStripMatches = briefing.recentMatches.slice(0, 5);
+  const latestMatchId = visibleStripMatches[0]?.matchId || matches[0]?.matchId || '';
 
   return (
     <div className="space-y-6">
-      {/* === TOP 5-MINUTE CORE BRIEFING (Always visible, scannable in ~5 mins) === */}
-
-      {/* 1. Hero Briefing + Horizon Switcher + 4 Pulse KPIs + Recent 5 Match Strip */}
+      {/* === L1: CORE 30-SECOND SCAN BRIEFING === */}
       <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 sm:p-6 space-y-5">
+        {/* Header: 1-line Headline + Controls */}
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-          <div className="space-y-2 max-w-4xl">
+          <div className="space-y-1.5 max-w-3xl min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-400">
               <span className="inline-flex items-center gap-1.5 text-[#3B82F6] font-semibold">
                 <Sparkles className="w-3.5 h-3.5" />
                 {isAiBacked && aiReport
-                  ? `AI 수석 감독 5분 브리핑 (${aiReport.matchCount}경기 분석)`
-                  : '5분 팀 핵심 브리핑'}
+                  ? `AI 수석 감독 브리핑 (${aiReport.matchCount}경기)`
+                  : '팀 핵심 브리핑'}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
                 {horizon === 'recent5'
-                  ? `지표 기준: 최근 ${briefing.analyzedMatchCount}경기`
-                  : `지표 기준: 누적 ${briefing.analyzedMatchCount}경기`}
+                  ? `최근 ${briefing.analyzedMatchCount}경기`
+                  : `누적 ${briefing.analyzedMatchCount}경기`}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-300">최우선 교정축: {activeGrowthDirectionTag}</span>
+              <span className="text-amber-300">교정축: {activeGrowthDirectionTag}</span>
             </div>
 
             <h2 className="text-lg sm:text-xl font-bold text-slate-50 leading-snug tracking-tight">
               {activeBannerTitle}
             </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              {activeBannerSummary}
-            </p>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p
+                className="text-xs text-slate-400 line-clamp-1 max-w-2xl"
+                title={activeBannerSummary}
+              >
+                {activeBannerSummary}
+              </p>
+              <button
+                type="button"
+                onClick={onGoToCoach}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#E6C577] hover:text-[#F3D892] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>전체 리포트 보기</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
@@ -307,105 +340,157 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               )}
               <span>{generatingAiReport ? 'AI 분석 중...' : 'AI 브리핑 갱신'}</span>
             </button>
-            <button
-              type="button"
-              onClick={onGoToCoach}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-[#0D141F] hover:bg-[#192436] text-[#E6C577] border border-[#2C3E57] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Bot className="w-3.5 h-3.5" />
-              <span>AI 감독실</span>
-            </button>
           </div>
         </div>
 
-        {/* 4 Flat Team Pulse Indicators */}
+        {/* 4 Flat Pulse KPIs with Deep-Links */}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 pt-1">
-          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 space-y-1">
-            <p className="text-[11px] font-medium text-slate-400">
-              {horizon === 'recent5' ? '최근 팀 성적' : '누적 팀 성적'}
-            </p>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xl font-bold text-slate-50 font-mono tabular-nums">
-                {briefing.winRate}%
-              </span>
-              <span className="text-xs font-mono tabular-nums text-slate-300">
-                {briefing.wins}승 {briefing.losses}패
-              </span>
+          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 flex flex-col justify-between gap-2">
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-slate-400">
+                {horizon === 'recent5' ? '최근 팀 성적' : '누적 팀 성적'}
+              </p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xl font-bold text-slate-50 font-mono tabular-nums">
+                  {briefing.winRate}%
+                </span>
+                <span className="text-xs font-mono tabular-nums text-slate-300">
+                  {briefing.wins}승 {briefing.losses}패
+                </span>
+              </div>
             </div>
-            <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-              {horizon === 'recent5' && briefing.totalFlexMatchCount > briefing.analyzedMatchCount
-                ? `전체(${briefing.overallWinRate}%) 대비 ${formatSigned(briefing.winRateDeltaFromAll, 1)}%p`
-                : `자유랭크 5:5 기준`}
-            </p>
-          </div>
-
-          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 space-y-1">
-            <p className="text-[11px] font-medium text-slate-400">15분 팀 골드 · 라인 편차</p>
-            <div className="flex items-baseline justify-between gap-2">
-              <span
-                className={`text-xl font-bold font-mono tabular-nums ${
-                  briefing.avgGoldDiff15 >= 0 ? 'text-emerald-400' : 'text-amber-300'
-                }`}
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1E293B]/60 text-[11px]">
+              <span className="text-slate-500 font-mono tabular-nums truncate">
+                {horizon === 'recent5' && briefing.totalFlexMatchCount > briefing.analyzedMatchCount
+                  ? `전체 대비 ${formatSigned(briefing.winRateDeltaFromAll, 1)}%p`
+                  : '자유랭크 5:5'}
+              </span>
+              <button
+                type="button"
+                onClick={onGoToTrends}
+                className="inline-flex items-center gap-0.5 text-[#3B82F6] hover:text-blue-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {formatSigned(briefing.avgGoldDiff15)}G
-              </span>
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                편차 {asymmetry.avgLaneSpread15}G
-              </span>
+                <span>트렌드</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
             </div>
-            <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-              비대칭 {asymmetry.asymmetricMatchCount}/{asymmetry.totalAnalyzedCount}경기
-            </p>
           </div>
 
-          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 space-y-1">
-            <p className="text-[11px] font-medium text-slate-400">오브젝트 60초 전 시야 · 확보</p>
-            <div className="flex items-baseline justify-between gap-2">
-              <span
-                className={`text-xl font-bold font-mono tabular-nums ${
-                  briefing.objectiveVisionRate >= 60 ? 'text-emerald-400' : 'text-amber-300'
-                }`}
+          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 flex flex-col justify-between gap-2">
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-slate-400">15분 골드 · 라인 편차</p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    briefing.avgGoldDiff15 >= 0 ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {formatSigned(briefing.avgGoldDiff15)}G
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                  편차 {asymmetry.avgLaneSpread15}G
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1E293B]/60 text-[11px]">
+              <span className="text-slate-500 font-mono tabular-nums truncate">
+                비대칭 {asymmetry.asymmetricMatchCount}/{asymmetry.totalAnalyzedCount}경기
+              </span>
+              {latestMatchId && (
+                <button
+                  type="button"
+                  onClick={() => onInspectMatch(latestMatchId, 'flow')}
+                  className="inline-flex items-center gap-0.5 text-[#3B82F6] hover:text-blue-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>경기 흐름</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 flex flex-col justify-between gap-2">
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-slate-400">오브젝트 60초 전 시야</p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`text-xl font-bold font-mono tabular-nums ${
+                    briefing.objectiveVisionRate >= 60 ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {briefing.objectiveVisionRate}%
+                </span>
+                <span className="text-xs font-mono tabular-nums text-slate-300">
+                  확보 {briefing.objectiveSecureRate}%
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1E293B]/60 text-[11px]">
+              <span className="text-slate-500 truncate">1분 전 선시야 선점</span>
+              <button
+                type="button"
+                onClick={onGoToPrinciples}
+                className="inline-flex items-center gap-0.5 text-[#3B82F6] hover:text-blue-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {briefing.objectiveVisionRate}%
-              </span>
-              <span className="text-xs font-mono tabular-nums text-slate-300">
-                확보 {briefing.objectiveSecureRate}%
-              </span>
+                <span>분석 기준</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
             </div>
-            <p className="text-[11px] text-slate-500">1분 전 선시야 선점률</p>
           </div>
 
-          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 space-y-1">
-            <p className="text-[11px] font-medium text-slate-400">킬 직결 유효 딜 · 가치 데스</p>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xl font-bold text-slate-50 font-mono tabular-nums">
-                {briefing.teamEffectiveDmgRatio}%
-              </span>
-              <span className="text-xs font-mono tabular-nums text-emerald-400">
-                가치데스 {briefing.teamValueDeathRate}%
-              </span>
+          <div className="bg-[#0D141F] border border-[#1E293B] rounded-md px-4 py-3 flex flex-col justify-between gap-2">
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-slate-400">유효 딜 · 가치 데스</p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xl font-bold text-slate-50 font-mono tabular-nums">
+                  {briefing.teamEffectiveDmgRatio}%
+                </span>
+                <span className="text-xs font-mono tabular-nums text-emerald-400">
+                  가치 {briefing.teamValueDeathRate}%
+                </span>
+              </div>
             </div>
-            <p className="text-[11px] text-slate-500">실제 킬·오브젝트 전환 비중</p>
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1E293B]/60 text-[11px]">
+              <span className="text-slate-500 truncate">킬·오브젝트 전환</span>
+              {latestMatchId && (
+                <button
+                  type="button"
+                  onClick={() => onInspectMatch(latestMatchId, 'roles')}
+                  className="inline-flex items-center gap-0.5 text-[#3B82F6] hover:text-blue-300 font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>라인별 성적</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Clickable Recent 5 Match Strip */}
+        {/* Compact Recent 5 Match Strip */}
         <div className="pt-1 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-400">
-              최근 5경기 스냅샷 (클릭하면 해당 1경기 집중 리포트로 이동)
+              최근 {visibleStripMatches.length}경기 스냅샷
             </p>
-            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
-              최신 {visibleStripMatches.length}경기
-            </span>
+            {latestMatchId && (
+              <button
+                type="button"
+                onClick={() => onInspectMatch(latestMatchId, 'flow')}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3B82F6] hover:text-blue-300 cursor-pointer"
+              >
+                <span>전체 리플레이</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
             {visibleStripMatches.map((m, idx) => (
               <button
                 key={m.matchId}
                 type="button"
-                onClick={() => onInspectMatch(m.matchId)}
-                className="text-left bg-[#0D141F] hover:bg-[#152033] border border-[#1E293B] hover:border-[#334155] rounded-md p-3 transition-colors space-y-1.5 cursor-pointer group"
+                title={m.oneLineSummary}
+                onClick={() => onInspectMatch(m.matchId, 'flow')}
+                className="text-left bg-[#0D141F] hover:bg-[#152033] border border-[#1E293B] hover:border-[#334155] rounded-md px-3 py-2.5 transition-colors space-y-1 cursor-pointer group"
               >
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
                   <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums min-w-0">
@@ -414,14 +499,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         m.win ? 'text-emerald-400' : 'text-rose-400'
                       }`}
                     >
-                      {m.win ? '승리' : '패배'}
+                      {m.win ? '승' : '패'}
                     </span>
                     <span className="text-slate-600 shrink-0">·</span>
-                    <span className="text-slate-400 truncate">
-                      #{idx + 1} ({formatShortDate(m.gameCreation)})
+                    <span className="text-slate-400 truncate text-[11px]">
+                      #{idx + 1} {formatShortDate(m.gameCreation)}
                     </span>
                   </div>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-200 transition-colors shrink-0" />
+                  <ArrowRight className="w-3 h-3 text-slate-500 group-hover:text-slate-200 transition-colors shrink-0" />
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
@@ -434,187 +519,254 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   </span>
                   <span className="text-slate-500">{formatMinSec(m.gameDurationSec)}</span>
                 </div>
+              </button>
+            ))}
+          </div>
+        </div>
 
-                <p className="text-[11px] text-slate-400 truncate">
-                  {m.strongRole && m.weakRole
-                    ? `강 ${ROLE_LABELS[m.strongRole]} ${formatSigned(m.strongGold15)} · 약 ${ROLE_LABELS[m.weakRole]} ${formatSigned(m.weakGold15)}`
-                    : m.compTag}
-                </p>
-                <p className="text-[11px] text-slate-300 line-clamp-1">
-                  {m.oneLineSummary}
-                </p>
+        {/* 6-Member Quick-Jump Strip */}
+        <div className="pt-2 border-t border-[#1E293B]/70 flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+            <Users className="w-3.5 h-3.5 text-slate-500" />
+            <span>개인 성장 페이지 바로가기</span>
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {roster.map((m) => (
+              <button
+                key={m.memberKey}
+                type="button"
+                onClick={() => onSelectMember(m.memberKey)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0D141F] hover:bg-[#192436] border border-[#1E293B] hover:border-[#334155] text-[11px] text-slate-200 transition-colors cursor-pointer"
+              >
+                <span className="font-medium">{m.displayName}</span>
+                <ArrowRight className="w-2.5 h-2.5 text-slate-500" />
               </button>
             ))}
           </div>
         </div>
       </section>
 
-      {/* 2. Team Strengths (잘한 점) vs Clear Must-Fix Weaknesses (반드시 고칠 점) */}
+      {/* === L1 + L2/L3: CORE STRENGTHS vs WEAKNESSES (Headline-First) === */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-4">
+        {/* Strengths */}
+        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
             <div className="flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-              <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  팀이 유지해야 할 핵심 강점
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  데이터로 입증된 우리 팀의 확실한 무기
-                </p>
-              </div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                핵심 강점 ({activeStrengths.length})
+              </h3>
             </div>
-            <span className="text-xs font-mono tabular-nums text-emerald-400 whitespace-nowrap shrink-0">
-              강점 {activeStrengths.length}
-            </span>
+            <button
+              type="button"
+              onClick={onGoToCoach}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-[#E6C577] cursor-pointer"
+            >
+              <span>AI 감독실 상세</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
 
-          <div className="space-y-3">
-            {activeStrengths.map((item) => (
-              <div
-                key={item.key}
-                className="bg-[#0D141F] border border-[#1E293B] rounded-md p-4 space-y-1.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-emerald-400">
-                    {item.category}
-                  </span>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                    {item.evidence}
-                  </span>
-                </div>
-                <p className="text-sm font-semibold text-slate-100 leading-snug">
-                  {item.title}
-                </p>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {item.coachingNote}
-                </p>
-                {item.matchExamples && item.matchExamples.length > 0 && (
-                  <p className="text-[11px] font-mono tabular-nums text-slate-400">
-                    <span className="font-sans text-slate-500 mr-1.5">실제 사례:</span>
-                    {item.matchExamples.join(' · ')}
-                  </p>
-                )}
-                {item.actionSteps && item.actionSteps.length > 0 && (
-                  <ul className="pt-2 border-t border-[#1E293B]/70 space-y-1 text-xs text-slate-300">
-                    {item.actionSteps.map((step, sIdx) => (
-                      <li key={sIdx} className="flex items-start gap-2 leading-relaxed">
-                        <span className="font-mono tabular-nums text-[11px] text-emerald-400 shrink-0 mt-0.5">
-                          0{sIdx + 1}
+          <div className="space-y-2.5">
+            {activeStrengths.map((item) => {
+              const isOpen = Boolean(expandedCardKeys[item.key]);
+              return (
+                <div
+                  key={item.key}
+                  className="bg-[#0D141F] border border-[#1E293B] rounded-md p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-semibold text-emerald-400">
+                          {item.category}
                         </span>
-                        <span>{step}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+                        <span className="text-slate-600">·</span>
+                        <span className="font-mono tabular-nums text-slate-400">
+                          {item.evidence}
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-slate-100 leading-snug">
+                        {item.title}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleCardDetail(item.key)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-400 hover:text-slate-200 bg-[#111926] border border-[#1E293B] rounded shrink-0 cursor-pointer"
+                    >
+                      <span>{isOpen ? '접기' : '요약'}</span>
+                      {isOpen ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <div className="pt-2 border-t border-[#1E293B]/70 space-y-2">
+                      <p className="text-xs text-slate-300 leading-relaxed">
+                        {item.coachingNote}
+                      </p>
+                      {item.matchExamples && item.matchExamples.length > 0 && (
+                        <p className="text-[11px] font-mono tabular-nums text-slate-400">
+                          <span className="font-sans text-slate-500 mr-1.5">사례:</span>
+                          {item.matchExamples.join(' · ')}
+                        </p>
+                      )}
+                      {item.actionSteps && item.actionSteps.length > 0 && (
+                        <ul className="space-y-1 text-xs text-slate-300">
+                          {item.actionSteps.map((step, sIdx) => (
+                            <li key={sIdx} className="flex items-start gap-2 leading-relaxed">
+                              <span className="font-mono tabular-nums text-[11px] text-emerald-400 shrink-0 mt-0.5">
+                                0{sIdx + 1}
+                              </span>
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-4">
+        {/* Weaknesses */}
+        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
             <div className="flex items-center gap-2">
               <Compass className="w-4 h-4 text-rose-400 shrink-0" />
-              <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  반드시 고쳐야 할 팀 핵심 약점
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  다음 판 승률을 가장 직접적으로 깎고 있는 운영 구멍
-                </p>
-              </div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                최우선 교정 약점 ({activeWeaknesses.length})
+              </h3>
             </div>
-            <span className="text-xs font-mono tabular-nums text-rose-400 whitespace-nowrap shrink-0">
-              교정 {activeWeaknesses.length}
-            </span>
+            <button
+              type="button"
+              onClick={onGoToCoach}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-[#E6C577] cursor-pointer"
+            >
+              <span>AI 감독실 상세</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
 
-          <div className="space-y-3">
-            {activeWeaknesses.map((item) => (
-              <div
-                key={item.key}
-                className="bg-[#0D141F] border border-[#1E293B] rounded-md p-4 space-y-1.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-rose-400">
-                    {item.category}
-                  </span>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                    {item.evidence}
-                  </span>
-                </div>
-                <p className="text-sm font-semibold text-slate-100 leading-snug">
-                  {item.title}
-                </p>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {item.coachingNote}
-                </p>
-                {item.matchExamples && item.matchExamples.length > 0 && (
-                  <p className="text-[11px] font-mono tabular-nums text-amber-300/90">
-                    <span className="font-sans text-slate-500 mr-1.5">발생 사례:</span>
-                    {item.matchExamples.join(' · ')}
-                  </p>
-                )}
-                {item.actionSteps && item.actionSteps.length > 0 && (
-                  <ul className="pt-2 border-t border-[#1E293B]/70 space-y-1 text-xs text-slate-200">
-                    {item.actionSteps.map((step, sIdx) => (
-                      <li key={sIdx} className="flex items-start gap-2 leading-relaxed">
-                        <span className="font-mono tabular-nums text-[11px] text-rose-400 shrink-0 mt-0.5">
-                          0{sIdx + 1}
+          <div className="space-y-2.5">
+            {activeWeaknesses.map((item) => {
+              const isOpen = Boolean(expandedCardKeys[item.key]);
+              return (
+                <div
+                  key={item.key}
+                  className="bg-[#0D141F] border border-[#1E293B] rounded-md p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-semibold text-rose-400">
+                          {item.category}
                         </span>
-                        <span>{step}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+                        <span className="text-slate-600">·</span>
+                        <span className="font-mono tabular-nums text-slate-400">
+                          {item.evidence}
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-slate-100 leading-snug">
+                        {item.title}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleCardDetail(item.key)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-400 hover:text-slate-200 bg-[#111926] border border-[#1E293B] rounded shrink-0 cursor-pointer"
+                    >
+                      <span>{isOpen ? '접기' : '요약'}</span>
+                      {isOpen ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <div className="pt-2 border-t border-[#1E293B]/70 space-y-2">
+                      <p className="text-xs text-slate-300 leading-relaxed">
+                        {item.coachingNote}
+                      </p>
+                      {item.matchExamples && item.matchExamples.length > 0 && (
+                        <p className="text-[11px] font-mono tabular-nums text-amber-300/90">
+                          <span className="font-sans text-slate-500 mr-1.5">사례:</span>
+                          {item.matchExamples.join(' · ')}
+                        </p>
+                      )}
+                      {item.actionSteps && item.actionSteps.length > 0 && (
+                        <ul className="space-y-1 text-xs text-slate-200">
+                          {item.actionSteps.map((step, sIdx) => (
+                            <li key={sIdx} className="flex items-start gap-2 leading-relaxed">
+                              <span className="font-mono tabular-nums text-[11px] text-rose-400 shrink-0 mt-0.5">
+                                0{sIdx + 1}
+                              </span>
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* 3. Next-Game 3 Voice-Call Promises + Live Shared Team Checklist */}
+      {/* === L1 + L2: VOICE-CALL PROMISES + COMPACT SHARED CHECKLIST === */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <div className="xl:col-span-7 bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-[#1E293B]">
+        {/* Left: Next-Game 3 Voice-Call Promises */}
+        <div className="xl:col-span-7 bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-[#3B82F6] shrink-0" />
-              <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  다음 판 인게임 팀 보이스 콜 약속 3가지
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  큐 시작 전 딱 3마디만 맞추고 들어가면 승률이 가장 빠르게 달라지는 약속
-                </p>
-              </div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                다음 판 보이스 콜 약속 3가지
+              </h3>
             </div>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
-              원클릭 체크리스트 연동
-            </span>
+            <button
+              type="button"
+              onClick={onGoToCoach}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-[#E6C577] cursor-pointer"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>AI 진단 근거</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {activeVoicePromises.map((promise, idx) => {
               const isPinned = pinnedTeamTitles.has(promise.title.trim());
               return (
                 <div
                   key={promise.key}
-                  className="bg-[#0D141F] border border-[#1E293B] rounded-md p-4 space-y-2.5"
+                  className="bg-[#0D141F] border border-[#1E293B] rounded-md p-3.5 space-y-2"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                    <div className="space-y-1">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
                         <span className="font-mono font-bold text-[#3B82F6]">
-                          약속 0{idx + 1}
+                          0{idx + 1}
                         </span>
-                        <span className="text-slate-600">·</span>
                         <span className="text-amber-300 font-medium">
                           {promise.timingTag}
                         </span>
                         <span className="text-slate-600">·</span>
-                        <span className="text-slate-400">
-                          {DIFFICULTY_LABELS[promise.difficulty]}
+                        <span className="text-slate-400 font-mono">
+                          목표 {promise.goalValue}
                         </span>
                       </div>
                       <h4 className="text-sm font-semibold text-slate-100 leading-snug">
@@ -633,25 +785,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       }`}
                     >
                       {isPinned
-                        ? '체크리스트 등록됨'
+                        ? '등록됨'
                         : pinningKey === promise.key
                           ? '등록 중...'
-                          : '체크리스트에 추가'}
+                          : '체크리스트 추가'}
                     </button>
                   </div>
 
-                  <div className="bg-[#111926] border border-[#1E293B] rounded px-3.5 py-2.5 text-xs font-medium text-slate-100 leading-relaxed">
+                  <div className="bg-[#111926] border border-[#1E293B] rounded px-3 py-2 text-xs font-medium text-slate-200 leading-relaxed">
                     {promise.voiceScript}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="text-slate-400">{promise.whyNow}</span>
-                    <span className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                      현재 {promise.currentValue} →{' '}
-                      <strong className="text-emerald-400 font-semibold">
-                        {promise.goalValue}
-                      </strong>
-                    </span>
                   </div>
                 </div>
               );
@@ -659,16 +801,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        {/* Right: Shared Team Checklist */}
-        <div className="xl:col-span-5 bg-[#111926] border border-[#1E293B] rounded-lg p-5 flex flex-col gap-4">
+        {/* Right: Compact Shared Team Checklist */}
+        <div className="xl:col-span-5 bg-[#111926] border border-[#1E293B] rounded-lg p-5 flex flex-col gap-3.5">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
-            <div>
+            <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-slate-100">
-                팀 공유 약속 체크리스트
+                팀 공유 체크리스트
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
-                완료 {completedTeamCount} / {teamActions.length}
-              </p>
+              <span className="text-xs font-mono tabular-nums text-slate-400">
+                {completedTeamCount}/{teamActions.length}
+              </span>
             </div>
             <button
               type="button"
@@ -738,62 +880,88 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           )}
 
           {teamActions.length === 0 ? (
-            <div className="bg-[#0D141F] border border-[#1E293B] rounded-md p-6 text-center space-y-1.5 my-auto">
+            <div className="bg-[#0D141F] border border-[#1E293B] rounded-md p-6 text-center space-y-1 my-auto">
               <p className="text-xs font-medium text-slate-300">
-                아직 등록된 팀 약속이 없습니다
+                등록된 팀 약속이 없습니다
               </p>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                왼쪽 보이스 콜 약속에서 &apos;체크리스트에 추가&apos;를 눌러 다음 판 팀 목표로 고정해 보세요.
+              <p className="text-[11px] text-slate-500">
+                왼쪽 보이스 콜 약속에서 &apos;체크리스트 추가&apos;를 눌러 보세요.
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5 overflow-y-auto max-h-[380px] pr-0.5">
+            <div className="space-y-2 overflow-y-auto max-h-[380px] pr-0.5">
               {teamActions.map((act) => {
                 const done = act.status === 'done';
+                const isExpanded = Boolean(expandedActionIds[act.id]);
                 return (
                   <div
                     key={act.id}
-                    className={`bg-[#0D141F] border border-[#1E293B] rounded-md p-3.5 flex items-start gap-3 ${
+                    className={`bg-[#0D141F] border border-[#1E293B] rounded-md px-3 py-2.5 space-y-1.5 ${
                       done ? 'opacity-65' : ''
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onToggleAction(act.id, done ? 'open' : 'done')}
-                      aria-label={done ? '미완료로 변경' : '완료 표시'}
-                      className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                        done
-                          ? 'bg-emerald-500 border-emerald-500 text-[#0B111A]'
-                          : 'border-slate-500 hover:border-[#3B82F6]'
-                      }`}
-                    >
-                      {done && <Check className="w-3 h-3 stroke-[3]" />}
-                    </button>
-
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <p
-                        className={`text-xs font-semibold leading-snug ${
-                          done ? 'line-through text-slate-400' : 'text-slate-100'
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onToggleAction(act.id, done ? 'open' : 'done')}
+                        aria-label={done ? '미완료로 변경' : '완료 표시'}
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                          done
+                            ? 'bg-emerald-500 border-emerald-500 text-[#0B111A]'
+                            : 'border-slate-500 hover:border-[#3B82F6]'
                         }`}
                       >
-                        {act.title}
-                      </p>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        {act.howToExecute}
-                      </p>
-                      <p className="text-[11px] font-mono tabular-nums text-slate-500">
-                        목표 {act.goalValue} · {DIFFICULTY_LABELS[act.difficulty]}
-                      </p>
+                        {done && <Check className="w-3 h-3 stroke-[3]" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleActionDetail(act.id)}
+                        className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span
+                          className={`text-xs font-semibold truncate ${
+                            done ? 'line-through text-slate-400' : 'text-slate-100'
+                          }`}
+                        >
+                          {act.title}
+                        </span>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                          {act.goalValue}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleActionDetail(act.id)}
+                        aria-label="상세 보기"
+                        className="p-0.5 text-slate-500 hover:text-slate-300 shrink-0 cursor-pointer"
+                      >
+                        {isExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onDeleteAction(act.id)}
+                        aria-label="삭제"
+                        className="p-0.5 text-slate-500 hover:text-rose-400 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteAction(act.id)}
-                      aria-label="삭제"
-                      className="p-1 text-slate-500 hover:text-rose-400 shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {isExpanded && (
+                      <div className="pl-6.5 pt-1 border-t border-[#1E293B]/60 space-y-1 text-[11px]">
+                        <p className="text-slate-300 leading-relaxed">{act.howToExecute}</p>
+                        <p className="font-mono tabular-nums text-slate-500">
+                          {DIFFICULTY_LABELS[act.difficulty]}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 );
               })}

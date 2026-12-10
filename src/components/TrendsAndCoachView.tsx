@@ -26,6 +26,7 @@ interface TrendsAndCoachViewProps {
   syncing: boolean;
   syncError: string | null;
   externalReport?: AiCoachReport | null;
+  initialSubTab?: SubTab;
   onReportUpdated?: (report: AiCoachReport | null) => void;
   onAccumulateMatches: () => Promise<void>;
   onAddCoachAction: (action: AiCoachRecommendedAction) => Promise<void>;
@@ -83,12 +84,17 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
   syncing,
   syncError,
   externalReport,
+  initialSubTab = 'trends',
   onReportUpdated,
   onAccumulateMatches,
   onAddCoachAction,
   onSelectMember,
 }) => {
-  const [subTab, setSubTab] = useState<SubTab>('trends');
+  const [subTab, setSubTab] = useState<SubTab>(initialSubTab);
+
+  React.useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
