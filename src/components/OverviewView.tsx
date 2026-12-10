@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -121,43 +120,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const activeGrowthDirectionTag =
     aiTeam?.growthDirectionTag || briefing.growthDirectionTag;
 
+  // Strengths/weaknesses are shown only when the AI coach report provides them.
+  // The rule-based fallback overlapped heavily with the 5-stage game-flow diagnosis.
   const activeStrengths = useMemo(() => {
-    if (aiTeam?.strengths && aiTeam.strengths.length > 0) {
-      return aiTeam.strengths.map((s, idx) => ({
-        key: `ai_team_str_${idx}`,
-        category: s.category,
-        title: s.title,
-        evidence: s.evidence,
-        coachingNote: s.detail,
-        actionSteps: s.actionSteps,
-        matchExamples: s.matchExamples,
-      }));
-    }
-    return briefing.strengths.map((s) => ({
-      ...s,
-      actionSteps: undefined as string[] | undefined,
-      matchExamples: undefined as string[] | undefined,
+    if (!aiTeam?.strengths || aiTeam.strengths.length === 0) return [];
+    return aiTeam.strengths.map((s, idx) => ({
+      key: `ai_team_str_${idx}`,
+      category: s.category,
+      title: s.title,
+      evidence: s.evidence,
+      coachingNote: s.detail,
+      actionSteps: s.actionSteps,
+      matchExamples: s.matchExamples,
     }));
-  }, [aiTeam, briefing.strengths]);
+  }, [aiTeam]);
 
   const activeWeaknesses = useMemo(() => {
-    if (aiTeam?.weaknesses && aiTeam.weaknesses.length > 0) {
-      return aiTeam.weaknesses.map((w, idx) => ({
-        key: `ai_team_weak_${idx}`,
-        category: w.category,
-        title: w.title,
-        evidence: w.evidence,
-        coachingNote: w.detail,
-        actionSteps: w.actionSteps,
-        matchExamples: w.matchExamples,
-      }));
-    }
-    return briefing.growthPoints.map((g) => ({
-      ...g,
-      actionSteps: undefined as string[] | undefined,
-      matchExamples: undefined as string[] | undefined,
+    if (!aiTeam?.weaknesses || aiTeam.weaknesses.length === 0) return [];
+    return aiTeam.weaknesses.map((w, idx) => ({
+      key: `ai_team_weak_${idx}`,
+      category: w.category,
+      title: w.title,
+      evidence: w.evidence,
+      coachingNote: w.detail,
+      actionSteps: w.actionSteps,
+      matchExamples: w.matchExamples,
     }));
-  }, [aiTeam, briefing.growthPoints]);
+  }, [aiTeam]);
 
   const aiVoiceRecommendations = useMemo(() => {
     if (!aiTeam?.voiceCallPromises || aiTeam.voiceCallPromises.length === 0) {
@@ -204,25 +193,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     );
   }
 
-  const { asymmetry } = briefing;
   const visibleStripMatches = briefing.recentMatches.slice(0, 5);
   const latestMatchId = visibleStripMatches[0]?.matchId || matches[0]?.matchId || '';
 
   // Micro-visualization helpers
   const winRingCircumference = 2 * Math.PI * 16;
   const winRingDash = Math.max(0, Math.min(100, briefing.winRate)) / 100 * winRingCircumference;
-  const goldBarPct = Math.max(
-    10,
-    Math.min(100, Math.round(((briefing.avgGoldDiff15 + 2500) / 5000) * 100))
-  );
-  const visionBarPct = Math.max(4, Math.min(100, briefing.objectiveVisionRate));
-  const effDmgPct = Math.max(4, Math.min(100, briefing.teamEffectiveDmgRatio));
 
   return (
     <div className="space-y-6">
       {/* === L1: CONTROL TOWER ASYMMETRIC BENTO (8-col Light Pulse + 4-col Deep Forest AI Anchor) === */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        {/* Left 8 Cols: Horizon Controls + 4 Tactile Bento KPIs + Recent 5 Match Strip */}
+        {/* Left 8 Cols: Horizon Controls + 3 Pulse KPIs + Recent 5 Match Strip */}
         <div className="xl:col-span-8 rp-card p-5 sm:p-6 flex flex-col justify-between gap-5">
           {/* Top Controls Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -263,8 +245,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
 
-          {/* 4 Tactile Bento Pulse KPIs */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* 3 Pulse KPIs: Win Rate + Strongest / Weakest Game-Flow Stage */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             {/* KPI 01: Win Rate with Radial Ring */}
             <div className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors">
               <div className="flex items-start justify-between gap-3">
@@ -321,136 +303,79 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
 
-            {/* KPI 02: 15m Gold Diff + Hatched Bar */}
-            <div className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+            {/* KPI 02: Strongest Game-Flow Stage */}
+            {flowDiagnosis.strongestStage && (
+              <button
+                type="button"
+                onClick={() => setSelectedStageId(flowDiagnosis.strongestStage!.id)}
+                className="text-left rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#BEF264] transition-colors cursor-pointer"
+              >
+                <div className="space-y-1.5">
                   <p className="text-xs font-medium text-[#5A665C]">
                     <span className="font-mono text-[11px] text-[#4D7C0F] mr-1.5">02</span>
-                    15분 골드 · 라인 편차
+                    가장 잘하는 단계
                   </p>
-                  <span className="text-[11px] font-mono tabular-nums text-[#5A665C]">
-                    편차 {asymmetry.avgLaneSpread15}G
-                  </span>
+                  <p className="text-lg font-extrabold text-[#121A14] leading-tight">
+                    {flowDiagnosis.strongestStage.title}
+                  </p>
+                  <p className="text-xs font-mono tabular-nums text-[#3F6212] font-bold">
+                    {flowDiagnosis.strongestStage.primaryLabel}{' '}
+                    {flowDiagnosis.strongestStage.primaryValue}
+                  </p>
                 </div>
-                <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E1E5DC] text-xs">
+                  <span className="text-[#5A665C] truncate">
+                    0{flowDiagnosis.strongestStage.order} · {flowDiagnosis.strongestStage.phaseLabel}
+                  </span>
                   <span
-                    className={`text-2xl sm:text-[28px] font-extrabold font-mono tabular-nums tracking-tight leading-none ${
-                      briefing.avgGoldDiff15 >= 0 ? 'text-[#3F6212]' : 'text-[#CA8A04]'
-                    }`}
+                    className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${flowStatusBadgeClass(
+                      flowDiagnosis.strongestStage.status
+                    )}`}
                   >
-                    {formatSigned(briefing.avgGoldDiff15)}G
+                    {flowDiagnosis.strongestStage.statusLabel}
                   </span>
                 </div>
-                <div className="h-2.5 w-full rounded-full overflow-hidden rp-hatch-bar border border-[#E1E5DC]">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${goldBarPct}%`,
-                      backgroundColor: briefing.avgGoldDiff15 >= 0 ? '#84CC16' : '#CA8A04',
-                    }}
-                  />
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E1E5DC] text-xs">
-                <span className="text-[#5A665C] font-mono tabular-nums truncate">
-                  비대칭 {asymmetry.asymmetricMatchCount}/{asymmetry.totalAnalyzedCount}경기
-                </span>
-                {latestMatchId && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectMatch(latestMatchId, 'flow')}
-                    className="inline-flex items-center gap-1 text-[#4D7C0F] hover:text-[#365314] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <span>경기 흐름</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
+              </button>
+            )}
 
-            {/* KPI 03: Objective 60s Vision + Hatched Bar */}
-            <div className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+            {/* KPI 03: Weakest Game-Flow Stage */}
+            {flowDiagnosis.weakestStage && (
+              <button
+                type="button"
+                onClick={() => setSelectedStageId(flowDiagnosis.weakestStage!.id)}
+                className="text-left rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#FECDD3] transition-colors cursor-pointer"
+              >
+                <div className="space-y-1.5">
                   <p className="text-xs font-medium text-[#5A665C]">
-                    <span className="font-mono text-[11px] text-[#4D7C0F] mr-1.5">03</span>
-                    오브젝트 60초 전 시야
+                    <span className="font-mono text-[11px] text-[#BE123C] mr-1.5">03</span>
+                    가장 보완이 필요한 단계
                   </p>
-                  <span className="text-xs font-mono font-semibold tabular-nums text-[#121A14]">
-                    확보 {briefing.objectiveSecureRate}%
-                  </span>
-                </div>
-                <span
-                  className={`block text-2xl sm:text-[28px] font-extrabold font-mono tabular-nums tracking-tight leading-none ${
-                    briefing.objectiveVisionRate >= 60 ? 'text-[#3F6212]' : 'text-[#CA8A04]'
-                  }`}
-                >
-                  {briefing.objectiveVisionRate}%
-                </span>
-                <div className="h-2.5 w-full rounded-full overflow-hidden rp-hatch-bar border border-[#E1E5DC]">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${visionBarPct}%`,
-                      backgroundColor: briefing.objectiveVisionRate >= 60 ? '#84CC16' : '#CA8A04',
-                    }}
-                  />
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E1E5DC] text-xs">
-                <span className="text-[#5A665C] truncate">1분 전 선시야 선점</span>
-                <button
-                  type="button"
-                  onClick={onGoToPrinciples}
-                  className="inline-flex items-center gap-1 text-[#4D7C0F] hover:text-[#365314] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>분석 기준</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* KPI 04: Effective Damage & Value Death */}
-            <div className="rp-card-subtle p-4 flex flex-col justify-between gap-3 hover:border-[#C8D0BF] transition-colors">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-[#5A665C]">
-                    <span className="font-mono text-[11px] text-[#4D7C0F] mr-1.5">04</span>
-                    유효 딜 · 가치 데스
+                  <p className="text-lg font-extrabold text-[#121A14] leading-tight">
+                    {flowDiagnosis.weakestStage.title}
                   </p>
-                  <span className="text-xs font-mono font-semibold tabular-nums text-[#4D7C0F]">
-                    가치 {briefing.teamValueDeathRate}%
-                  </span>
-                </div>
-                <span className="block text-2xl sm:text-[28px] font-extrabold text-[#121A14] font-mono tabular-nums tracking-tight leading-none">
-                  {briefing.teamEffectiveDmgRatio}%
-                </span>
-                <div className="h-2.5 w-full rounded-full overflow-hidden bg-[#E9EDE6] flex">
-                  <div
-                    className="h-full bg-[#132118] rounded-l-full"
-                    style={{ width: `${effDmgPct}%` }}
-                  />
-                  <div
-                    className="h-full bg-[#84CC16]"
-                    style={{ width: `${Math.max(4, Math.min(100 - effDmgPct, 28))}%` }}
-                  />
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E1E5DC] text-xs">
-                <span className="text-[#5A665C] truncate">킬·오브젝트 전환</span>
-                {latestMatchId && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectMatch(latestMatchId, 'roles')}
-                    className="inline-flex items-center gap-1 text-[#4D7C0F] hover:text-[#365314] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  <p
+                    className={`text-xs font-mono tabular-nums font-bold ${flowStatusAccentColor(
+                      flowDiagnosis.weakestStage.status
+                    )}`}
                   >
-                    <span>라인별 성적</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
+                    {flowDiagnosis.weakestStage.primaryLabel}{' '}
+                    {flowDiagnosis.weakestStage.primaryValue}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E1E5DC] text-xs">
+                  <span className="text-[#5A665C] truncate">
+                    0{flowDiagnosis.weakestStage.order} · {flowDiagnosis.weakestStage.phaseLabel}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${flowStatusBadgeClass(
+                      flowDiagnosis.weakestStage.status
+                    )}`}
+                  >
+                    {flowDiagnosis.weakestStage.statusLabel}
+                  </span>
+                </div>
+              </button>
+            )}
           </div>
 
           {/* Compact Recent 5 Match Strip */}
@@ -573,22 +498,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <p className="text-xs text-[#A3B8A9] leading-relaxed">
                 {activeBannerSummary}
               </p>
-            </div>
-
-            {/* Quick Summary Sub-Metrics inside Anchor */}
-            <div className="grid grid-cols-2 gap-2.5 rp-anchor-sub p-3">
-              <div>
-                <p className="text-[11px] text-[#A3B8A9]">핵심 강점</p>
-                <p className="font-mono text-sm font-bold text-[#84CC16] tabular-nums mt-0.5">
-                  {activeStrengths.length}개 확인
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-[#A3B8A9]">최우선 약점</p>
-                <p className="font-mono text-sm font-bold text-[#FDE047] tabular-nums mt-0.5">
-                  {activeWeaknesses.length}개 교정
-                </p>
-              </div>
             </div>
           </div>
 
@@ -752,17 +661,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     {activeStage.summary}
                   </p>
                 </div>
-
-                {latestMatchId && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectMatch(latestMatchId, activeStage.replayTab)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white hover:bg-[#ECFCCB] border border-[#E1E5DC] hover:border-[#BEF264] text-xs font-semibold text-[#121A14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <span>최근 경기에서 확인</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-[#4D7C0F]" />
-                  </button>
-                )}
               </div>
 
               {/* Sub-Metrics Grid */}
@@ -821,7 +719,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </section>
       )}
 
-      {/* === L1 + L2/L3: CORE STRENGTHS vs WEAKNESSES (Editorial Bento) === */}
+      {/* === AI-ONLY: CORE STRENGTHS vs WEAKNESSES (fallback is covered by 5-stage flow diagnosis) === */}
+      {(activeStrengths.length > 0 || activeWeaknesses.length > 0) && (
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Strengths */}
         <div className="rp-card p-5 sm:p-6 space-y-4">
@@ -837,14 +736,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <p className="text-[11px] text-[#5A665C]">승리 공식으로 굳혀야 할 우리 팀 강점</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onGoToCoach}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A665C] hover:text-[#4D7C0F] cursor-pointer"
-            >
-              <span>AI 감독실</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
 
           <div className="space-y-2.5">
@@ -931,14 +822,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <p className="text-[11px] text-[#5A665C]">승률을 가장 크게 깎아먹는 반복 패턴</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onGoToCoach}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A665C] hover:text-[#E11D48] cursor-pointer"
-            >
-              <span>AI 감독실</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
 
           <div className="space-y-2.5">
@@ -1011,6 +894,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
       </section>
+      )}
 
       {/* === L2: GAME-FLOW GROUNDED NEXT-GAME RECOMMENDATIONS (NO CHECKLIST) === */}
       <section className="rp-card p-5 sm:p-6 space-y-4">
@@ -1056,15 +940,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </button>
               </div>
             )}
-            <button
-              type="button"
-              onClick={onGoToCoach}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A665C] hover:text-[#4D7C0F] cursor-pointer whitespace-nowrap"
-            >
-              <Bot className="w-3.5 h-3.5" />
-              <span>AI 감독실</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
 

@@ -35,7 +35,6 @@ export interface GameFlowStageEval {
   missWinRate: number | null;
   metSample: string;
   missSample: string;
-  replayTab: 'draft' | 'flow' | 'roles' | 'stats';
   recommendation: {
     timingTag: string;
     title: string;
@@ -132,14 +131,12 @@ function extractMatchFlowRaw(m: AnalyzedMatch): MatchFlowRaw {
 
   const objTotal = objs.length;
   const objSecured = objs.filter((o) => o.securedByUs).length;
-  const objVisionReadyCount = objs.filter((o) => {
-    if (o.setupPhase?.status === 'advantage') return true;
-    if (o.setupPhase?.status === 'blind') return false;
-    return (
-      o.allyWardsPlaced60s + o.allyWardsCleared60s >= o.enemyWardsPlaced60s &&
-      o.allyWardsPlaced60s >= 2
-    );
-  }).length;
+  // Same rule as teamAnalytics.objectiveVisionScoreRate so the number matches other pages.
+  const objVisionReadyCount = objs.filter(
+    (o) =>
+      o.allyWardsPlaced60s >= 2 ||
+      (o.allyWardsPlaced60s >= 1 && o.allyWardsCleared60s >= 1)
+  ).length;
   const objBlindCount = objs.filter((o) => o.setupPhase?.status === 'blind').length;
   const objNumAdv =
     objTotal > 0
@@ -310,7 +307,6 @@ export function computeTeamGameFlowDiagnosis(
     lossAvgDisplay:
       lossGd15 !== null ? `${lossGd15 >= 0 ? '+' : ''}${lossGd15.toLocaleString()}G` : '-',
     ...s1Split,
-    replayTab: 'flow',
     recommendation:
       avgEarlyDeaths > 10
         ? {
@@ -425,7 +421,6 @@ export function computeTeamGameFlowDiagnosis(
     winAvgDisplay: winVisionRate !== null ? `${winVisionRate}%` : '-',
     lossAvgDisplay: lossVisionRate !== null ? `${lossVisionRate}%` : '-',
     ...s2Split,
-    replayTab: 'flow',
     recommendation: {
       timingTag: '오브젝트 75초 전',
       title: '서폿·정글 2인 동행 선시야 & 블라인드 진입 금지',
@@ -524,7 +519,6 @@ export function computeTeamGameFlowDiagnosis(
     winAvgDisplay: winObjRate !== null ? `${winObjRate}%` : '-',
     lossAvgDisplay: lossObjRate !== null ? `${lossObjRate}%` : '-',
     ...s3Split,
-    replayTab: 'flow',
     recommendation: {
       timingTag: '오브젝트 45초 전',
       title: '미드·사이드 선푸시 후 먼저 합류 · 열세 시 과감한 교환',
@@ -611,7 +605,6 @@ export function computeTeamGameFlowDiagnosis(
     winAvgDisplay: winPreObj !== null ? `${winPreObj}회` : '-',
     lossAvgDisplay: lossPreObj !== null ? `${lossPreObj}회` : '-',
     ...s4Split,
-    replayTab: 'flow',
     recommendation: {
       timingTag: '중후반 15분+',
       title: '오브젝트 1분 전 단독 전진 금지 · 유리할수록 템포 끊기',
@@ -693,7 +686,6 @@ export function computeTeamGameFlowDiagnosis(
     winAvgDisplay: winTfSurv !== null ? `${winTfSurv}%` : '-',
     lossAvgDisplay: lossTfSurv !== null ? `${lossTfSurv}%` : '-',
     ...s5Split,
-    replayTab: 'roles',
     recommendation: {
       timingTag: '한타 직전 · 직후',
       title: '포커싱 통일 + 한타 승리 직후 포탑·바론 즉시 전환',
