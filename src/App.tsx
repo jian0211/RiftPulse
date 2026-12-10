@@ -731,12 +731,7 @@ export default function App() {
 
         {/* Sub-Toolbar for Match Status */}
         {activeView !== 'roster' && (
-          <div className="border-b border-[#1E293B] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#0D141F]">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" aria-hidden="true" />
-              자유랭크 5:5 (3인+) 기준
-            </div>
-
+          <div className="border-b border-[#1E293B] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-end gap-3 bg-[#0D141F]">
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
               {filteredMatches[0] && (
                 <span>
