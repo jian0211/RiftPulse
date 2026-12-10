@@ -3,6 +3,7 @@ import {
   Activity,
   Bot,
   Crosshair,
+  ExternalLink,
   History,
   LayoutDashboard,
   Map as MapIcon,
@@ -19,7 +20,13 @@ import { MatchHistoryView } from './components/MatchHistoryView';
 import { OverviewView } from './components/OverviewView';
 import { TeamMacroView } from './components/TeamMacroView';
 import { TeamRosterView } from './components/TeamRosterView';
-import { api, ApiError, IS_STATIC_MODE, WorkspaceBundle } from './lib/api';
+import {
+  api,
+  ApiError,
+  IS_STATIC_MODE,
+  reloadStaticSnapshot,
+  WorkspaceBundle,
+} from './lib/api';
 import {
   computeTeamAnalytics,
   filterMatchesByQueue,
@@ -668,15 +675,44 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {IS_STATIC_MODE ? (
-              <span
-                title="GitHub Pages 읽기 전용 미리보기 모드입니다. 동기화 및 AI 생성 기능은 로컬 서버에서 사용할 수 있습니다."
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#131C2B] border border-[#283548] text-slate-300 whitespace-nowrap shrink-0"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
-                <span>스냅샷 미리보기 (읽기 전용)</span>
-              </span>
+              <>
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={async () => {
+                    setSyncing(true);
+                    try {
+                      const snap = await reloadStaticSnapshot();
+                      setWorkspace(snap.workspace);
+                      if (snap.coachState?.latestReport) {
+                        setCoachReport(snap.coachState.latestReport);
+                      }
+                      showToast('최신 스냅샷 데이터를 다시 불러왔습니다.');
+                    } catch {
+                      showToast('스냅샷을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+                    } finally {
+                      setSyncing(false);
+                    }
+                  }}
+                  title="GitHub Pages에 반영된 최신 스냅샷 데이터를 다시 불러옵니다."
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#131C2B] hover:bg-[#192436] border border-[#283548] text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">새로고침</span>
+                </button>
+                <a
+                  href="https://github.com/jian0211/RiftPulse/actions/workflows/sync-riot.yml"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="GitHub Actions에서 Riot API 최신 경기 동기화를 수동 실행합니다 (Run workflow)."
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Riot 동기화</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </>
             ) : (
               <button
                 type="button"

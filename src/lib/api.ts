@@ -40,21 +40,29 @@ export class ApiError extends Error {
 
 let cachedSnapshotPromise: Promise<StaticSnapshot> | null = null;
 
-function loadSnapshot(): Promise<StaticSnapshot> {
-  if (!cachedSnapshotPromise) {
-    const url = `${import.meta.env.BASE_URL}snapshot.json`;
-    cachedSnapshotPromise = fetch(url).then(async (res) => {
-      if (!res.ok) {
-        throw new ApiError(
-          res.status,
-          '정적 스냅샷 데이터를 불러오지 못했습니다.',
-          'SNAPSHOT_LOAD_FAILED'
-        );
+function loadSnapshot(bustCache = false): Promise<StaticSnapshot> {
+  if (!cachedSnapshotPromise || bustCache) {
+    const query = bustCache ? `?t=${Date.now()}` : '';
+    const url = `${import.meta.env.BASE_URL}snapshot.json${query}`;
+    cachedSnapshotPromise = fetch(url, { cache: bustCache ? 'no-store' : 'default' }).then(
+      async (res) => {
+        if (!res.ok) {
+          cachedSnapshotPromise = null;
+          throw new ApiError(
+            res.status,
+            '정적 스냅샷 데이터를 불러오지 못했습니다.',
+            'SNAPSHOT_LOAD_FAILED'
+          );
+        }
+        return (await res.json()) as StaticSnapshot;
       }
-      return (await res.json()) as StaticSnapshot;
-    });
+    );
   }
   return cachedSnapshotPromise;
+}
+
+export function reloadStaticSnapshot(): Promise<StaticSnapshot> {
+  return loadSnapshot(true);
 }
 
 function rejectReadOnly(actionLabel: string): never {

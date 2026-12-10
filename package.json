@@ -7,6 +7,7 @@
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
+    "sync:riot": "tsx scripts/sync-riot.ts",
     "export:snapshot": "tsx scripts/export-snapshot.ts",
     "build:pages": "tsx scripts/export-snapshot.ts && VITE_STATIC_MODE=true VITE_BASE_PATH=/RiftPulse/ vite build",
     "preview": "vite preview",
