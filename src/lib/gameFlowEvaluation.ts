@@ -537,19 +537,23 @@ export function computeTeamGameFlowDiagnosis(
   const avgPreObjDeaths = Number(avg(scoped.map((r) => r.preObjDeaths)).toFixed(1));
   const avgIsoDeaths = Number(avg(scoped.map((r) => r.isolatedDeaths)).toFixed(1));
   const throwCount = scoped.filter((r) => r.hasThrow).length;
+  const throwRate = scoped.length > 0 ? throwCount / scoped.length : 0;
+  const throwRatePct = Math.round(throwRate * 100);
   const totalValueDeaths = scoped.reduce((s, r) => s + r.valueDeaths, 0);
   const totalDeathsAll = scoped.reduce((s, r) => s + r.totalDeaths, 0);
   const valueDeathRate =
     totalDeathsAll > 0 ? Math.round((totalValueDeaths / totalDeathsAll) * 100) : 0;
 
   const s4Status: GameFlowStatus =
-    avgPreObjDeaths <= 4 && avgIsoDeaths <= 5.5 && throwCount === 0
+    avgPreObjDeaths <= 4 && avgIsoDeaths <= 5.5 && throwRate <= 0.15
       ? 'good'
       : avgPreObjDeaths <= 6 && avgIsoDeaths <= 7.5
         ? 'warn'
         : 'weak';
   const s4Score = clamp(
-    Math.round(92 - avgPreObjDeaths * 7.5 - Math.max(0, avgIsoDeaths - 3) * 4 - throwCount * 10),
+    Math.round(
+      92 - avgPreObjDeaths * 6.5 - Math.max(0, avgIsoDeaths - 5.5) * 3.5 - throwRate * 40
+    ),
     10,
     98
   );
@@ -591,9 +595,9 @@ export function computeTeamGameFlowDiagnosis(
       },
       {
         label: '리드 소실(던짐)',
-        value: `${throwCount}/${scoped.length}경기`,
-        target: '0경기',
-        met: throwCount === 0,
+        value: `${throwCount}/${scoped.length}경기 (${throwRatePct}%)`,
+        target: '≤ 15%',
+        met: throwRate <= 0.15,
       },
       {
         label: '가치 데스 비율',

@@ -17,6 +17,44 @@ function clampScore(val: number): number {
   return Math.max(22, Math.min(98, Math.round(val)));
 }
 
+const ROLE_VSPM_BASE: Record<Role, number> = {
+  TOP: 0.85,
+  JUG: 1.2,
+  MID: 0.85,
+  ADC: 0.8,
+  SUP: 2.2,
+};
+
+const ROLE_WARD_CLEAR_BASE: Record<Role, number> = {
+  TOP: 2.4,
+  JUG: 5.2,
+  MID: 3.1,
+  ADC: 3.8,
+  SUP: 7.5,
+};
+
+const ROLE_CSPM_BASE: Record<Role, number> = {
+  TOP: 6.6,
+  JUG: 5.8,
+  MID: 6.8,
+  ADC: 7.2,
+  SUP: 1.2,
+};
+
+function roleWeightedBaseline(p: PlayerAggregate, byRole: Record<Role, number>): number {
+  let totalGames = 0;
+  let weightedSum = 0;
+  for (const r of ROLES) {
+    const count = p.roleCounts?.[r] ?? 0;
+    if (count > 0) {
+      totalGames += count;
+      weightedSum += count * byRole[r];
+    }
+  }
+  if (totalGames > 0) return weightedSum / totalGames;
+  return byRole[p.primaryRole || 'MID'];
+}
+
 function computePlayerFiveAxes(p: PlayerAggregate): {
   laning: number;
   vision: number;
@@ -24,46 +62,39 @@ function computePlayerFiveAxes(p: PlayerAggregate): {
   tempo: number;
   impact: number;
 } {
-  // 1. Laning 주도력 (15m gold/cs/plates)
+  // 1. Laning 주도력 (순수 15분 골드/CS/경험치 격차 — 시즌 2026 전체 포탑 방패 누적 왜곡 제거)
   const laning = clampScore(
-    56 + p.avgGoldDiff15 / 32 + p.avgCsDiff15 * 0.9 + (p.avgTurretPlates - 1.2) * 5
+    58 + p.avgGoldDiff15 / 35 + p.avgCsDiff15 * 0.85 + p.avgXpDiff15 / 120
   );
 
-  // 2. 시야 기여도 (VSPM + 적 와드 제거 — 단순 제어와드 구매 수 제외)
-  const vspmBase = p.primaryRole === 'SUP' ? 1.8 : p.primaryRole === 'JUG' ? 1.1 : 0.75;
-  const clearBase = p.primaryRole === 'SUP' ? 6.0 : p.primaryRole === 'JUG' ? 3.5 : 2.0;
-  const vspmRatio = p.avgVspm / vspmBase;
-  const clearRatio = p.avgWardsCleared / clearBase;
+  // 2. 시야 기여도 (포지션 출전 비율 가중 VSPM + 적 와드 제거, 기준치 1.0배 = 58점 중심)
+  const vspmBase = roleWeightedBaseline(p, ROLE_VSPM_BASE);
+  const clearBase = roleWeightedBaseline(p, ROLE_WARD_CLEAR_BASE);
+  const vspmRatio = vspmBase > 0 ? p.avgVspm / vspmBase : 1;
+  const clearRatio = clearBase > 0 ? p.avgWardsCleared / clearBase : 1;
   const vision = clampScore(
-    30 + Math.min(1.35, vspmRatio) * 40 + Math.min(1.35, clearRatio) * 24
+    58 +
+      Math.max(-0.8, Math.min(0.9, vspmRatio - 1)) * 32 +
+      Math.max(-0.8, Math.min(0.9, clearRatio - 1)) * 18
   );
 
-  // 3. 생존 · 안정성 (한타 생존율 + 오브젝트 직전/고립/손해 데스 억제)
+  // 3. 생존 · 안정성 (한타 생존율 + 오브젝트 직전/고립/손해 데스 억제, 기준치 = 58점 중심)
   const survivability = clampScore(
-    64 +
-      (p.avgTeamfightSurvivalRate - 55) * 0.8 -
-      p.avgIsolatedDeaths * 11 -
-      p.avgPreObjectiveDeaths * 16 -
-      Math.max(0, p.avgCostlyDeaths - 2) * 6
+    58 +
+      (p.avgTeamfightSurvivalRate - 58) * 1.1 -
+      (p.avgIsolatedDeaths - 2.0) * 10 -
+      (p.avgPreObjectiveDeaths - 0.9) * 14 -
+      (p.avgCostlyDeaths - 2.3) * 5
   );
 
-  // 4. 성장 · 오브젝트 템포 (CSPM 또는 서폿 KP + 포탑/오브젝트 전환 — 골드 묵히기 제외)
-  const cspmBase =
-    p.primaryRole === 'ADC'
-      ? 7.2
-      : p.primaryRole === 'MID'
-        ? 6.8
-        : p.primaryRole === 'TOP'
-          ? 6.6
-          : p.primaryRole === 'JUG'
-            ? 5.8
-            : 1.0;
+  // 4. 성장 · 오브젝트 템포 (포지션 비율 가중 CSPM 또는 서폿 KP + 포탑/오브젝트 전환)
+  const cspmBase = roleWeightedBaseline(p, ROLE_CSPM_BASE);
   const tempo =
     p.primaryRole === 'SUP'
-      ? clampScore(48 + (p.avgKp - 52) * 1.1 + p.avgCcSeconds * 0.45)
+      ? clampScore(50 + (p.avgKp - 52) * 1.0 + (p.avgCcSeconds - 30) * 0.45)
       : clampScore(
           54 +
-            (p.avgCspm - cspmBase) * 12 +
+            (p.avgCspm - cspmBase) * 10 +
             Math.min(14, (p.avgTurretDamage + p.avgObjectiveDamage) / 1400)
         );
 
@@ -212,15 +243,13 @@ export function computeMemberGrowthProfile(
     });
   }
 
-  if (
-    (player.primaryRole === 'SUP' && player.avgVspm >= 1.75) ||
-    (player.primaryRole !== 'SUP' && player.avgVspm >= 1.05)
-  ) {
+  const expectedVspm = roleWeightedBaseline(player, ROLE_VSPM_BASE);
+  if (expectedVspm > 0 && player.avgVspm >= expectedVspm * 1.1) {
     strengthCandidates.push({
       key: 'str_vision',
       category: '시야 장악력 (VSPM)',
       title: '높은 분당 시야 점수와 와드 제거로 맵 주도권을 지원하는 습관',
-      evidence: `VSPM ${player.avgVspm}/분 · 적 와드 제거 ${player.avgWardsCleared}개`,
+      evidence: `VSPM ${player.avgVspm}/분 (포지션 기대치 ${expectedVspm.toFixed(2)}) · 적 와드 제거 ${player.avgWardsCleared}개`,
       potentialMessage:
         '꾸준한 시야 장악력을 갖추고 있어 오브젝트 선합류 콜의 중심 역할을 맡기 좋습니다.',
       score: playerAxes.vision + 10,

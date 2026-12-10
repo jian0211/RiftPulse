@@ -213,4 +213,29 @@ describe('computeTeamGameFlowDiagnosis', () => {
     expect(recStatuses[0]).toBe('weak');
     expect(recStatuses[1]).toBe('weak');
   });
+
+  it('keeps risk_management score scale-invariant regardless of total match count', () => {
+    const throwMatch = makeMatch({
+      win: false,
+      throwPoint: {
+        minute: 24,
+        peakLeadGold: 2800,
+        dropGold: 3200,
+        summary: '리드 소실',
+      },
+    });
+    const cleanMatch = makeMatch({ win: true, throwPoint: null });
+    const smallBatch = [throwMatch, cleanMatch, cleanMatch, cleanMatch, cleanMatch]; // 20% throw rate
+    const largeBatch = Array.from({ length: 10 }, () => smallBatch).flat(); // 50 matches, same 20% throw rate
+
+    const smallRisk = computeTeamGameFlowDiagnosis(smallBatch).stages.find(
+      (s) => s.id === 'risk_management'
+    );
+    const largeRisk = computeTeamGameFlowDiagnosis(largeBatch).stages.find(
+      (s) => s.id === 'risk_management'
+    );
+
+    expect(smallRisk?.score).toBe(largeRisk?.score);
+    expect(largeRisk?.score).toBeGreaterThan(50);
+  });
 });
