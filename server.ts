@@ -1009,6 +1009,20 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`RiftPulse server running on http://0.0.0.0:${PORT}`);
+
+    if (
+      process.env.DISCORD_BOT_TOKEN?.trim() &&
+      process.env.DISABLE_DISCORD_BOT?.trim().toLowerCase() !== 'true'
+    ) {
+      import('./server/discord/bot.ts')
+        .then(({ startDiscordBot }) => startDiscordBot())
+        .catch((err) => {
+          console.error(
+            '[Discord Bot] 자동 시작 실패 (웹 대시보드는 정상 동작합니다):',
+            err instanceof Error ? err.message : err
+          );
+        });
+    }
   });
 }
 

@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 public/snapshot.json
+data/*.local.db*
+data/discord-comms.local.db*
+
