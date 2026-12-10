@@ -1,0 +1,879 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  Bot,
+  Crosshair,
+  History,
+  LayoutDashboard,
+  Map as MapIcon,
+  Menu,
+  RefreshCw,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { CoachAgentView } from './components/CoachAgentView';
+import { IndividualView } from './components/IndividualView';
+import { LatestMatchView } from './components/LatestMatchView';
+import { MatchHistoryView } from './components/MatchHistoryView';
+import { OverviewView } from './components/OverviewView';
+import { TeamMacroView } from './components/TeamMacroView';
+import { TeamRosterView } from './components/TeamRosterView';
+import { api, ApiError, WorkspaceBundle } from './lib/api';
+import {
+  computeTeamAnalytics,
+  filterMatchesByQueue,
+} from './lib/analyticsEngine';
+import { formatKstDateTime } from './lib/dateFormat';
+import {
+  AiCoachRecommendedAction,
+  AiCoachReport,
+  DifficultyLevel,
+  MetricKey,
+  QueueFilter,
+  RegionCode,
+  ROLE_LABELS,
+  RosterMember,
+} from './types/analytics';
+
+type NavView =
+  | 'overview'
+  | 'latest'
+  | 'coach'
+  | 'individual'
+  | 'macro'
+  | 'matches'
+  | 'roster';
+
+const TEAM_NAV_ITEMS: Array<{
+  id: Exclude<NavView, 'individual'>;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'overview', label: '팀 코칭 · 5분 브리핑', icon: LayoutDashboard },
+  { id: 'latest', label: '최근 1경기 리포트', icon: Crosshair },
+  { id: 'coach', label: 'AI 감독실 (100경기)', icon: Bot },
+  { id: 'macro', label: '팀 운영 · 히트맵', icon: MapIcon },
+  { id: 'matches', label: '경기 타임라인 · 회고', icon: History },
+  { id: 'roster', label: '6인 멤버 · 동기화', icon: Users },
+];
+
+const VIEW_TITLES: Record<NavView, string> = {
+  overview: '팀 코칭 5분 브리핑',
+  latest: '최근 1경기 정밀 리포트',
+  coach: 'AI 수석 감독실 (최대 100경기)',
+  individual: '개인 성장 페이지',
+  macro: '팀 운영 5대 지표 & 데스 히트맵',
+  matches: '경기별 타임라인 & 팀 회고',
+  roster: '고정 6인 멤버 & Riot API 동기화',
+};
+
+function findMemberByUrlParam(
+  roster: RosterMember[],
+  rawParam: string | null
+): RosterMember | undefined {
+  if (!rawParam) return undefined;
+  const target = rawParam.trim();
+  if (!target) return undefined;
+  return roster.find(
+    (m) =>
+      m.memberKey === target ||
+      m.displayName === target ||
+      m.gameName === target
+  );
+}
+
+export default function App() {
+  const [workspace, setWorkspace] = useState<WorkspaceBundle | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [activeView, setActiveView] = useState<NavView>('overview');
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>('flex');
+  const [selectedMemberKey, setSelectedMemberKey] = useState<string>('');
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [coachReport, setCoachReport] = useState<AiCoachReport | null>(null);
+  const [generatingCoachReport, setGeneratingCoachReport] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const syncUrlToState = useCallback((memberKey: string | null) => {
+    try {
+      const url = new URL(window.location.href);
+      if (memberKey) {
+        url.searchParams.set('member', memberKey);
+      } else {
+        url.searchParams.delete('member');
+      }
+      window.history.pushState({ memberKey }, '', url.toString());
+    } catch {
+      // Ignore history API restrictions in sandboxed environments
+    }
+  }, []);
+
+  const navigateToMember = useCallback(
+    (memberKey: string, pushUrl = true) => {
+      setSelectedMemberKey(memberKey);
+      setActiveView('individual');
+      setMobileMenuOpen(false);
+      if (pushUrl) {
+        syncUrlToState(memberKey);
+      }
+    },
+    [syncUrlToState]
+  );
+
+  const navigateToTeamView = useCallback(
+    (view: Exclude<NavView, 'individual'>, pushUrl = true) => {
+      setActiveView(view);
+      setMobileMenuOpen(false);
+      if (pushUrl) {
+        syncUrlToState(null);
+      }
+    },
+    [syncUrlToState]
+  );
+
+  const fetchWorkspace = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [data, coachState] = await Promise.all([
+        api.getWorkspace(),
+        api.getCoachState().catch(() => null),
+      ]);
+      setWorkspace(data);
+      if (coachState?.latestReport) {
+        setCoachReport(coachState.latestReport);
+      }
+      const urlParam = new URLSearchParams(window.location.search).get('member');
+      const matchedFromUrl = findMemberByUrlParam(data.team.roster, urlParam);
+      if (matchedFromUrl) {
+        setSelectedMemberKey(matchedFromUrl.memberKey);
+        setActiveView('individual');
+      } else {
+        setSelectedMemberKey((prev) => prev || data.team.roster[0]?.memberKey || '');
+      }
+      setSelectedMatchId((prev) => prev || data.matches[0]?.matchId || null);
+
+      // Auto-check Riot API in background if last sync was > 2 minutes ago so freshly finished games show up automatically
+      const lastSyncMs = data.team.lastSyncedAt
+        ? Date.parse(data.team.lastSyncedAt)
+        : 0;
+      const isStale = !lastSyncMs || Date.now() - lastSyncMs > 2 * 60 * 1000;
+      if (data.team.riotKeyConfigured && isStale) {
+        setSyncing(true);
+        api
+          .syncRiot({
+            roster: data.team.roster,
+            matchCount: 15,
+            batchLimit: 10,
+          })
+          .then((res) => {
+            setWorkspace({
+              team: res.team,
+              matches: res.matches,
+              actions: res.actions,
+            });
+            if (res.syncedCount > 0 && res.matches[0]?.matchId) {
+              setSelectedMatchId(res.matches[0].matchId);
+              showToast(
+                `방금 끝난 최신 경기 ${res.syncedCount}판을 자동으로 반영했습니다.`
+              );
+            }
+          })
+          .catch(() => {
+            // Silent fail on background auto-sync; user can trigger manual Riot 동기화 anytime
+          })
+          .finally(() => {
+            setSyncing(false);
+          });
+      }
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError
+          ? err.message
+          : '팀 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchWorkspace();
+  }, [fetchWorkspace]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (!workspace) return;
+      const urlParam = new URLSearchParams(window.location.search).get('member');
+      const matched = findMemberByUrlParam(workspace.team.roster, urlParam);
+      if (matched) {
+        setSelectedMemberKey(matched.memberKey);
+        setActiveView('individual');
+      } else {
+        setActiveView((prev) => (prev === 'individual' ? 'overview' : prev));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [workspace]);
+
+  const filteredMatches = useMemo(() => {
+    if (!workspace) return [];
+    return filterMatchesByQueue(workspace.matches, queueFilter).slice(0, 100);
+  }, [workspace, queueFilter]);
+
+  const summary = useMemo(() => {
+    if (!workspace) {
+      return computeTeamAnalytics([], []);
+    }
+    return computeTeamAnalytics(filteredMatches, workspace.team.roster);
+  }, [filteredMatches, workspace]);
+
+  if (loading && !workspace) {
+    return (
+      <div className="min-h-screen bg-[#0B111A] text-slate-200 flex items-center justify-center p-6">
+        <div className="bg-[#111926] border border-[#1E293B] rounded-lg px-6 py-5 text-xs text-slate-400 flex items-center gap-3">
+          <RefreshCw className="w-4 h-4 animate-spin text-[#C89B3C]" />
+          <span>6인 고정팀 대시보드 데이터를 불러오는 중...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !workspace) {
+    return (
+      <div className="min-h-screen bg-[#0B111A] text-slate-200 flex items-center justify-center p-6">
+        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-6 max-w-md w-full space-y-4 text-center">
+          <p className="text-sm font-medium text-rose-300">
+            {loadError || '데이터를 불러오지 못했습니다.'}
+          </p>
+          <button
+            type="button"
+            onClick={fetchWorkspace}
+            className="px-4 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] text-[#0B111A] hover:bg-[#D7AE52] cursor-pointer"
+          >
+            다시 시도
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const handleAddTeamPromise = async (promise: {
+    metricKey: MetricKey;
+    difficulty: DifficultyLevel;
+    title: string;
+    currentValue: string;
+    goalValue: string;
+    howToExecute: string;
+  }) => {
+    try {
+      const updated = await api.createAction({
+        metricKey: promise.metricKey,
+        difficulty: promise.difficulty,
+        targetScope: 'TEAM',
+        targetName: '팀 전체',
+        title: promise.title,
+        currentValue: promise.currentValue,
+        goalValue: promise.goalValue,
+        howToExecute: promise.howToExecute,
+      });
+      setWorkspace(updated);
+      showToast('팀 공유 체크리스트에 보이스 콜 약속을 추가했습니다.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '약속 추가에 실패했습니다.');
+    }
+  };
+
+  const handleCreateCustomAction = async (payload: {
+    title: string;
+    targetScope: string;
+    targetName: string;
+    difficulty: DifficultyLevel;
+    goalValue: string;
+    howToExecute: string;
+  }) => {
+    const updated = await api.createAction({
+      metricKey: 'vision_habits',
+      difficulty: payload.difficulty,
+      targetScope: payload.targetScope,
+      targetName: payload.targetName,
+      title: payload.title,
+      currentValue: '팀 직접 설정',
+      goalValue: payload.goalValue,
+      howToExecute: payload.howToExecute,
+    });
+    setWorkspace(updated);
+    showToast('새 개선 과제를 등록했습니다.');
+  };
+
+  const handleAddPersonalMission = async (payload: {
+    metricKey: MetricKey;
+    difficulty: DifficultyLevel;
+    targetScope: string;
+    targetName: string;
+    title: string;
+    currentValue: string;
+    goalValue: string;
+    howToExecute: string;
+  }) => {
+    try {
+      const updated = await api.createAction(payload);
+      setWorkspace(updated);
+      showToast(`${payload.targetName}님의 개인 성장 미션을 등록했습니다.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '미션 등록에 실패했습니다.');
+    }
+  };
+
+  const handleCopyMemberLink = (memberKey: string) => {
+    const member = workspace.team.roster.find((m) => m.memberKey === memberKey);
+    const shareUrl = `${window.location.origin}${window.location.pathname}?member=${encodeURIComponent(memberKey)}`;
+    const finish = () =>
+      showToast(
+        `${member?.displayName || memberKey}님의 개인 페이지 링크를 복사했습니다.`
+      );
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(shareUrl)
+        .then(finish)
+        .catch(() => {
+          const el = document.createElement('textarea');
+          el.value = shareUrl;
+          el.style.position = 'fixed';
+          el.style.opacity = '0';
+          document.body.appendChild(el);
+          el.select();
+          try {
+            document.execCommand('copy');
+          } finally {
+            document.body.removeChild(el);
+          }
+          finish();
+        });
+    } else {
+      const el = document.createElement('textarea');
+      el.value = shareUrl;
+      el.style.position = 'fixed';
+      el.style.opacity = '0';
+      document.body.appendChild(el);
+      el.select();
+      try {
+        document.execCommand('copy');
+      } finally {
+        document.body.removeChild(el);
+      }
+      finish();
+    }
+  };
+
+  const handleToggleAction = async (
+    actionId: string,
+    nextStatus: 'open' | 'done'
+  ) => {
+    const updated = await api.toggleAction(actionId, nextStatus);
+    setWorkspace(updated);
+  };
+
+  const handleDeleteAction = async (actionId: string) => {
+    const updated = await api.deleteAction(actionId);
+    setWorkspace(updated);
+  };
+
+  const handleSaveRoster = async (payload: {
+    name: string;
+    region: RegionCode;
+    roster: RosterMember[];
+  }) => {
+    const updated = await api.updateRoster(payload);
+    setWorkspace(updated);
+    showToast('6인 멤버 설정을 저장했습니다.');
+  };
+
+  const handleRefreshCoachReport = async () => {
+    if (generatingCoachReport) return;
+    setGeneratingCoachReport(true);
+    try {
+      const res = await api.generateCoachReport();
+      setCoachReport(res.report);
+      showToast(`AI 수석 감독 코칭(${res.report.matchCount}경기 기준)을 최신화했습니다.`);
+    } catch (err) {
+      showToast(
+        err instanceof ApiError
+          ? err.message
+          : 'AI 코칭 생성 중 오류가 발생했습니다.'
+      );
+    } finally {
+      setGeneratingCoachReport(false);
+    }
+  };
+
+  const handleAddCoachAction = async (act: AiCoachRecommendedAction) => {
+    try {
+      const matchedMember = workspace.team.roster.find(
+        (m) =>
+          m.memberKey === act.targetScope ||
+          m.displayName === act.targetName ||
+          m.gameName === act.targetName
+      );
+      const updated = await api.createAction({
+        metricKey: 'objective_vision_60s',
+        difficulty: act.difficulty,
+        targetScope: matchedMember ? matchedMember.memberKey : 'TEAM',
+        targetName: matchedMember ? matchedMember.displayName : act.targetName || '팀 전체',
+        title: act.title,
+        currentValue: 'AI 감독 처방',
+        goalValue: act.goalValue,
+        howToExecute: act.howToExecute,
+      });
+      setWorkspace(updated);
+      showToast('AI 감독 처방 과제를 체크리스트에 등록했습니다.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : '과제 등록에 실패했습니다.');
+    }
+  };
+
+  const handleSyncRiot = async (
+    roster?: RosterMember[],
+    matchCount = 20,
+    batchLimit = 25
+  ) => {
+    setSyncing(true);
+    setSyncError(null);
+    setSyncSuccessMsg(null);
+    try {
+      const res = await api.syncRiot({
+        roster: roster || workspace.team.roster,
+        matchCount,
+        batchLimit,
+      });
+      setWorkspace({
+        team: res.team,
+        matches: res.matches,
+        actions: res.actions,
+      });
+      if (res.syncedCount > 0 && res.matches[0]?.matchId) {
+        setSelectedMatchId(res.matches[0].matchId);
+      }
+      const skipped = res.skippedExistingCount || 0;
+      const remaining = res.remainingCandidates || 0;
+      const remainNote =
+        remaining > 0
+          ? ` (미수집 후보 ${remaining}판 남음 · 한 번 더 누르면 이어서 수집)`
+          : '';
+      const msg =
+        res.syncedCount > 0
+          ? `자유랭크 5:5(3인+) 신규 경기 ${res.syncedCount}판을 분석·저장했습니다.${skipped > 0 ? ` (기존 ${skipped}판 유지)` : ''}${remainNote}`
+          : skipped > 0
+            ? `최근 자유랭크 5:5 ${skipped}판은 이미 최신 상태로 저장되어 있습니다.${remainNote}`
+            : '최근 자유랭크 전적에서 3인 이상 함께한 경기가 발견되지 않았습니다.';
+      setSyncSuccessMsg(msg);
+      showToast(msg);
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : 'Riot API 동기화 중 오류가 발생했습니다.';
+      setSyncError(message);
+      if (activeView !== 'roster' && activeView !== 'coach') {
+        setActiveView('roster');
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleAccumulateMatches = async () => {
+    await handleSyncRiot(workspace.team.roster, 100, 25);
+  };
+
+  const handleSaveMatchNote = async (matchId: string, note: string) => {
+    await api.saveMatchNote(matchId, note);
+    setWorkspace((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        matches: prev.matches.map((m) =>
+          m.matchId === matchId ? { ...m, note } : m
+        ),
+      };
+    });
+    showToast('경기 회고 메모를 저장했습니다.');
+  };
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full">
+      {/* Brand Header */}
+      <div className="h-16 px-5 border-b border-[#1E293B] flex items-center justify-between">
+        <span className="font-display text-base font-bold tracking-tight text-slate-50 whitespace-nowrap">
+          RiftPulse
+        </span>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="메뉴 닫기"
+          className="lg:hidden p-1 text-slate-400 hover:text-slate-100"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Fixed 6-Member Squad Info */}
+      <div className="px-5 py-4 border-b border-[#1E293B] space-y-1">
+        <p className="text-sm font-semibold text-slate-100 truncate">
+          {workspace.team.name}
+        </p>
+        <p className="text-[11px] text-slate-400 font-mono">
+          고정 {workspace.team.roster.length}인 · {workspace.team.region.toUpperCase()}
+        </p>
+      </div>
+
+      {/* Navigation Links */}
+      <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+        <div className="space-y-1">
+          <p className="px-3 pb-1 text-[11px] font-medium text-slate-500">
+            팀 분석
+          </p>
+          {TEAM_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateToTeamView(item.id)}
+                className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[#192436] text-[#E6C577]'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#131C2B]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Direct 6-Member Personal Growth Pages */}
+        <div className="space-y-1 pt-2 border-t border-[#1E293B]">
+          <p className="px-3 pb-1 text-[11px] font-medium text-slate-500">
+            멤버별 개인 페이지
+          </p>
+          {workspace.team.roster.map((m) => {
+            const active =
+              activeView === 'individual' && selectedMemberKey === m.memberKey;
+            const agg = summary.memberAggregates[m.memberKey];
+            const roleTag = agg?.primaryRole ? ROLE_LABELS[agg.primaryRole] : '-';
+            return (
+              <button
+                key={m.memberKey}
+                type="button"
+                onClick={() => navigateToMember(m.memberKey)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-md transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#192436] text-[#E6C577] font-semibold'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#131C2B] font-medium'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <UserCheck className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span className="truncate">{m.displayName}</span>
+                </span>
+                <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+                  {roleTag}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Bottom Compact Summary */}
+      <div className="p-4 border-t border-[#1E293B] text-[11px] text-slate-500 space-y-1">
+        <p className="flex items-center justify-between font-mono tabular-nums">
+          <span>저장된 경기</span>
+          <span className="text-slate-300">{workspace.matches.length}판</span>
+        </p>
+        <p className="flex items-center justify-between font-mono tabular-nums">
+          <span>진행 중 미션</span>
+          <span className="text-slate-300">
+            {workspace.actions.filter((a) => a.status === 'open').length}건
+          </span>
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#0B111A] text-slate-100 flex">
+      {/* Desktop Fixed Sidebar (248px) */}
+      <aside className="hidden lg:block w-[248px] shrink-0 border-r border-[#1E293B] bg-[#0E1520] sticky top-0 h-screen">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[80vw] bg-[#0E1520] border-r border-[#1E293B] h-full z-10">
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar Contract: Breadcrumb Left / Primary Action Right */}
+        <header className="h-16 border-b border-[#1E293B] bg-[#0B111A]/95 sticky top-0 z-30 px-4 sm:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="내비게이션 열기"
+              className="lg:hidden p-2 -ml-2 text-slate-400 hover:text-slate-100"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+              <span className="text-slate-400 truncate max-w-[140px] sm:max-w-none">
+                {workspace.team.name}
+              </span>
+              <span className="text-slate-600" aria-hidden="true">/</span>
+              <h1 className="font-semibold text-slate-100 truncate">
+                {activeView === 'individual'
+                  ? `${
+                      workspace.team.roster.find(
+                        (m) => m.memberKey === selectedMemberKey
+                      )?.displayName || '멤버'
+                    } 개인 성장 페이지`
+                  : VIEW_TITLES[activeView]}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => handleSyncRiot()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? '동기화 중' : 'Riot 동기화'}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Sub-Toolbar for Global Queue Filter */}
+        {activeView !== 'roster' && (
+          <div className="border-b border-[#1E293B] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#0D141F]">
+            <div className="flex items-center gap-1 p-1 bg-[#0B111A] border border-[#1E293B] rounded-md">
+              {(
+                [
+                  ['flex', '자유랭크 5:5 전체 (3인+)'],
+                  ['five_stack', '자유랭크 5인 풀파티만'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setQueueFilter(key)}
+                  className={`px-3 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    queueFilter === key
+                      ? 'bg-[#192436] text-slate-50'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
+              {filteredMatches[0] && (
+                <span>
+                  최신 경기{' '}
+                  <strong className="text-slate-200 font-semibold">
+                    {formatKstDateTime(filteredMatches[0].gameCreation)}
+                  </strong>
+                </span>
+              )}
+              {workspace.team.lastSyncedAt && (
+                <>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span>
+                    동기화 {formatKstDateTime(workspace.team.lastSyncedAt)}
+                  </span>
+                </>
+              )}
+              <span className="text-slate-600" aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[#C89B3C]" />
+                필터 적용 {filteredMatches.length}경기
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Active View Viewport */}
+        <main className="flex-1 p-4 sm:p-8 max-w-[1440px] w-full mx-auto">
+          {activeView === 'overview' && (
+            <OverviewView
+              matches={filteredMatches}
+              roster={workspace.team.roster}
+              actions={workspace.actions}
+              aiReport={coachReport}
+              generatingAiReport={generatingCoachReport}
+              onRefreshAiReport={handleRefreshCoachReport}
+              onAddTeamPromise={handleAddTeamPromise}
+              onCreateCustomAction={handleCreateCustomAction}
+              onToggleAction={handleToggleAction}
+              onDeleteAction={handleDeleteAction}
+              onInspectMatch={(matchId) => {
+                setSelectedMatchId(matchId);
+                navigateToTeamView('latest');
+              }}
+              onGoToSync={() => navigateToTeamView('roster')}
+              onGoToCoach={() => navigateToTeamView('coach')}
+            />
+          )}
+
+          {activeView === 'latest' && (
+            <LatestMatchView
+              matches={filteredMatches}
+              roster={workspace.team.roster}
+              actions={workspace.actions}
+              ddragonVersion={workspace.team.ddragonVersion}
+              selectedMatchId={selectedMatchId}
+              onSelectMatch={setSelectedMatchId}
+              onSelectMember={(mk) => navigateToMember(mk)}
+              onAddTeamPromise={handleAddTeamPromise}
+              onMatchUpgraded={(upgraded) => {
+                setWorkspace((prev) => {
+                  if (!prev) return prev;
+                  return {
+                    ...prev,
+                    matches: prev.matches.map((m) =>
+                      m.matchId === upgraded.matchId ? upgraded : m
+                    ),
+                  };
+                });
+              }}
+              onGoToSync={() => navigateToTeamView('roster')}
+            />
+          )}
+
+          {activeView === 'coach' && (
+            <CoachAgentView
+              matches={filteredMatches}
+              roster={workspace.team.roster}
+              actions={workspace.actions}
+              syncing={syncing}
+              syncError={syncError}
+              externalReport={coachReport}
+              onReportUpdated={setCoachReport}
+              onAccumulateMatches={handleAccumulateMatches}
+              onAddCoachAction={handleAddCoachAction}
+              onSelectMember={(mk) => navigateToMember(mk)}
+            />
+          )}
+
+          {activeView === 'individual' && (
+            <IndividualView
+              summary={summary}
+              matches={filteredMatches}
+              roster={workspace.team.roster}
+              actions={workspace.actions}
+              ddragonVersion={workspace.team.ddragonVersion}
+              selectedMemberKey={selectedMemberKey}
+              aiReport={coachReport}
+              generatingAiReport={generatingCoachReport}
+              onRefreshAiReport={handleRefreshCoachReport}
+              onSelectMember={(mk) => navigateToMember(mk)}
+              onCopyMemberLink={handleCopyMemberLink}
+              onAddPersonalMission={handleAddPersonalMission}
+              onToggleAction={handleToggleAction}
+              onDeleteAction={handleDeleteAction}
+              onInspectMatch={(matchId) => {
+                setSelectedMatchId(matchId);
+                navigateToTeamView('latest');
+              }}
+              onSwitchToAllFlex={() => setQueueFilter('flex')}
+            />
+          )}
+
+          {activeView === 'macro' && (
+            <TeamMacroView
+              summary={summary}
+              matches={filteredMatches}
+              roster={workspace.team.roster}
+              actions={workspace.actions}
+              syncing={syncing}
+              onInspectMatch={(matchId) => {
+                setSelectedMatchId(matchId);
+                navigateToTeamView('matches');
+              }}
+              onResyncMissedOpportunities={() =>
+                handleSyncRiot(
+                  workspace.team.roster,
+                  Math.max(25, workspace.matches.length),
+                  25
+                )
+              }
+              onAddTeamPromise={handleAddTeamPromise}
+            />
+          )}
+
+          {activeView === 'matches' && (
+            <MatchHistoryView
+              matches={filteredMatches}
+              roster={workspace.team.roster}
+              selectedMatchId={selectedMatchId}
+              onSelectMatch={setSelectedMatchId}
+              onSaveNote={handleSaveMatchNote}
+            />
+          )}
+
+          {activeView === 'roster' && (
+            <TeamRosterView
+              team={workspace.team}
+              summary={summary}
+              onSaveRoster={handleSaveRoster}
+              onSyncRiot={handleSyncRiot}
+              syncing={syncing}
+              syncError={syncError}
+              syncSuccessMsg={syncSuccessMsg}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Subtle Bottom-Right Toast */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 bg-[#182336] border border-[#2C3E57] text-slate-100 text-xs px-4 py-2.5 rounded-md shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

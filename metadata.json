@@ -1,0 +1,6 @@
+{
+  "name": "RiftPulse",
+  "description": "5인 팀 및 개인 성장을 위한 Riot API 기반 리그 오브 레전드 10대 지표 정밀 분석 및 실행 우선순위 대시보드",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
