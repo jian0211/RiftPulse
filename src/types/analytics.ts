@@ -139,6 +139,13 @@ export interface PlayerMatchMetrics {
   jungleCsBefore10Minutes?: number;
   scuttleCrabKills?: number;
   soloTurretsLategame?: number;
+  // 9. Riot Match-V5 Advanced Micro / Laning / Vision Challenges
+  skillshotsHit?: number;
+  skillshotsDodged?: number;
+  visionScoreAdvantageLaneOpponent?: number; // percentage, e.g. +24.5 or -18.2
+  outnumberedKills?: number;
+  turretPlatesTaken?: number;
+  wardTakedownsBefore20M?: number;
 }
 
 export interface MapWardPin {
@@ -159,8 +166,35 @@ export interface MapChampionSnapshot {
   isAlly: boolean;
   x: number;
   y: number;
+  prevX?: number;
+  prevY?: number;
+  nextX?: number;
+  nextY?: number;
   currentGold?: number;
   level?: number;
+  completedItemIds?: number[];
+}
+
+export interface DeathDamageSource {
+  attackerChampion: string;
+  attackerName?: string;
+  spellName?: string;
+  physicalDamage: number;
+  magicDamage: number;
+  trueDamage: number;
+  totalDamage: number;
+}
+
+export interface MapMicroEvent {
+  timestampSec: number;
+  type: 'ward_placed' | 'ward_cleared' | 'kill' | 'objective' | 'turret';
+  team: 'ally' | 'enemy';
+  x: number;
+  y: number;
+  label: string;
+  actorChampion?: string;
+  targetChampion?: string;
+  wardType?: string;
 }
 
 export interface DeathEvent {
@@ -182,6 +216,8 @@ export interface DeathEvent {
   tradeSummary?: string;
   wardPins?: MapWardPin[];
   championSnapshots?: MapChampionSnapshot[];
+  deathRecap?: DeathDamageSource[];
+  microEvents?: MapMicroEvent[];
 }
 
 export type ObjectiveOutcomeCategory =
@@ -249,6 +285,7 @@ export interface ObjectiveVisionWindow {
   playerDetails?: ObjectivePlayerDetails;
   wardPins?: MapWardPin[];
   championSnapshots?: MapChampionSnapshot[];
+  microEvents?: MapMicroEvent[];
 }
 
 export interface ObjectivePlayerDetails {

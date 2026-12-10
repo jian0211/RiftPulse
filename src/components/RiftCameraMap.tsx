@@ -11,6 +11,7 @@ import {
 import {
   DeathEvent,
   MapChampionSnapshot,
+  MapMicroEvent,
   MapWardPin,
   ObjectiveVisionWindow,
 } from '../types/analytics';
@@ -88,6 +89,9 @@ interface RiftCameraMapProps {
   showChampionsOverride?: boolean;
   tacticalDimOverride?: boolean;
   spotlightMode?: boolean;
+  movementProgress?: number; // 0..1 (0=prev, 0.65=curr, 1=next)
+  microEvents?: MapMicroEvent[];
+  liveClockSec?: number | null;
 }
 
 const FALLBACK_LOCAL_MAP = `${import.meta.env.BASE_URL}src/assets/images/summoners_rift_tactical_map_1796805249840.jpg`;
@@ -100,6 +104,29 @@ function toneHex(tone?: 'lime' | 'warn' | 'danger'): string {
   if (tone === 'danger') return '#FB7185';
   if (tone === 'warn') return '#FACC15';
   return '#84CC16';
+}
+
+function interpolateSnapPos(
+  snap: MapChampionSnapshot,
+  progress?: number
+): { x: number; y: number } {
+  if (typeof progress !== 'number') return { x: snap.x, y: snap.y };
+  const p = clamp(progress, 0, 1);
+  if (p < 0.65 && typeof snap.prevX === 'number' && typeof snap.prevY === 'number') {
+    const t = p / 0.65;
+    return {
+      x: snap.prevX + (snap.x - snap.prevX) * t,
+      y: snap.prevY + (snap.y - snap.prevY) * t,
+    };
+  }
+  if (p > 0.65 && typeof snap.nextX === 'number' && typeof snap.nextY === 'number') {
+    const t = (p - 0.65) / 0.35;
+    return {
+      x: snap.x + (snap.nextX - snap.x) * t,
+      y: snap.y + (snap.nextY - snap.y) * t,
+    };
+  }
+  return { x: snap.x, y: snap.y };
 }
 
 export function getWardItemId(wardType?: string): string {
@@ -141,6 +168,9 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
   showChampionsOverride,
   tacticalDimOverride,
   spotlightMode = false,
+  movementProgress,
+  microEvents = [],
+  liveClockSec = null,
 }) => {
   const [imgStage, setImgStage] = useState<'official' | 'local' | 'svg'>('official');
   const [tacticalDimState, setTacticalDim] = useState(true);
@@ -431,6 +461,28 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                 <stop offset="0%" stopColor="#84CC16" stopOpacity="0.5" />
                 <stop offset="100%" stopColor="#84CC16" stopOpacity="0" />
               </radialGradient>
+              <marker
+                id="rp-arrow-ally"
+                viewBox="0 0 10 10"
+                refX="7"
+                refY="5"
+                markerWidth="4.5"
+                markerHeight="4.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#84CC16" fillOpacity="0.85" />
+              </marker>
+              <marker
+                id="rp-arrow-enemy"
+                viewBox="0 0 10 10"
+                refX="7"
+                refY="5"
+                markerWidth="4.5"
+                markerHeight="4.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#FB7185" fillOpacity="0.85" />
+              </marker>
             </defs>
 
             {/* Layer 1: Concentric WeatherSwim-Style Heatmap Zones */}
@@ -645,10 +697,13 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                   isCleared ? '제거' : '설치'
                 }${wp.actorName ? ` (${wp.actorName})` : ''}`;
 
+                const isFutureWard =
+                  typeof liveClockSec === 'number' && wp.timestampSec > liveClockSec;
+
                 return (
                   <g
                     key={`ward-${wp.timestampSec}-${wIdx}`}
-                    opacity={isCleared ? 0.62 : 0.98}
+                    opacity={isFutureWard ? 0.22 : isCleared ? 0.62 : 0.98}
                   >
                     <title>{wardTooltip}</title>
                     <defs>
@@ -746,6 +801,65 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
               </g>
             )}
 
+            {/* Layer 6.1: Spotlight Movement Trail Arrows (prev -> curr -> next) */}
+            {showChampions &&
+              spotlightMode &&
+              championSnapshots.map((snap, mIdx) => {
+                const currPt = projectRiftCoord(snap.x, snap.y);
+                const hasPrev =
+                  typeof snap.prevX === 'number' &&
+                  typeof snap.prevY === 'number' &&
+                  Math.hypot(snap.x - snap.prevX, snap.y - snap.prevY) > 650;
+                const hasNext =
+                  typeof snap.nextX === 'number' &&
+                  typeof snap.nextY === 'number' &&
+                  Math.hypot(snap.nextX - snap.x, snap.nextY - snap.y) > 650;
+                if (!hasPrev && !hasNext) return null;
+                const trailColor = snap.isAlly ? '#84CC16' : '#FB7185';
+                const markerId = snap.isAlly ? 'url(#rp-arrow-ally)' : 'url(#rp-arrow-enemy)';
+                const prevPt = hasPrev ? projectRiftCoord(snap.prevX!, snap.prevY!) : null;
+                const nextPt = hasNext ? projectRiftCoord(snap.nextX!, snap.nextY!) : null;
+                return (
+                  <g key={`trail-${snap.isAlly ? 'a' : 'e'}-${snap.role}-${mIdx}`} pointerEvents="none">
+                    {prevPt && (
+                      <>
+                        <circle
+                          cx={prevPt.xPct}
+                          cy={prevPt.yPct}
+                          r={0.85 * invScale}
+                          fill={trailColor}
+                          fillOpacity="0.45"
+                        />
+                        <line
+                          x1={prevPt.xPct}
+                          y1={prevPt.yPct}
+                          x2={currPt.xPct}
+                          y2={currPt.yPct}
+                          stroke={trailColor}
+                          strokeOpacity="0.58"
+                          strokeWidth={0.52 * invScale}
+                          strokeDasharray={`${1.4 * invScale} ${0.9 * invScale}`}
+                          markerEnd={markerId}
+                        />
+                      </>
+                    )}
+                    {nextPt && (
+                      <line
+                        x1={currPt.xPct}
+                        y1={currPt.yPct}
+                        x2={nextPt.xPct}
+                        y2={nextPt.yPct}
+                        stroke={trailColor}
+                        strokeOpacity="0.34"
+                        strokeWidth={0.42 * invScale}
+                        strokeDasharray={`${0.8 * invScale} ${0.9 * invScale}`}
+                        markerEnd={markerId}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+
             {/* Layer 6.2: Tactical Proximity Tethers from Focal Event to Nearby Allies */}
             {showChampions &&
               focusProjected &&
@@ -754,7 +868,8 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
               championSnapshots
                 .filter((s) => s.isAlly && Math.hypot(s.x - focusTarget.x, s.y - focusTarget.y) <= 4600)
                 .map((snap, tIdx) => {
-                  const { xPct, yPct } = projectRiftCoord(snap.x, snap.y);
+                  const interp = interpolateSnapPos(snap, spotlightMode ? movementProgress : undefined);
+                  const { xPct, yPct } = projectRiftCoord(interp.x, interp.y);
                   return (
                     <line
                       key={`tether-${snap.role}-${tIdx}`}
@@ -763,11 +878,55 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                       x2={xPct}
                       y2={yPct}
                       stroke="#84CC16"
-                      strokeOpacity="0.34"
-                      strokeWidth={0.32 * invScale}
+                      strokeOpacity="0.3"
+                      strokeWidth={0.3 * invScale}
                       strokeDasharray={`${1.1 * invScale} ${0.9 * invScale}`}
                       pointerEvents="none"
                     />
+                  );
+                })}
+
+            {/* Layer 6.3: Second-by-Second Micro-Event Action Pulses (Kills / Objectives / Turrets) */}
+            {spotlightMode &&
+              typeof liveClockSec === 'number' &&
+              microEvents
+                .filter((me) => me.type !== 'ward_placed' && me.type !== 'ward_cleared' && me.timestampSec <= liveClockSec)
+                .map((me, eIdx) => {
+                  const { xPct, yPct } = projectRiftCoord(me.x, me.y);
+                  const isFresh = liveClockSec - me.timestampSec <= 5;
+                  const evColor = me.team === 'ally' ? '#84CC16' : '#FB7185';
+                  return (
+                    <g key={`micro-${me.timestampSec}-${eIdx}`} pointerEvents="none">
+                      <title>{me.label}</title>
+                      {isFresh && (
+                        <circle
+                          cx={xPct}
+                          cy={yPct}
+                          r={6.2 * invScale}
+                          fill={evColor}
+                          fillOpacity="0.28"
+                          className="rp-pulse-ring"
+                        />
+                      )}
+                      <circle
+                        cx={xPct}
+                        cy={yPct}
+                        r={2.2 * invScale}
+                        fill="#09120D"
+                        stroke={evColor}
+                        strokeWidth={0.65 * invScale}
+                      />
+                      <text
+                        x={xPct}
+                        y={yPct + 0.75 * invScale}
+                        textAnchor="middle"
+                        fontSize={1.8 * invScale}
+                        fontWeight="800"
+                        fill={evColor}
+                      >
+                        {me.type === 'kill' ? '⚔' : me.type === 'objective' ? '★' : '♜'}
+                      </text>
+                    </g>
                   );
                 })}
 
@@ -781,7 +940,8 @@ export const RiftCameraMap: React.FC<RiftCameraMapProps> = ({
                   return aHi - bHi;
                 })
                 .map((snap, sIdx) => {
-                  const { xPct, yPct } = projectRiftCoord(snap.x, snap.y);
+                  const interp = interpolateSnapPos(snap, spotlightMode ? movementProgress : undefined);
+                  const { xPct, yPct } = projectRiftCoord(interp.x, interp.y);
                   const isHighlighted =
                     Boolean(highlightChampionName) &&
                     snap.championName === highlightChampionName;

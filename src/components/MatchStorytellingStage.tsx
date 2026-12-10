@@ -38,8 +38,10 @@ import { api } from '../lib/api';
 import { formatSigned } from '../lib/analyticsEngine';
 import {
   AnalyzedMatch,
+  DeathDamageSource,
   DeathEvent,
   MapChampionSnapshot,
+  MapMicroEvent,
   MapWardPin,
   MissedOpportunityEvent,
   ObjectiveVisionWindow,
@@ -86,6 +88,8 @@ export interface RichStoryBeat {
   death?: DeathEvent;
   wardPins: MapWardPin[];
   championSnapshots: MapChampionSnapshot[];
+  microEvents: MapMicroEvent[];
+  deathRecap?: DeathDamageSource[];
   highlightChampionName?: string | null;
   relatedMissed?: MissedOpportunityEvent | null;
   isNearThrowPoint?: boolean;
@@ -246,6 +250,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
   onMatchUpgraded,
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);
+  const [subProgress, setSubProgress] = useState(0.65);
   const [playing, setPlaying] = useState(false);
   const [zoomMode, setZoomMode] = useState<'auto' | 'overview' | 'detail'>('auto');
   const [upgrading, setUpgrading] = useState(false);
@@ -340,6 +345,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               y: coord.y,
               objective: ow,
             }),
+        microEvents: ow.microEvents || [],
         highlightChampionName: null,
         relatedMissed,
         isNearThrowPoint,
@@ -394,6 +400,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         championSnapshots: hasRealSnaps
           ? d.championSnapshots!
           : buildFallbackSnapshots(match, { kind: 'death', x: d.x, y: d.y, death: d }),
+        microEvents: d.microEvents || [],
+        deathRecap: d.deathRecap,
         highlightChampionName: d.championName,
         relatedMissed,
         isNearThrowPoint,
@@ -426,6 +434,8 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
           championSnapshots: hasRealSnaps
             ? d.championSnapshots!
             : buildFallbackSnapshots(match, { kind: 'death', x: d.x, y: d.y, death: d }),
+          microEvents: d.microEvents || [],
+          deathRecap: d.deathRecap,
           highlightChampionName: d.championName,
           relatedMissed: findNearMissed(d.timestampSec),
           isNearThrowPoint: throwMin !== null && Math.abs(throwMin - minute) <= 1,
@@ -436,9 +446,23 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     return raw.sort((a, b) => a.timestampSec - b.timestampSec).slice(0, 8);
   }, [match]);
 
+  // Weighted scroll segments: Spotlight beats receive 1.7x scroll travel for smooth second-by-second scrubbing
+  const beatScrollRanges = useMemo(() => {
+    const weights = beats.map((b) => (b.isSpotlight ? 1.7 : 1.0));
+    const totalWeight = Math.max(1, weights.reduce((s, w) => s + w, 0));
+    let acc = 0;
+    return weights.map((w) => {
+      const start = acc / totalWeight;
+      acc += w;
+      const end = acc / totalWeight;
+      return { start, end };
+    });
+  }, [beats]);
+
   // Reset on match switch
   useEffect(() => {
     setActiveIdx(0);
+    setSubProgress(0.65);
     setPlaying(false);
     setZoomMode('auto');
     setUpgradeError(null);
@@ -455,7 +479,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     [beats]
   );
 
-  // Desktop section-level scroll pinning: scroll progress through outer track drives activeIdx
+  // Desktop section-level scroll pinning: scroll progress through outer track drives activeIdx + subProgress
   // Offset accounts for the sticky 4-tab bar above the pinned stage (lg:top-[74px])
   const STICKY_STAGE_TOP = 74;
 
@@ -472,13 +496,19 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
       const scrolled = STICKY_STAGE_TOP - rect.top;
       if (scrolled < -100 || scrolled > scrollableDistance + 100) return;
       const progress = Math.max(0, Math.min(0.9999, scrolled / scrollableDistance));
-      const idx = Math.min(beats.length - 1, Math.floor(progress * beats.length));
+      let idx = beatScrollRanges.findIndex((r) => progress >= r.start && progress < r.end);
+      if (idx < 0) idx = beats.length - 1;
+      const seg = beatScrollRanges[idx];
+      const localP = seg
+        ? Math.max(0, Math.min(1, (progress - seg.start) / Math.max(0.0001, seg.end - seg.start)))
+        : 0.65;
       setActiveIdx((prev) => (prev === idx ? prev : idx));
+      setSubProgress(localP);
     };
 
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
-  }, [beats.length, playing]);
+  }, [beats.length, beatScrollRanges, playing]);
 
   // Jump to beat (and sync desktop scroll track position so scrolling continues naturally)
   const jumpToBeat = useCallback(
@@ -487,16 +517,16 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
       setPlaying(false);
       setZoomMode('auto');
       setActiveIdx(clamped);
+      setSubProgress(0.65);
 
       if (window.innerWidth >= 1024 && trackRef.current && beats.length > 1) {
         const rect = trackRef.current.getBoundingClientRect();
         const trackTopAbs = window.scrollY + rect.top;
         const scrollableDistance = rect.height - (window.innerHeight - STICKY_STAGE_TOP);
-        if (scrollableDistance > 40) {
-          const targetY =
-            trackTopAbs -
-            STICKY_STAGE_TOP +
-            ((clamped + 0.35) / beats.length) * scrollableDistance;
+        const seg = beatScrollRanges[clamped];
+        if (scrollableDistance > 40 && seg) {
+          const targetProgress = seg.start + (seg.end - seg.start) * 0.65;
+          const targetY = trackTopAbs - STICKY_STAGE_TOP + targetProgress * scrollableDistance;
           isProgrammaticScrollRef.current = true;
           window.scrollTo({ top: targetY, behavior: 'smooth' });
           window.setTimeout(() => {
@@ -505,7 +535,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
         }
       }
     },
-    [beats.length]
+    [beats.length, beatScrollRanges]
   );
 
   // Keyboard arrow navigation when stage is in view
@@ -715,6 +745,64 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
     return { allyStealth, allyControl, enemyPlaced, cleared, total: pins.length };
   }, [activeBeat]);
 
+  // Second-by-second micro-replay time window for Spotlight scroll scrubbing
+  const microSpan = useMemo(() => {
+    if (!activeBeat) return { startSec: 0, endSec: 0 };
+    const evs = activeBeat.microEvents || [];
+    const minEv = evs.length > 0 ? evs[0].timestampSec : activeBeat.timestampSec - 35;
+    const maxEv = evs.length > 0 ? evs[evs.length - 1].timestampSec : activeBeat.timestampSec + 12;
+    const startSec = Math.max(0, Math.min(minEv, activeBeat.timestampSec - 30));
+    const endSec = Math.max(maxEv, activeBeat.timestampSec + 10);
+    return { startSec, endSec };
+  }, [activeBeat]);
+
+  const liveClockSec = useMemo(() => {
+    if (!activeBeat) return 0;
+    const span = Math.max(1, microSpan.endSec - microSpan.startSec);
+    return Math.round(microSpan.startSec + subProgress * span);
+  }, [activeBeat, microSpan, subProgress]);
+
+  // Pre-fight Core Items & Average Level comparison (ally vs enemy)
+  const coreItemComparison = useMemo(() => {
+    if (!activeBeat) return null;
+    const snaps = activeBeat.championSnapshots || [];
+    const allySnaps = snaps.filter((s) => s.isAlly);
+    const enemySnaps = snaps.filter((s) => !s.isAlly);
+    const avgLvl = (arr: MapChampionSnapshot[]) => {
+      const lvls = arr.map((s) => s.level).filter((v): v is number => typeof v === 'number');
+      if (lvls.length === 0) return null;
+      return Number((lvls.reduce((a, b) => a + b, 0) / lvls.length).toFixed(1));
+    };
+    const allyAvgLvl = avgLvl(allySnaps);
+    const enemyAvgLvl = avgLvl(enemySnaps);
+    const allyWithItems = allySnaps
+      .filter((s) => s.completedItemIds && s.completedItemIds.length > 0)
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - activeBeat.x, a.y - activeBeat.y) -
+          Math.hypot(b.x - activeBeat.x, b.y - activeBeat.y)
+      )
+      .slice(0, 3);
+    const enemyWithItems = enemySnaps
+      .filter((s) => s.completedItemIds && s.completedItemIds.length > 0)
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - activeBeat.x, a.y - activeBeat.y) -
+          Math.hypot(b.x - activeBeat.x, b.y - activeBeat.y)
+      )
+      .slice(0, 3);
+
+    if (
+      allyAvgLvl === null &&
+      enemyAvgLvl === null &&
+      allyWithItems.length === 0 &&
+      enemyWithItems.length === 0
+    ) {
+      return null;
+    }
+    return { allyAvgLvl, enemyAvgLvl, allyWithItems, enemyWithItems };
+  }, [activeBeat]);
+
   if (!activeBeat || beats.length === 0) return null;
 
   const ow = activeBeat.objective;
@@ -764,7 +852,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                   {String(beats.length).padStart(2, '0')}
                 </span>
                 <span className="font-mono text-[10px] font-bold text-[#F7FAF7] tabular-nums px-1.5 py-0.5 rounded bg-[#1B2F22] border border-[#2A4534]">
-                  {activeBeat.clock}
+                  {isSpotlightZoom ? formatClock(liveClockSec) : activeBeat.clock}
                 </span>
                 {isSpotlightZoom ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#84CC16]/18 text-[#BEF264] border border-[#84CC16]/45">
@@ -1186,6 +1274,9 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
               <RiftCameraMap
                 stageMode
                 spotlightMode={isSpotlightZoom}
+                movementProgress={isSpotlightZoom ? subProgress : 0.65}
+                microEvents={activeBeat.microEvents}
+                liveClockSec={isSpotlightZoom ? liveClockSec : null}
                 ddragonVersion={ddragonVersion}
                 focusTarget={focusTarget}
                 deathEvents={match.deathEvents || []}
@@ -1359,16 +1450,35 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
             <div className="flex-1 lg:overflow-y-auto space-y-2 pr-0.5">
               {/* Automatic Zoom-In Deep Dive Card on Spotlight Moments */}
               {isSpotlightZoom && (
-                <div className="rounded-xl bg-[#ECFCCB]/55 border border-[#BEF264] p-2.5 space-y-1.5">
+                <div className="rounded-xl bg-[#ECFCCB]/55 border border-[#BEF264] p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#3F6212]">
                       <ZoomIn className="w-3.5 h-3.5 text-[#4D7C0F]" />
                       정밀 확대 상세 브리핑
                     </span>
-                    <span className="font-mono text-[10px] font-bold text-[#3F6212]">
-                      {effectiveZoom.toFixed(1)}x
+                    <span className="font-mono text-[10px] font-bold text-[#3F6212] tabular-nums">
+                      {formatClock(liveClockSec)} · {effectiveZoom.toFixed(1)}x
                     </span>
                   </div>
+
+                  {/* Quick Micro-Progress Scrubber Bar (synced to scroll) */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[9px] font-mono text-[#4D7C0F] tabular-nums">
+                      <span>{formatClock(microSpan.startSec)} (합류 시작)</span>
+                      <span className="font-bold">동선 진행 {Math.round(subProgress * 100)}%</span>
+                      <span>{formatClock(microSpan.endSec)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(subProgress * 100)}
+                      onChange={(e) => setSubProgress(Number(e.target.value) / 100)}
+                      aria-label="초 단위 동선 진행 조절"
+                      className="w-full h-1.5 accent-[#4D7C0F] cursor-pointer"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-3 gap-1.5 text-center font-mono tabular-nums">
                     <div className="rounded-lg bg-white/85 border border-[#D9F99D] px-1.5 py-1">
                       <p className="text-[9px] text-[#5A665C]">2분 골드</p>
@@ -1393,8 +1503,230 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                       </p>
                     </div>
                   </div>
+
+                  {/* Second-by-Second Micro-Event Feed (clickable to jump to that second) */}
+                  {activeBeat.microEvents.length > 0 && (
+                    <div className="rounded-lg bg-white/90 border border-[#D9F99D] p-2 space-y-1">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-[#3F6212]">
+                        <span>초 단위 전개 로그 ({activeBeat.microEvents.length}건)</span>
+                        <span className="font-mono text-[9px] text-[#5A665C]">클릭 시 시점 이동</span>
+                      </div>
+                      <div className="max-h-[108px] overflow-y-auto space-y-1 pr-0.5">
+                        {activeBeat.microEvents.map((me, mIdx) => {
+                          const reached = me.timestampSec <= liveClockSec;
+                          const isCurrent =
+                            reached &&
+                            (mIdx === activeBeat.microEvents.length - 1 ||
+                              activeBeat.microEvents[mIdx + 1].timestampSec > liveClockSec);
+                          const span = Math.max(1, microSpan.endSec - microSpan.startSec);
+                          const targetP = Math.max(
+                            0,
+                            Math.min(1, (me.timestampSec - microSpan.startSec) / span)
+                          );
+                          return (
+                            <button
+                              key={`${me.type}-${me.timestampSec}-${mIdx}`}
+                              type="button"
+                              onClick={() => setSubProgress(targetP)}
+                              className={`w-full flex items-center justify-between gap-1.5 px-1.5 py-1 rounded text-left text-[10px] transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-[#132118] text-[#F7FAF7] font-bold'
+                                  : reached
+                                    ? 'bg-[#F7F8F5] text-[#121A14]'
+                                    : 'text-[#8A978C] opacity-65 hover:opacity-100'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    me.team === 'ally' ? 'bg-[#84CC16]' : 'bg-[#FB7185]'
+                                  }`}
+                                />
+                                <span className="truncate">{me.label}</span>
+                              </span>
+                              <span
+                                className={`font-mono text-[9px] tabular-nums shrink-0 ${
+                                  isCurrent ? 'text-[#84CC16]' : 'text-[#5A665C]'
+                                }`}
+                              >
+                                {formatClock(me.timestampSec)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Pre-Fight Core Items & Level Comparison */}
+                  {coreItemComparison && (
+                    <div className="rounded-lg bg-white/90 border border-[#D9F99D] p-2 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-[#121A14]">
+                        <span>교전 직전 레벨 · 코어템</span>
+                        {coreItemComparison.allyAvgLvl !== null &&
+                          coreItemComparison.enemyAvgLvl !== null && (
+                            <span className="font-mono text-[10px] tabular-nums">
+                              <strong className="text-[#3F6212]">
+                                Lv.{coreItemComparison.allyAvgLvl}
+                              </strong>{' '}
+                              vs{' '}
+                              <strong className="text-[#BE123C]">
+                                Lv.{coreItemComparison.enemyAvgLvl}
+                              </strong>
+                            </span>
+                          )}
+                      </div>
+                      {(coreItemComparison.allyWithItems.length > 0 ||
+                        coreItemComparison.enemyWithItems.length > 0) && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="space-y-1">
+                            {coreItemComparison.allyWithItems.map((s) => (
+                              <div
+                                key={`ci-a-${s.role}`}
+                                className="flex items-center gap-1 bg-[#F7F8F5] rounded px-1 py-0.5"
+                              >
+                                <ChampionAvatar
+                                  championName={s.championName}
+                                  ddragonVersion={ddragonVersion}
+                                  size="sm"
+                                  tone="ally"
+                                  className="!w-4 !h-4 shrink-0"
+                                />
+                                <div className="flex items-center gap-0.5 overflow-hidden">
+                                  {(s.completedItemIds || []).slice(0, 4).map((itemId, ii) => (
+                                    <img
+                                      key={`${s.role}-item-${itemId}-${ii}`}
+                                      src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${itemId}.png`}
+                                      alt={`item-${itemId}`}
+                                      className="w-4 h-4 rounded-sm border border-[#E1E5DC]"
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="space-y-1">
+                            {coreItemComparison.enemyWithItems.map((s) => (
+                              <div
+                                key={`ci-e-${s.role}`}
+                                className="flex items-center gap-1 bg-[#FFF1F2]/60 rounded px-1 py-0.5"
+                              >
+                                <ChampionAvatar
+                                  championName={s.championName}
+                                  ddragonVersion={ddragonVersion}
+                                  size="sm"
+                                  tone="enemy"
+                                  className="!w-4 !h-4 shrink-0"
+                                />
+                                <div className="flex items-center gap-0.5 overflow-hidden">
+                                  {(s.completedItemIds || []).slice(0, 4).map((itemId, ii) => (
+                                    <img
+                                      key={`${s.role}-eitem-${itemId}-${ii}`}
+                                      src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${itemId}.png`}
+                                      alt={`item-${itemId}`}
+                                      className="w-4 h-4 rounded-sm border border-[#FECDD3]"
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Death / Kill Recap Breakdown (victimDamageReceived) */}
+              {activeBeat.deathRecap && activeBeat.deathRecap.length > 0 && (() => {
+                const totalDmg = Math.max(
+                  1,
+                  activeBeat.deathRecap.reduce((s, d) => s + d.totalDamage, 0)
+                );
+                return (
+                  <div className="rounded-xl bg-[#132118] border border-[#2A4534] p-2.5 space-y-1.5 text-[#F7FAF7]">
+                    <div className="flex items-center justify-between text-[11px] font-extrabold">
+                      <span className="inline-flex items-center gap-1 text-[#FDA4AF]">
+                        <Swords className="w-3.5 h-3.5 text-[#FB7185]" />
+                        데스 킬 리캡 (피해 분해)
+                      </span>
+                      <span className="font-mono text-[10px] text-[#A3B8A9] tabular-nums">
+                        총 {totalDmg.toLocaleString()} 피해
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {activeBeat.deathRecap.map((src, rIdx) => {
+                        const pct = Math.round((src.totalDamage / totalDmg) * 100);
+                        const pPct = (src.physicalDamage / Math.max(1, src.totalDamage)) * 100;
+                        const mPct = (src.magicDamage / Math.max(1, src.totalDamage)) * 100;
+                        const tPct = (src.trueDamage / Math.max(1, src.totalDamage)) * 100;
+                        return (
+                          <div key={`recap-${src.attackerChampion}-${rIdx}`} className="space-y-0.5">
+                            <div className="flex items-center justify-between gap-2 text-[10px]">
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <ChampionAvatar
+                                  championName={src.attackerChampion}
+                                  ddragonVersion={ddragonVersion}
+                                  size="sm"
+                                  tone="enemy"
+                                  className="!w-4 !h-4 shrink-0"
+                                />
+                                <span className="font-bold text-[#F7FAF7] truncate">
+                                  {src.attackerChampion}
+                                </span>
+                                {src.spellName && (
+                                  <span className="text-[9px] text-[#A3B8A9] truncate max-w-[90px]">
+                                    ({src.spellName})
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-mono tabular-nums text-[#F7FAF7] shrink-0">
+                                {src.totalDamage.toLocaleString()}{' '}
+                                <span className="text-[#A3B8A9]">({pct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-[#1B2F22] overflow-hidden flex">
+                              {pPct > 0 && (
+                                <div
+                                  className="h-full bg-[#FB7185]"
+                                  style={{ width: `${pPct}%` }}
+                                  title={`물리 ${src.physicalDamage}`}
+                                />
+                              )}
+                              {mPct > 0 && (
+                                <div
+                                  className="h-full bg-[#38BDF8]"
+                                  style={{ width: `${mPct}%` }}
+                                  title={`마법 ${src.magicDamage}`}
+                                />
+                              )}
+                              {tPct > 0 && (
+                                <div
+                                  className="h-full bg-[#F8FAFC]"
+                                  style={{ width: `${tPct}%` }}
+                                  title={`고정 ${src.trueDamage}`}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-2.5 pt-0.5 text-[9px] text-[#A3B8A9]">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#FB7185]" />물리
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />마법
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F8FAFC]" />고정
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {ow ? (
                 <>

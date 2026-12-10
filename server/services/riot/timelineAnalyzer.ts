@@ -1,12 +1,14 @@
 import { ROLE_LABELS, ROLES } from '../../../src/types/analytics.ts';
 import type {
   AnalyzedMatch,
+  DeathDamageSource,
   DeathEvent,
   DraftBanSlot,
   EarlySkirmishEvent,
   EnemyPlayerSlot,
   GoldTimelinePoint,
   MapChampionSnapshot,
+  MapMicroEvent,
   MapWardPin,
   MissedOpportunityEvent,
   MissedOpportunityType,
@@ -254,6 +256,51 @@ export function parseRiotMatchAndTimeline(
   const killEvents = allEvents.filter((e) => e.type === 'CHAMPION_KILL');
   const buildingKills = allEvents.filter((e) => e.type === 'BUILDING_KILL');
 
+  const itemTimelineEvents = allEvents.filter(
+    (e) =>
+      e.type === 'ITEM_PURCHASED' ||
+      e.type === 'ITEM_SOLD' ||
+      e.type === 'ITEM_DESTROYED' ||
+      e.type === 'ITEM_UNDO'
+  );
+
+  // Reconstruct notable non-consumable items (legendary/boots/epic) held by pid at tsMs
+  const getItemsAtTimestamp = (pid: number, tsMs: number): number[] => {
+    const inv: number[] = [];
+    for (const ev of itemTimelineEvents) {
+      const ets = Number(ev.timestamp || 0);
+      if (ets > tsMs) break;
+      if (ev.participantId !== pid) continue;
+      if (ev.type === 'ITEM_PURCHASED' && typeof ev.itemId === 'number' && ev.itemId > 0) {
+        inv.push(ev.itemId);
+      } else if (
+        (ev.type === 'ITEM_SOLD' || ev.type === 'ITEM_DESTROYED') &&
+        typeof ev.itemId === 'number'
+      ) {
+        const idx = inv.lastIndexOf(ev.itemId);
+        if (idx >= 0) inv.splice(idx, 1);
+      } else if (ev.type === 'ITEM_UNDO') {
+        if (typeof ev.beforeId === 'number' && ev.beforeId > 0) {
+          const idx = inv.lastIndexOf(ev.beforeId);
+          if (idx >= 0) inv.splice(idx, 1);
+        }
+        if (typeof ev.afterId === 'number' && ev.afterId > 0) {
+          inv.push(ev.afterId);
+        }
+      }
+    }
+    const filtered = inv.filter(
+      (id) => !NON_CORE_ITEMS.has(id) && id !== 2003 && id !== 2010 && id !== 2031 && id !== 2033 && id !== 2055 && id !== 3340 && id !== 3363 && id !== 3364
+    );
+    // Prioritize completed legendary items first, then boots/components, max 6 slots
+    const sorted = [...filtered].sort((a, b) => {
+      const aLeg = LEGENDARY_ITEM_NAMES[a] ? 1 : 0;
+      const bLeg = LEGENDARY_ITEM_NAMES[b] ? 1 : 0;
+      return bLeg - aLeg;
+    });
+    return sorted.slice(0, 6);
+  };
+
   const buildChampionSnapshots = (
     tsMs: number,
     overrides?: Map<number, { x: number; y: number }>
@@ -265,17 +312,13 @@ export function parseRiotMatchAndTimeline(
     const list: MapChampionSnapshot[] = [];
     pIdToPart.forEach((meta, pid) => {
       const pf = pFrames[String(pid)];
-      const rawPos =
-        overrides?.get(pid) ||
-        pf?.position ||
-        prevFrames[String(pid)]?.position ||
-        nextFrames[String(pid)]?.position;
-      const pos =
-        rawPos && (rawPos.x !== 0 || rawPos.y !== 0)
-          ? rawPos
-          : prevFrames[String(pid)]?.position || nextFrames[String(pid)]?.position;
+      const prevPos = prevFrames[String(pid)]?.position;
+      const nextPos = nextFrames[String(pid)]?.position;
+      const rawPos = overrides?.get(pid) || pf?.position || prevPos || nextPos;
+      const pos = rawPos && (rawPos.x !== 0 || rawPos.y !== 0) ? rawPos : prevPos || nextPos;
       if (!pos || (pos.x === 0 && pos.y === 0)) return;
       const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
+      const completedItemIds = getItemsAtTimestamp(pid, tsMs);
       list.push({
         role: meta.role,
         championName: meta.part.championName || 'Unknown',
@@ -285,8 +328,13 @@ export function parseRiotMatchAndTimeline(
         isAlly: meta.isAlly,
         x: Math.round(pos.x),
         y: Math.round(pos.y),
+        prevX: prevPos && (prevPos.x !== 0 || prevPos.y !== 0) ? Math.round(prevPos.x) : undefined,
+        prevY: prevPos && (prevPos.x !== 0 || prevPos.y !== 0) ? Math.round(prevPos.y) : undefined,
+        nextX: nextPos && (nextPos.x !== 0 || nextPos.y !== 0) ? Math.round(nextPos.x) : undefined,
+        nextY: nextPos && (nextPos.x !== 0 || nextPos.y !== 0) ? Math.round(nextPos.y) : undefined,
         currentGold: typeof pf?.currentGold === 'number' ? Math.round(pf.currentGold) : undefined,
         level: typeof pf?.level === 'number' ? pf.level : undefined,
+        completedItemIds: completedItemIds.length > 0 ? completedItemIds : undefined,
       });
     });
     return list;
@@ -347,6 +395,140 @@ export function parseRiotMatchAndTimeline(
       });
     });
     return pins.sort((a, b) => a.timestampSec - b.timestampSec).slice(-20);
+  };
+
+  // Second-by-second micro events around a key moment for Spotlight scroll replay
+  const buildMicroEvents = (
+    startMs: number,
+    endMs: number,
+    centerX: number,
+    centerY: number,
+    radius = 5200
+  ): MapMicroEvent[] => {
+    const events: MapMicroEvent[] = [];
+
+    wardPlacedEvents.forEach((wp) => {
+      const wts = Number(wp.timestamp || 0);
+      if (wts < startMs || wts > endMs) return;
+      const meta = pIdToPart.get(wp.creatorId);
+      if (!meta) return;
+      const fIdx = Math.max(0, Math.min(frames.length - 1, Math.floor(wts / 60000)));
+      const pos = wp.position || frames[fIdx]?.participantFrames?.[String(wp.creatorId)]?.position;
+      if (!pos || (pos.x === 0 && pos.y === 0)) return;
+      if (dist(pos.x, pos.y, centerX, centerY) > radius) return;
+      const isCtrl = wp.wardType === 'CONTROL_WARD' || wp.wardType === 'VISION_WARD';
+      const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
+      const actor = meta.isAlly
+        ? rm?.displayName || meta.part.championName
+        : meta.part.championName;
+      events.push({
+        timestampSec: Math.round(wts / 1000),
+        type: 'ward_placed',
+        team: meta.isAlly ? 'ally' : 'enemy',
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        label: `${actor} ${isCtrl ? '제어와드' : '와드'} 설치`,
+        actorChampion: meta.part.championName || undefined,
+        wardType: typeof wp.wardType === 'string' ? wp.wardType : undefined,
+      });
+    });
+
+    wardKillEvents.forEach((wk) => {
+      const wts = Number(wk.timestamp || 0);
+      if (wts < startMs || wts > endMs) return;
+      const meta = pIdToPart.get(wk.killerId);
+      if (!meta) return;
+      const fIdx = Math.max(0, Math.min(frames.length - 1, Math.floor(wts / 60000)));
+      const pos = wk.position || frames[fIdx]?.participantFrames?.[String(wk.killerId)]?.position;
+      if (!pos || (pos.x === 0 && pos.y === 0)) return;
+      if (dist(pos.x, pos.y, centerX, centerY) > radius) return;
+      const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
+      const actor = meta.isAlly
+        ? rm?.displayName || meta.part.championName
+        : meta.part.championName;
+      events.push({
+        timestampSec: Math.round(wts / 1000),
+        type: 'ward_cleared',
+        team: meta.isAlly ? 'ally' : 'enemy',
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        label: `${actor} 와드 제거`,
+        actorChampion: meta.part.championName || undefined,
+        wardType: typeof wk.wardType === 'string' ? wk.wardType : undefined,
+      });
+    });
+
+    killEvents.forEach((ke) => {
+      const kts = Number(ke.timestamp || 0);
+      if (kts < startMs || kts > endMs) return;
+      const pos = ke.position;
+      if (!pos || dist(pos.x, pos.y, centerX, centerY) > radius + 800) return;
+      const kMeta = pIdToPart.get(ke.killerId);
+      const vMeta = pIdToPart.get(ke.victimId);
+      if (!vMeta) return;
+      const killerIsAlly = kMeta ? kMeta.isAlly : !vMeta.isAlly;
+      const killerName = kMeta
+        ? kMeta.isAlly
+          ? rosterByPuuid.get(kMeta.part.puuid)?.displayName || kMeta.part.championName
+          : kMeta.part.championName
+        : '포탑/미니언';
+      const victimName = vMeta.isAlly
+        ? rosterByPuuid.get(vMeta.part.puuid)?.displayName || vMeta.part.championName
+        : vMeta.part.championName;
+      events.push({
+        timestampSec: Math.round(kts / 1000),
+        type: 'kill',
+        team: killerIsAlly ? 'ally' : 'enemy',
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        label: `${killerName} → ${victimName} 처치`,
+        actorChampion: kMeta?.part.championName || undefined,
+        targetChampion: vMeta.part.championName || undefined,
+      });
+    });
+
+    eliteKills.forEach((ek) => {
+      const ets = Number(ek.timestamp || 0);
+      if (ets < startMs || ets > endMs) return;
+      const objT = mapObjectiveType(ek.monsterType);
+      if (!objT) return;
+      const pos = ek.position || { x: centerX, y: centerY };
+      const byUs = Number(ek.killerTeamId) === ourTeamId;
+      const objLabel =
+        objT === 'BARON_NASHOR'
+          ? '바론 내셔'
+          : objT === 'DRAGON'
+            ? '드래곤'
+            : objT === 'RIFT_HERALD'
+              ? '협곡의 전령'
+              : '공허 유충';
+      events.push({
+        timestampSec: Math.round(ets / 1000),
+        type: 'objective',
+        team: byUs ? 'ally' : 'enemy',
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        label: `${byUs ? '아군' : '상대'} ${objLabel} 처치`,
+      });
+    });
+
+    buildingKills.forEach((bk) => {
+      const bts = Number(bk.timestamp || 0);
+      if (bts < startMs || bts > endMs) return;
+      const pos = bk.position;
+      if (!pos || dist(pos.x, pos.y, centerX, centerY) > radius + 1200) return;
+      const byUs = Number(bk.teamId) !== ourTeamId;
+      events.push({
+        timestampSec: Math.round(bts / 1000),
+        type: 'turret',
+        team: byUs ? 'ally' : 'enemy',
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        label: `${byUs ? '아군' : '상대'} 포탑 파괴`,
+      });
+    });
+
+    return events.sort((a, b) => a.timestampSec - b.timestampSec).slice(0, 14);
   };
 
   // Group consecutive VOID_GRUB kills (within 55s) into a single nest contest so 3 grubs show as 1 situational battle
@@ -848,6 +1030,7 @@ export function parseRiotMatchAndTimeline(
       },
       wardPins: buildWardPins(startTs - 60000, endTs, ox, oy, 5200),
       championSnapshots: buildChampionSnapshots(startTs),
+      microEvents: buildMicroEvents(startTs - 50000, endTs + 15000, ox, oy, 5400),
     };
   });
 
@@ -1000,6 +1183,58 @@ export function parseRiotMatchAndTimeline(
     const posOverrides = new Map<number, { x: number; y: number }>();
     posOverrides.set(ke.victimId, { x: pos.x, y: pos.y });
 
+    // Build Death Recap (who dealt what physical/magic/true damage & top spell)
+    const recapMap = new Map<
+      string,
+      DeathDamageSource & { topSpellDmg: number }
+    >();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const recvList: any[] = ke.victimDamageReceived || [];
+    recvList.forEach((entry) => {
+      const attackerPid = Number(entry.participantId || 0);
+      const aMeta = pIdToPart.get(attackerPid);
+      const attackerChampion =
+        aMeta?.part.championName ||
+        (typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : '기타');
+      const phys = Math.max(0, Math.round(Number(entry.physicalDamage || 0)));
+      const mag = Math.max(0, Math.round(Number(entry.magicDamage || 0)));
+      const tru = Math.max(0, Math.round(Number(entry.trueDamage || 0)));
+      const tot = phys + mag + tru;
+      if (tot <= 0) return;
+      const spellRaw =
+        typeof entry.spellName === 'string' && entry.spellName.trim()
+          ? entry.spellName.trim()
+          : entry.basic
+            ? '기본 공격'
+            : undefined;
+      const existing = recapMap.get(attackerChampion);
+      if (existing) {
+        existing.physicalDamage += phys;
+        existing.magicDamage += mag;
+        existing.trueDamage += tru;
+        existing.totalDamage += tot;
+        if (spellRaw && tot > existing.topSpellDmg) {
+          existing.spellName = spellRaw;
+          existing.topSpellDmg = tot;
+        }
+      } else {
+        recapMap.set(attackerChampion, {
+          attackerChampion,
+          attackerName: aMeta?.part.championName || attackerChampion,
+          spellName: spellRaw,
+          physicalDamage: phys,
+          magicDamage: mag,
+          trueDamage: tru,
+          totalDamage: tot,
+          topSpellDmg: tot,
+        });
+      }
+    });
+    const deathRecap: DeathDamageSource[] = Array.from(recapMap.values())
+      .sort((a, b) => b.totalDamage - a.totalDamage)
+      .slice(0, 4)
+      .map(({ topSpellDmg: _drop, ...rest }) => rest);
+
     deathEvents.push({
       id: `${detail.metadata.matchId}_d_${idx}`,
       timestampSec: Math.round(ts / 1000),
@@ -1022,6 +1257,8 @@ export function parseRiotMatchAndTimeline(
       tradeSummary,
       wardPins: buildWardPins(ts - 60000, ts + 5000, pos.x, pos.y, 4600),
       championSnapshots: buildChampionSnapshots(ts, posOverrides),
+      deathRecap: deathRecap.length > 0 ? deathRecap : undefined,
+      microEvents: buildMicroEvents(ts - 40000, ts + 15000, pos.x, pos.y, 4800),
     });
   });
 
@@ -1694,6 +1931,30 @@ export function parseRiotMatchAndTimeline(
         ),
         scuttleCrabKills: Number(p.challenges?.scuttleCrabKills || 0),
         soloTurretsLategame: Number(p.challenges?.soloTurretsLategame || 0),
+        skillshotsHit:
+          typeof p.challenges?.skillshotsHit === 'number'
+            ? Math.round(p.challenges.skillshotsHit)
+            : undefined,
+        skillshotsDodged:
+          typeof p.challenges?.skillshotsDodged === 'number'
+            ? Math.round(p.challenges.skillshotsDodged)
+            : undefined,
+        visionScoreAdvantageLaneOpponent:
+          typeof p.challenges?.visionScoreAdvantageLaneOpponent === 'number'
+            ? Number((p.challenges.visionScoreAdvantageLaneOpponent * 100).toFixed(1))
+            : undefined,
+        outnumberedKills:
+          typeof p.challenges?.outnumberedKills === 'number'
+            ? Math.round(p.challenges.outnumberedKills)
+            : undefined,
+        turretPlatesTaken:
+          typeof p.challenges?.turretPlatesTaken === 'number'
+            ? Math.round(p.challenges.turretPlatesTaken)
+            : undefined,
+        wardTakedownsBefore20M:
+          typeof p.challenges?.wardTakedownsBefore20M === 'number'
+            ? Math.round(p.challenges.wardTakedownsBefore20M)
+            : undefined,
       };
     })
     .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));

@@ -549,6 +549,58 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                 )}
 
                 <RoleScorecardTable scorecard={scorecard} mode="compact" />
+
+                {/* Riot Match-V5 Advanced Micro / Laning / Vision Challenge Signals */}
+                {(typeof player.skillshotsHit === 'number' ||
+                  typeof player.skillshotsDodged === 'number' ||
+                  typeof player.visionScoreAdvantageLaneOpponent === 'number' ||
+                  (player.outnumberedKills ?? 0) > 0 ||
+                  (player.turretPlatesTaken ?? 0) > 0 ||
+                  typeof player.wardTakedownsBefore20M === 'number') && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E1E5DC] text-[11px] font-mono tabular-nums">
+                    <span className="text-[10px] font-sans font-bold text-[#5A665C] mr-1">
+                      Riot 세부 지표
+                    </span>
+                    {(typeof player.skillshotsHit === 'number' ||
+                      typeof player.skillshotsDodged === 'number') && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]">
+                        스킬샷 적중{' '}
+                        <strong className="text-[#3F6212]">{player.skillshotsHit ?? 0}</strong> · 회피{' '}
+                        <strong className="text-[#0369A1]">{player.skillshotsDodged ?? 0}</strong>
+                      </span>
+                    )}
+                    {typeof player.visionScoreAdvantageLaneOpponent === 'number' && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full border ${
+                          player.visionScoreAdvantageLaneOpponent >= 0
+                            ? 'bg-[#ECFCCB]/70 border-[#BEF264] text-[#3F6212]'
+                            : 'bg-[#FFE4E6]/70 border-[#FECDD3] text-[#BE123C]'
+                        }`}
+                      >
+                        맞라이너 시야{' '}
+                        <strong>
+                          {player.visionScoreAdvantageLaneOpponent >= 0 ? '+' : ''}
+                          {player.visionScoreAdvantageLaneOpponent}%
+                        </strong>
+                      </span>
+                    )}
+                    {(player.turretPlatesTaken ?? 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FEF9C3]/75 border border-[#FDE047] text-[#A16207]">
+                        포탑 채굴 <strong>{player.turretPlatesTaken}칸</strong>
+                      </span>
+                    )}
+                    {typeof player.wardTakedownsBefore20M === 'number' && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]">
+                        20분 전 와드 제거 <strong>{player.wardTakedownsBefore20M}개</strong>
+                      </span>
+                    )}
+                    {(player.outnumberedKills ?? 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#132118] text-[#84CC16] font-bold">
+                        수적 열세 킬 {player.outnumberedKills}회
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -590,7 +642,9 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     <th className="py-2.5 px-3 font-semibold text-right">유효 딜</th>
                     <th className="py-2.5 px-3 font-semibold text-right">한타 생존</th>
                     <th className="py-2.5 px-3 font-semibold text-right">손해 데스</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">포탑 딜</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">스킬샷(적/회)</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">시야 우위</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">포탑 채굴</th>
                     <th className="py-2.5 px-4 font-semibold text-right">오브젝트 딜</th>
                   </tr>
                 </thead>
@@ -627,8 +681,26 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                       >
                         {p.costlyDeaths ?? 0}회
                       </td>
+                      <td className="py-3 px-3 text-right text-[#121A14]">
+                        {typeof p.skillshotsHit === 'number' || typeof p.skillshotsDodged === 'number'
+                          ? `${p.skillshotsHit ?? 0}/${p.skillshotsDodged ?? 0}`
+                          : '-'}
+                      </td>
+                      <td
+                        className={`py-3 px-3 text-right font-bold ${
+                          typeof p.visionScoreAdvantageLaneOpponent !== 'number'
+                            ? 'text-[#8A978C]'
+                            : p.visionScoreAdvantageLaneOpponent >= 0
+                              ? 'text-[#3F6212]'
+                              : 'text-[#BE123C]'
+                        }`}
+                      >
+                        {typeof p.visionScoreAdvantageLaneOpponent === 'number'
+                          ? `${p.visionScoreAdvantageLaneOpponent >= 0 ? '+' : ''}${p.visionScoreAdvantageLaneOpponent}%`
+                          : '-'}
+                      </td>
                       <td className="py-3 px-3 text-right text-[#5A665C]">
-                        {((p.damageDealtToTurrets || 0) / 1000).toFixed(1)}k
+                        {typeof p.turretPlatesTaken === 'number' ? `${p.turretPlatesTaken}칸` : '-'}
                       </td>
                       <td className="py-3 px-4 text-right text-[#5A665C]">
                         {((p.damageDealtToObjectives || 0) / 1000).toFixed(1)}k
