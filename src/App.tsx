@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   BookOpen,
   Crosshair,
   ExternalLink,
@@ -597,7 +596,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Bottom Compact Summary + Settings */}
+      {/* Bottom Compact Summary + Actions + Settings */}
       <div className="p-3 border-t border-[#1E293B] space-y-2.5">
         <div className="px-2 text-[11px] text-slate-500 space-y-1">
           <p className="flex items-center justify-between font-mono tabular-nums">
@@ -611,6 +610,58 @@ export default function App() {
             </span>
           </p>
         </div>
+
+        <div className="flex items-center gap-1.5">
+          {IS_STATIC_MODE ? (
+            <>
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={async () => {
+                  setSyncing(true);
+                  try {
+                    const snap = await reloadStaticSnapshot();
+                    setWorkspace(snap.workspace);
+                    if (snap.coachState?.latestReport) {
+                      setCoachReport(snap.coachState.latestReport);
+                    }
+                    showToast('최신 스냅샷 데이터를 다시 불러왔습니다.');
+                  } catch {
+                    showToast('스냅샷을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+                  } finally {
+                    setSyncing(false);
+                  }
+                }}
+                title="GitHub Pages에 반영된 최신 스냅샷 데이터를 다시 불러옵니다."
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md bg-[#131C2B] hover:bg-[#192436] border border-[#283548] text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <span>새로고침</span>
+              </button>
+              <a
+                href="https://github.com/jian0211/RiftPulse/actions/workflows/sync-riot.yml"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="GitHub Actions에서 Riot API 최신 경기 동기화를 수동 실행합니다 (Run workflow)."
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap"
+              >
+                <span>Riot 동기화</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => handleSyncRiot()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? '동기화 중' : 'Riot 동기화'}</span>
+            </button>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={() => navigateToTeamView('roster')}
@@ -649,114 +700,20 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb Left / Primary Action Right */}
-        <header className="h-16 border-b border-[#1E293B] bg-[#0B111A]/95 sticky top-0 z-30 px-4 sm:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="내비게이션 열기"
-              className="lg:hidden p-2 -ml-2 text-slate-400 hover:text-slate-100"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-              <span className="text-slate-400 truncate max-w-[140px] sm:max-w-none">
-                {workspace.team.name}
-              </span>
-              <span className="text-slate-600" aria-hidden="true">/</span>
-              <h1 className="font-semibold text-slate-100 truncate">
-                {activeView === 'individual'
-                  ? `${
-                      workspace.team.roster.find(
-                        (m) => m.memberKey === selectedMemberKey
-                      )?.displayName || '멤버'
-                    } 개인 성장 페이지`
-                  : VIEW_TITLES[activeView]}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {IS_STATIC_MODE ? (
-              <>
-                <button
-                  type="button"
-                  disabled={syncing}
-                  onClick={async () => {
-                    setSyncing(true);
-                    try {
-                      const snap = await reloadStaticSnapshot();
-                      setWorkspace(snap.workspace);
-                      if (snap.coachState?.latestReport) {
-                        setCoachReport(snap.coachState.latestReport);
-                      }
-                      showToast('최신 스냅샷 데이터를 다시 불러왔습니다.');
-                    } catch {
-                      showToast('스냅샷을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
-                    } finally {
-                      setSyncing(false);
-                    }
-                  }}
-                  title="GitHub Pages에 반영된 최신 스냅샷 데이터를 다시 불러옵니다."
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#131C2B] hover:bg-[#192436] border border-[#283548] text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">새로고침</span>
-                </button>
-                <a
-                  href="https://github.com/jian0211/RiftPulse/actions/workflows/sync-riot.yml"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="GitHub Actions에서 Riot API 최신 경기 동기화를 수동 실행합니다 (Run workflow)."
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>Riot 동기화</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={() => handleSyncRiot()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                <span>{syncing ? '동기화 중' : 'Riot 동기화'}</span>
-              </button>
-            )}
-          </div>
+        {/* Mobile-only Drawer Trigger Bar */}
+        <header className="lg:hidden h-14 border-b border-[#1E293B] bg-[#0B111A]/95 sticky top-0 z-30 px-4 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="내비게이션 열기"
+            className="p-2 -ml-2 text-slate-400 hover:text-slate-100"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="font-display text-sm font-bold tracking-tight text-slate-50">
+            RiftPulse
+          </span>
         </header>
-
-        {/* Sub-Toolbar for Match Status */}
-        {activeView !== 'roster' && (
-          <div className="border-b border-[#1E293B] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-end gap-3 bg-[#0D141F]">
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
-              {filteredMatches[0] && (
-                <span>
-                  최신 경기{' '}
-                  <strong className="text-slate-200 font-semibold">
-                    {formatKstDateTime(filteredMatches[0].gameCreation)}
-                  </strong>
-                </span>
-              )}
-              {workspace.team.lastSyncedAt && (
-                <>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span>
-                    동기화 {formatKstDateTime(workspace.team.lastSyncedAt)}
-                  </span>
-                </>
-              )}
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-[#C89B3C]" />
-                총 {filteredMatches.length}경기
-              </span>
-            </div>
-          </div>
-        )}
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 max-w-[1440px] w-full mx-auto">
@@ -877,6 +834,45 @@ export default function App() {
             />
           )}
         </main>
+
+        {/* Bottom Breadcrumb & Match Status Footer */}
+        <footer className="border-t border-[#1E293B]/70 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-slate-400 truncate max-w-[140px] sm:max-w-none">
+              {workspace.team.name}
+            </span>
+            <span className="text-slate-600" aria-hidden="true">/</span>
+            <span className="text-slate-300 font-medium truncate">
+              {activeView === 'individual'
+                ? `${
+                    workspace.team.roster.find(
+                      (m) => m.memberKey === selectedMemberKey
+                    )?.displayName || '멤버'
+                  } 개인 성장 페이지`
+                : VIEW_TITLES[activeView]}
+            </span>
+          </div>
+
+          {activeView !== 'roster' && (
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 font-mono tabular-nums">
+              {filteredMatches[0] && (
+                <span>
+                  최신 경기 {formatKstDateTime(filteredMatches[0].gameCreation)}
+                </span>
+              )}
+              {workspace.team.lastSyncedAt && (
+                <>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span>
+                    동기화 {formatKstDateTime(workspace.team.lastSyncedAt)}
+                  </span>
+                </>
+              )}
+              <span className="text-slate-600" aria-hidden="true">·</span>
+              <span>총 {filteredMatches.length}경기</span>
+            </div>
+          )}
+        </footer>
       </div>
 
       {/* Subtle Bottom-Right Toast */}
