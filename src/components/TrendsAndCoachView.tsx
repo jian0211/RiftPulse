@@ -226,35 +226,35 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Sub-Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] pb-3">
-        <div className="flex items-center gap-1 p-1 bg-[#0E1520] border border-[#1E293B] rounded-md">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-white border border-[#E1E5DC] rounded-full shadow-xs">
           <button
             type="button"
             onClick={() => setSubTab('trends')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
               subTab === 'trends'
-                ? 'bg-[#192436] text-[#E6C577]'
-                : 'text-slate-400 hover:text-slate-100'
+                ? 'bg-[#132118] text-[#F7FAF7]'
+                : 'text-[#5A665C] hover:text-[#121A14]'
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
+            <TrendingUp className={`w-3.5 h-3.5 ${subTab === 'trends' ? 'text-[#84CC16]' : ''}`} />
             <span>전체 성장 트렌드 ({sortedMatches.length}경기)</span>
           </button>
           <button
             type="button"
             onClick={() => setSubTab('coach')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
               subTab === 'coach'
-                ? 'bg-[#192436] text-[#E6C577]'
-                : 'text-slate-400 hover:text-slate-100'
+                ? 'bg-[#132118] text-[#F7FAF7]'
+                : 'text-[#5A665C] hover:text-[#121A14]'
             }`}
           >
-            <Bot className="w-3.5 h-3.5" />
+            <Bot className={`w-3.5 h-3.5 ${subTab === 'coach' ? 'text-[#84CC16]' : ''}`} />
             <span>AI 감독실 (종합 리포트 · 질문)</span>
           </button>
         </div>
 
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-[#5A665C]">
           {subTab === 'trends'
             ? '이전 경기 대비 최근 좋아진 부분과 아직 보완할 부분을 한눈에 비교합니다.'
             : '최대 100경기 누적 데이터 기반 AI 감독 종합 진단 및 1:1 전술 질의응답'}
@@ -275,28 +275,28 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
           onSelectMember={onSelectMember}
         />
       ) : sortedMatches.length === 0 ? (
-        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-10 text-center text-sm text-slate-400">
+        <div className="rp-card p-10 text-center text-sm text-[#5A665C]">
           누적 분석할 경기가 아직 없습니다. 설정에서 Riot API 자유랭크 경기를 동기화해 주세요.
         </div>
       ) : (
         <div className="space-y-6">
           {/* 1. Improved vs Needs Work Comparison (Recent vs Previous) */}
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg overflow-hidden">
-            <div className="p-5 sm:px-6 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-3">
+          <section className="rp-card overflow-hidden">
+            <div className="p-5 sm:px-6 border-b border-[#E1E5DC] flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
-                <p className="text-xs text-[#C89B3C] font-medium">
-                  전체 시점 변화 추적 · 이전 vs 최근 비교
-                </p>
-                <h2 className="text-base font-semibold text-slate-100">
+                <span className="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
+                  TREND DELTA · 이전 vs 최근
+                </span>
+                <h2 className="text-base font-extrabold text-[#121A14]">
                   우리 팀이 좋아진 부분 vs 아직 보완할 부분
                 </h2>
               </div>
               {progressComparison && (
                 <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
-                  <span className="px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                  <span className="px-3 py-1 rounded-full bg-[#ECFCCB] border border-[#BEF264] text-[#3F6212] font-bold">
                     개선 {progressComparison.improved.length}
                   </span>
-                  <span className="px-2.5 py-1 rounded bg-rose-500/10 border border-rose-500/30 text-rose-400">
+                  <span className="px-3 py-1 rounded-full bg-[#FFE4E6] border border-[#FECDD3] text-[#BE123C] font-bold">
                     보완 필요 {progressComparison.regressed.length}
                   </span>
                 </div>
@@ -304,43 +304,39 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
             </div>
 
             {!progressComparison ? (
-              <div className="p-6 text-xs text-slate-400">
+              <div className="p-6 text-xs text-[#5A665C]">
                 최소 4경기 이상 누적되면 전반기 대비 최근 경기의 개선/하락 추이를 자동으로 비교해 드립니다. (현재 {sortedMatches.length}경기)
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:gap-px bg-[#1E293B]">
+              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {progressComparison.metrics.map((m) => (
-                  <div key={m.key} className="bg-[#111926] p-5 space-y-2">
+                  <div key={m.key} className="rp-card-subtle p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-300">
-                        {m.label}
-                      </span>
+                      <span className="text-xs font-bold text-[#121A14]">{m.label}</span>
                       {m.status === 'improved' ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#3F6212] bg-[#ECFCCB] px-2.5 py-0.5 rounded-full">
                           <ArrowUpRight className="w-3 h-3" />
                           좋아짐 ({m.deltaDisplay})
                         </span>
                       ) : m.status === 'regressed' ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded">
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#BE123C] bg-[#FFE4E6] px-2.5 py-0.5 rounded-full">
                           <ArrowDownRight className="w-3 h-3" />
                           보완 ({m.deltaDisplay})
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#5A665C] bg-white border border-[#E1E5DC] px-2.5 py-0.5 rounded-full">
                           <Minus className="w-3 h-3" />
                           유지 ({m.deltaDisplay})
                         </span>
                       )}
                     </div>
                     <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
-                      <span className="text-xl font-bold text-slate-50">
+                      <span className="text-2xl font-extrabold text-[#121A14]">
                         {m.recentDisplay}
                       </span>
-                      <span className="text-xs text-slate-500">
-                        이전 {m.prevDisplay}
-                      </span>
+                      <span className="text-xs text-[#5A665C]">이전 {m.prevDisplay}</span>
                     </div>
-                    <p className="text-[11px] text-slate-400">{m.note}</p>
+                    <p className="text-[11px] text-[#5A665C]">{m.note}</p>
                   </div>
                 ))}
               </div>
@@ -348,46 +344,44 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
           </section>
 
           {/* 2. Cumulative Death Heatmap + Vulnerable Zones */}
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 sm:p-6 space-y-5">
+          <section className="rp-card p-5 sm:p-6 space-y-5">
             <div className="space-y-1">
-              <p className="text-xs text-[#C89B3C] font-medium">
-                누적 공간 패턴 · {sortedMatches.length}경기 합산
-              </p>
-              <h2 className="text-base font-semibold text-slate-100">
-                소환사의 협곡 데스 히트맵 &amp; 반복 취약 구역
+              <span className="font-mono text-[11px] font-bold text-[#4D7C0F]">
+                SPATIAL HEATMAP · {sortedMatches.length}경기 합산
+              </span>
+              <h2 className="text-base font-extrabold text-[#121A14]">
+                소환사의 협곡 누적 데스 히트맵 &amp; 반복 취약 구역
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
               <div className="xl:col-span-7">
                 <DeathHeatmap events={allDeathEvents} roster={roster} />
               </div>
               <div className="xl:col-span-5 space-y-3">
-                <h3 className="text-xs font-semibold text-slate-200">
+                <h3 className="text-xs font-bold text-[#121A14]">
                   취약 데스 구역 Top {summary.vulnerableZones.length}
                 </h3>
-                <div className="divide-y divide-[#1E293B] border-y border-[#1E293B]">
+                <div className="space-y-2">
                   {summary.vulnerableZones.map((zone, idx) => (
                     <div
                       key={zone.zoneLabel}
-                      className="py-3 flex items-center justify-between gap-3"
+                      className="rp-card-subtle px-4 py-3 flex items-center justify-between gap-3"
                     >
                       <div className="space-y-0.5 min-w-0">
-                        <p className="text-xs font-medium text-slate-100">
-                          <span className="font-mono text-slate-500 mr-2">
-                            0{idx + 1}
-                          </span>
+                        <p className="text-xs font-bold text-[#121A14]">
+                          <span className="font-mono text-[#4D7C0F] mr-2">0{idx + 1}</span>
                           {zone.zoneLabel}
                         </p>
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-[11px] text-[#5A665C]">
                           최다 피격 {zone.topVictim} · 평균 {zone.avgMinute}분대
                         </p>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
-                        <p className="text-xs font-semibold text-slate-100">
+                        <p className="text-xs font-extrabold text-[#121A14]">
                           {zone.count}데스
                         </p>
-                        <p className="text-[11px] text-amber-400">
+                        <p className="text-[11px] text-[#B45309] font-semibold">
                           고립 {zone.isolatedCount} · 직전 {zone.preObjectiveCount}
                         </p>
                       </div>
@@ -400,19 +394,19 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
 
           {/* 3. Objective Control + Comp & Duo Synergy */}
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-            <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 sm:p-6 space-y-4">
+            <section className="rp-card p-5 sm:p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <p className="text-xs text-[#C89B3C] font-medium">오브젝트 누적 지표</p>
-                  <h2 className="text-base font-semibold text-slate-100">
+                  <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">OBJECTIVES</p>
+                  <h2 className="text-base font-extrabold text-[#121A14]">
                     오브젝트 확보율 &amp; 60초 전 시야
                   </h2>
                 </div>
                 <div className="text-right font-mono tabular-nums">
-                  <p className="text-lg font-semibold text-slate-50">
+                  <p className="text-xl font-extrabold text-[#121A14]">
                     {summary.objectiveSecureRate}%
                   </p>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-[#5A665C]">
                     시야 선점 {summary.objectiveVisionScoreRate}%
                   </p>
                 </div>
@@ -420,33 +414,33 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-[#1E293B] text-slate-400">
-                      <th className="py-2 font-medium">오브젝트</th>
-                      <th className="py-2 font-medium text-right">확보율</th>
-                      <th className="py-2 font-medium text-right">60초 전 설치</th>
-                      <th className="py-2 font-medium text-right">60초 전 제거</th>
+                    <tr className="border-b border-[#E1E5DC] text-[#5A665C]">
+                      <th className="py-2 font-semibold">오브젝트</th>
+                      <th className="py-2 font-semibold text-right">확보율</th>
+                      <th className="py-2 font-semibold text-right">60초 전 설치</th>
+                      <th className="py-2 font-semibold text-right">60초 전 제거</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#1E293B] font-mono tabular-nums">
+                  <tbody className="divide-y divide-[#E1E5DC] font-mono tabular-nums">
                     {summary.objectiveBreakdown.map((ob) => {
                       const rate =
                         ob.total > 0 ? Math.round((ob.secured / ob.total) * 100) : 0;
                       return (
-                        <tr key={ob.objectiveType}>
-                          <td className="py-2.5 font-sans font-medium text-slate-100">
+                        <tr key={ob.objectiveType} className="hover:bg-[#F7F8F5]">
+                          <td className="py-3 font-sans font-bold text-[#121A14]">
                             {ob.label}
                           </td>
                           <td
-                            className={`py-2.5 text-right ${
-                              rate >= 55 ? 'text-emerald-400' : 'text-rose-400'
+                            className={`py-3 text-right font-bold ${
+                              rate >= 55 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                             }`}
                           >
                             {rate}% ({ob.secured}/{ob.total})
                           </td>
-                          <td className="py-2.5 text-right text-slate-200">
+                          <td className="py-3 text-right text-[#121A14] font-semibold">
                             {ob.avgWards60s}개
                           </td>
-                          <td className="py-2.5 text-right text-slate-400">
+                          <td className="py-3 text-right text-[#5A665C]">
                             {ob.avgClears60s}개
                           </td>
                         </tr>
@@ -457,32 +451,32 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
               </div>
             </section>
 
-            <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 sm:p-6 space-y-4">
+            <section className="rp-card p-5 sm:p-6 space-y-4">
               <div className="space-y-1">
-                <p className="text-xs text-[#C89B3C] font-medium">밴픽 · 로스터 시너지</p>
-                <h2 className="text-base font-semibold text-slate-100">
+                <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">SYNERGY</p>
+                <h2 className="text-base font-extrabold text-[#121A14]">
                   조합 태그 승률 &amp; 6인 듀오 시너지
                 </h2>
               </div>
 
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <p className="text-[11px] font-medium text-slate-400">조합 스타일별 승률</p>
+                  <p className="text-xs font-bold text-[#5A665C]">조합 스타일별 승률</p>
                   <div className="flex flex-wrap gap-2">
                     {summary.compSynergies.slice(0, 6).map((c) => (
                       <div
                         key={c.compTag}
-                        className="px-3 py-1.5 rounded-md bg-[#0E1520] border border-[#1E293B] text-xs flex items-center gap-2"
+                        className="px-3 py-1.5 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-xs flex items-center gap-2"
                       >
-                        <span className="text-slate-200 font-medium">{c.compTag}</span>
+                        <span className="text-[#121A14] font-bold">{c.compTag}</span>
                         <span
-                          className={`font-mono font-semibold ${
-                            c.winRate >= 50 ? 'text-emerald-400' : 'text-rose-400'
+                          className={`font-mono font-extrabold ${
+                            c.winRate >= 50 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                           }`}
                         >
                           {c.winRate}%
                         </span>
-                        <span className="text-[11px] font-mono text-slate-500">
+                        <span className="text-[11px] font-mono text-[#5A665C]">
                           ({c.wins}승 {c.games - c.wins}패)
                         </span>
                       </div>
@@ -491,29 +485,27 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
                 </div>
 
                 <div className="space-y-2">
-                  <p className="text-[11px] font-medium text-slate-400">듀오 시너지 Top 5</p>
-                  <div className="divide-y divide-[#1E293B] border-y border-[#1E293B]">
+                  <p className="text-xs font-bold text-[#5A665C]">듀오 시너지 Top 5</p>
+                  <div className="divide-y divide-[#E1E5DC] border-y border-[#E1E5DC]">
                     {summary.duoSynergies.slice(0, 5).map((d) => (
                       <div
                         key={d.pairLabel}
-                        className="py-2 flex items-center justify-between text-xs"
+                        className="py-2.5 flex items-center justify-between text-xs"
                       >
-                        <span className="text-slate-200 font-medium">
-                          {d.pairLabel}
-                        </span>
+                        <span className="text-[#121A14] font-bold">{d.pairLabel}</span>
                         <span className="font-mono tabular-nums">
                           <span
                             className={
                               d.winRate >= 55
-                                ? 'text-emerald-400 font-semibold'
+                                ? 'text-[#3F6212] font-extrabold'
                                 : d.winRate < 45
-                                  ? 'text-rose-400 font-semibold'
-                                  : 'text-slate-200'
+                                  ? 'text-[#BE123C] font-extrabold'
+                                  : 'text-[#121A14] font-semibold'
                             }
                           >
                             {d.winRate}%
                           </span>{' '}
-                          <span className="text-slate-500">({d.games}판)</span>
+                          <span className="text-[#5A665C]">({d.games}판)</span>
                         </span>
                       </div>
                     ))}

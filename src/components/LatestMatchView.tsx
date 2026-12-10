@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -18,6 +18,8 @@ import {
   Clock,
   Layers,
   Map as MapIcon,
+  Pause,
+  Play,
   Plus,
   Save,
   ShieldCheck,
@@ -26,6 +28,12 @@ import {
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
 import { DeathHeatmap } from './DeathHeatmap';
+import {
+  OBJECTIVE_COORDS,
+  RiftCameraMap,
+  RiftFocusTarget,
+  RiftRoutePoint,
+} from './RiftCameraMap';
 import { RoleScorecardTable } from './RoleScorecardTable';
 import {
   computeLatestMatchReport,
@@ -92,23 +100,37 @@ function pillarStatusStyle(status: PillarStatus): {
 } {
   if (status === 'pass') {
     return {
-      badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-      border: 'border-emerald-500/25',
-      value: 'text-emerald-300',
+      badge: 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]',
+      border: 'border-[#D9F99D]',
+      value: 'text-[#3F6212]',
     };
   }
   if (status === 'warn') {
     return {
-      badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-      border: 'border-amber-500/25',
-      value: 'text-amber-200',
+      badge: 'bg-[#FEF9C3] text-[#A16207] border-[#FDE047]',
+      border: 'border-[#FDE68A]',
+      value: 'text-[#B45309]',
     };
   }
   return {
-    badge: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
-    border: 'border-rose-500/25',
-    value: 'text-rose-300',
+    badge: 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]',
+    border: 'border-[#FECDD3]',
+    value: 'text-[#BE123C]',
   };
+}
+
+interface StoryBeat {
+  id: string;
+  timestampSec: number;
+  clock: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  tone: 'lime' | 'warn' | 'danger';
+  x: number;
+  y: number;
+  zoom: number;
+  detailLine: string;
 }
 
 export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
@@ -129,10 +151,17 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
   const [objFilter, setObjFilter] = useState<'all' | 'success' | 'fail'>('all');
   const [pinning, setPinning] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  // Scrollytelling map replay state
+  const [activeBeatIdx, setActiveBeatIdx] = useState<number>(0);
+  const [overviewZoom, setOverviewZoom] = useState<boolean>(false);
+  const [playingStory, setPlayingStory] = useState<boolean>(false);
+  const beatRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
@@ -149,6 +178,9 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
 
   useEffect(() => {
     setNoteDraft(match?.note || '');
+    setActiveBeatIdx(0);
+    setOverviewZoom(false);
+    setPlayingStory(false);
   }, [match?.matchId, match?.note]);
 
   const fourPillars = useMemo(
@@ -268,19 +300,167 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     ];
   }, [match]);
 
+  // Build chronological scrollytelling beats combining real objective windows & key death events
+  const storyBeats: StoryBeat[] = useMemo(() => {
+    if (!match) return [];
+    const beats: StoryBeat[] = [];
+
+    (match.objectiveWindows || []).forEach((ow, idx) => {
+      const coord = OBJECTIVE_COORDS[ow.objectiveType];
+      const numDiff = (ow.allyNearCount || 0) - (ow.enemyNearCount || 0);
+      beats.push({
+        id: `obj-${ow.objectiveType}-${ow.timestampSec}-${idx}`,
+        timestampSec: ow.timestampSec,
+        clock: formatClock(ow.timestampSec),
+        title: `${OBJ_LABELS[ow.objectiveType]} ${ow.securedByUs ? '확보' : '헌납'}`,
+        subtitle:
+          ow.outcomeLabel ||
+          `아군 ${ow.allyNearCount ?? 0}명 vs 상대 ${ow.enemyNearCount ?? 0}명 합류`,
+        badge: ow.securedByUs ? '오브젝트 확보' : '오브젝트 헌납',
+        tone: ow.securedByUs ? 'lime' : 'danger',
+        x: coord.x,
+        y: coord.y,
+        zoom: 2.25,
+        detailLine: `합류차 ${numDiff >= 0 ? '+' : ''}${numDiff}명 · 직전 킬 ${ow.preKillsForUs ?? 0}:${ow.preKillsForEnemy ?? 0} · 직후 킬 ${ow.afterKillsForUs ?? 0}:${ow.afterKillsForEnemy ?? 0}`,
+      });
+    });
+
+    const keyDeaths = (match.deathEvents || [])
+      .filter((d) => d.nearObjective || d.isIsolated)
+      .slice(0, 6);
+
+    keyDeaths.forEach((d) => {
+      const tooCloseToExisting = beats.some(
+        (b) => Math.abs(b.timestampSec - d.timestampSec) < 25
+      );
+      if (tooCloseToExisting && beats.length >= 6) return;
+      beats.push({
+        id: `death-${d.id}`,
+        timestampSec: d.timestampSec,
+        clock: formatClock(d.timestampSec),
+        title: `${d.victimName}(${d.championName}) ${d.nearObjective ? '오브젝트 직전 데스' : '고립 데스'}`,
+        subtitle: `${d.zoneLabel} · ${d.tradeSummary || (d.isIsolated ? '아군 이탈 고립 상황' : '주요 교전 이탈')}`,
+        badge: d.nearObjective ? '직전 데스' : '고립 주의',
+        tone: d.nearObjective ? 'danger' : 'warn',
+        x: d.x,
+        y: d.y,
+        zoom: 2.4,
+        detailLine: `${ROLE_LABELS[d.victimRole]} · ${d.zoneLabel}${d.unspentGoldAtDeath ? ` · 미사용 골드 ${d.unspentGoldAtDeath.toLocaleString()}G` : ''}`,
+      });
+    });
+
+    if (beats.length === 0 && (match.deathEvents || []).length > 0) {
+      (match.deathEvents || []).slice(0, 5).forEach((d) => {
+        beats.push({
+          id: `death-${d.id}`,
+          timestampSec: d.timestampSec,
+          clock: formatClock(d.timestampSec),
+          title: `${d.victimName}(${d.championName}) 교전 데스`,
+          subtitle: `${d.zoneLabel} · ${d.tradeSummary || '교전 발생'}`,
+          badge: d.deathQuality === 'value' ? '가치 데스' : '교전',
+          tone: d.deathQuality === 'value' ? 'lime' : 'warn',
+          x: d.x,
+          y: d.y,
+          zoom: 2.2,
+          detailLine: `${ROLE_LABELS[d.victimRole]} · ${d.zoneLabel}`,
+        });
+      });
+    }
+
+    return beats.sort((a, b) => a.timestampSec - b.timestampSec).slice(0, 8);
+  }, [match]);
+
+  // Scrollytelling IntersectionObserver: smoothly pans & zooms camera as user scrolls through story beats
+  useEffect(() => {
+    if (activeTab !== 'flow' || storyBeats.length === 0 || playingStory) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+        if (visible.length > 0) {
+          const idxAttr = visible[0].target.getAttribute('data-beat-idx');
+          if (idxAttr !== null) {
+            const parsed = Number(idxAttr);
+            if (!Number.isNaN(parsed)) {
+              setActiveBeatIdx(parsed);
+            }
+          }
+        }
+      },
+      {
+        rootMargin: '-32% 0px -45% 0px',
+        threshold: [0.25, 0.6],
+      }
+    );
+
+    beatRefs.current.forEach((el) => {
+      if (el) observer.observe(el);
+    });
+
+    return () => observer.disconnect();
+  }, [activeTab, storyBeats, playingStory]);
+
+  // Auto-play timer for Control Tower walkthrough
+  useEffect(() => {
+    if (!playingStory || storyBeats.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setOverviewZoom(false);
+      setActiveBeatIdx((prev) => {
+        const next = prev + 1;
+        if (next >= storyBeats.length) {
+          setPlayingStory(false);
+          return prev;
+        }
+        return next;
+      });
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, [playingStory, storyBeats.length]);
+
+  const routePoints: RiftRoutePoint[] = useMemo(
+    () =>
+      storyBeats.map((b) => ({
+        id: b.id,
+        x: b.x,
+        y: b.y,
+        clock: b.clock,
+        label: b.title,
+        tone: b.tone,
+      })),
+    [storyBeats]
+  );
+
+  const activeBeat = storyBeats[activeBeatIdx] || null;
+  const storyFocusTarget: RiftFocusTarget | null = useMemo(() => {
+    if (!activeBeat) return null;
+    return {
+      x: activeBeat.x,
+      y: activeBeat.y,
+      zoom: overviewZoom ? 1 : activeBeat.zoom,
+      clock: activeBeat.clock,
+      title: activeBeat.title,
+      subtitle: activeBeat.subtitle,
+      badge: activeBeat.badge,
+      tone: activeBeat.tone,
+    };
+  }, [activeBeat, overviewZoom]);
+
   if (!match || !fourPillars) {
     return (
-      <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-8 text-center space-y-3">
-        <p className="text-sm font-semibold text-slate-200">
+      <div className="rp-card p-10 text-center space-y-4">
+        <p className="text-sm font-bold text-[#121A14]">
           아직 분석할 자유랭크 경기가 없습니다.
         </p>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-[#5A665C]">
           Riot 동기화를 진행하면 최근 경기부터 4대 기둥 + 2계층 역할 분석이 자동으로 표시됩니다.
         </p>
         <button
           type="button"
           onClick={onGoToSync}
-          className="px-4 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] text-[#0B111A] cursor-pointer"
+          className="px-5 py-2.5 text-xs font-bold rounded-full bg-[#132118] text-[#F7FAF7] cursor-pointer"
         >
           동기화 화면으로 이동
         </button>
@@ -312,16 +492,16 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'draft', step: '①', label: '밴픽 · 조합', icon: Swords },
-    { id: 'flow', step: '②', label: '시간순 흐름', icon: Clock },
-    { id: 'roles', step: '③', label: '포지션 성적표', icon: ShieldCheck },
-    { id: 'stats', step: '④', label: '히트맵 · 통계', icon: MapIcon },
+    { id: 'draft', step: '01', label: '밴픽 · 조합', icon: Swords },
+    { id: 'flow', step: '02', label: '시간순 맵 스토리텔링', icon: Clock },
+    { id: 'roles', step: '03', label: '포지션 성적표', icon: ShieldCheck },
+    { id: 'stats', step: '04', label: '히트맵 · 통계', icon: MapIcon },
   ];
 
   return (
     <div className="space-y-5">
       {/* Match Selector Bar */}
-      <div className="bg-[#111926] border border-[#1E293B] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="rp-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -330,7 +510,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
               sortedMatches[selectedIndex + 1] &&
               onSelectMatch(sortedMatches[selectedIndex + 1].matchId)
             }
-            className="p-1.5 rounded bg-[#0D141F] border border-[#1E293B] text-slate-300 hover:text-slate-100 disabled:opacity-40 cursor-pointer"
+            className="p-2 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#5A665C] hover:text-[#121A14] hover:border-[#C8D0BF] disabled:opacity-40 cursor-pointer"
             aria-label="이전 경기"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -338,7 +518,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
           <select
             value={match.matchId}
             onChange={(e) => onSelectMatch(e.target.value)}
-            className="bg-[#0D141F] border border-[#283548] rounded-md px-3 py-1.5 text-xs text-slate-100 font-mono"
+            className="bg-[#F7F8F5] border border-[#E1E5DC] rounded-full px-4 py-1.5 text-xs text-[#121A14] font-mono font-semibold focus:outline-none focus:border-[#4D7C0F]"
           >
             {sortedMatches.map((m, i) => (
               <option key={m.matchId} value={m.matchId}>
@@ -354,52 +534,52 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
               sortedMatches[selectedIndex - 1] &&
               onSelectMatch(sortedMatches[selectedIndex - 1].matchId)
             }
-            className="p-1.5 rounded bg-[#0D141F] border border-[#1E293B] text-slate-300 hover:text-slate-100 disabled:opacity-40 cursor-pointer"
+            className="p-2 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#5A665C] hover:text-[#121A14] hover:border-[#C8D0BF] disabled:opacity-40 cursor-pointer"
             aria-label="다음 경기"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="text-xs text-slate-400 font-mono tabular-nums">
+        <div className="text-xs text-[#5A665C] font-mono tabular-nums">
           {formatKstDateTime(match.gameCreation)} · {durationMin}분 {durationSec}초 · 팀 KDA{' '}
-          <strong className="text-slate-200">
+          <strong className="text-[#121A14]">
             {totalKills}/{totalDeaths}/{totalAssists}
           </strong>
         </div>
       </div>
 
       {/* HERO SUMMARY (5-Second Briefing) */}
-      <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 sm:p-6 space-y-5">
+      <section className="rp-card p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
+          <div className="space-y-2 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`px-2.5 py-0.5 text-xs font-bold rounded ${
+                className={`px-3 py-0.5 text-xs font-extrabold rounded-full border ${
                   match.win
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                    ? 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]'
+                    : 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]'
                 }`}
               >
                 {match.win ? 'VICTORY · 승리' : 'DEFEAT · 패배'}
               </span>
-              <span className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-[#0D141F] border border-[#283548] text-[#E6C577]">
+              <span className="px-3 py-0.5 text-xs font-mono font-bold rounded-full bg-[#132118] text-[#84CC16]">
                 4대 기둥 {fourPillars.passCount}/4 충족
               </span>
               {compIdentity && (
-                <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#192436] text-sky-300">
+                <span className="px-3 py-0.5 text-xs font-semibold rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]">
                   {compIdentity.ourComp.primaryStyle}
                 </span>
               )}
             </div>
-            <h2 className="text-lg sm:text-xl font-bold text-slate-50 leading-snug">
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#121A14] leading-snug tracking-tight">
               {fourPillars.verdict}
             </h2>
-            <p className="text-xs text-slate-400">{fourPillars.subVerdict}</p>
+            <p className="text-xs text-[#5A665C]">{fourPillars.subVerdict}</p>
           </div>
 
           {/* 5v5 Compact Champion Strip */}
-          <div className="flex items-center gap-2 bg-[#0D141F] border border-[#1E293B] rounded-md px-3 py-2 shrink-0">
+          <div className="flex items-center gap-2 bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl px-3.5 py-2.5 shrink-0">
             <div className="flex items-center gap-1">
               {ROLES.map((r) => {
                 const p = match.players.find((pl) => pl.role === r);
@@ -409,11 +589,12 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     championName={p.championName}
                     ddragonVersion={ddragonVersion}
                     size="sm"
+                    tone="ally"
                   />
                 ) : null;
               })}
             </div>
-            <span className="text-[10px] font-mono font-bold text-slate-500 px-1">VS</span>
+            <span className="text-[11px] font-mono font-bold text-[#8A978C] px-1">VS</span>
             <div className="flex items-center gap-1">
               {ROLES.map((r) => {
                 const e = (match.enemies || []).find((en) => en.role === r);
@@ -423,6 +604,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     championName={e.championName}
                     ddragonVersion={ddragonVersion}
                     size="sm"
+                    tone="enemy"
                   />
                 ) : null;
               })}
@@ -430,37 +612,40 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
           </div>
         </div>
 
-        {/* 4-Pillar Status Cards */}
+        {/* 4-Pillar Status Bento Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {fourPillars.pillars.map((p) => {
             const st = pillarStatusStyle(p.status);
             return (
               <div
                 key={p.id}
-                className={`bg-[#0D141F] border ${st.border} rounded-md p-3.5 space-y-2`}
+                className={`bg-[#F7F8F5] border ${st.border} rounded-2xl p-4 space-y-2.5`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-200">
-                    {p.order}. {p.title}{' '}
-                    <span className="text-[10px] font-normal text-slate-500">
+                  <span className="text-xs font-bold text-[#121A14]">
+                    <span className="font-mono text-[#4D7C0F] mr-1">0{p.order}</span>
+                    {p.title}{' '}
+                    <span className="text-[11px] font-normal text-[#5A665C]">
                       ({p.phaseLabel})
                     </span>
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${st.badge}`}
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${st.badge}`}
                   >
                     {p.statusLabel}
                   </span>
                 </div>
                 <div>
-                  <p className="text-[11px] text-slate-500">{p.primaryMetricLabel}</p>
-                  <p className={`text-base font-mono font-bold tabular-nums ${st.value}`}>
+                  <p className="text-[11px] text-[#5A665C]">{p.primaryMetricLabel}</p>
+                  <p className={`text-xl font-mono font-extrabold tabular-nums mt-0.5 ${st.value}`}>
                     {p.primaryValueDisplay}
                   </p>
                 </div>
-                <div className="pt-1.5 border-t border-[#1E293B] space-y-0.5 text-[11px]">
-                  <p className="text-slate-300 font-mono tabular-nums">{p.secondaryDetail}</p>
-                  <p className="text-slate-500 font-mono">목표 {p.targetDisplay}</p>
+                <div className="pt-2 border-t border-[#E1E5DC] space-y-0.5 text-[11px]">
+                  <p className="text-[#121A14] font-mono font-medium tabular-nums">
+                    {p.secondaryDetail}
+                  </p>
+                  <p className="text-[#5A665C] font-mono">목표 {p.targetDisplay}</p>
                 </div>
               </div>
             );
@@ -469,7 +654,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       </section>
 
       {/* 4-STEP ANALYSIS TAB NAVIGATION */}
-      <div className="flex flex-wrap items-center gap-1.5 bg-[#111926] border border-[#1E293B] rounded-lg p-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E1E5DC] rounded-full p-1.5 shadow-xs">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -478,15 +663,18 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 min-w-[130px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
                 active
-                  ? 'bg-[#192436] text-[#E6C577] border border-[#C89B3C]/40'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#0D141F]'
+                  ? 'bg-[#132118] text-[#F7FAF7] shadow-sm'
+                  : 'text-[#5A665C] hover:text-[#121A14] hover:bg-[#F7F8F5]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#84CC16]' : ''}`} />
               <span>
-                {tab.step} {tab.label}
+                <span className={`font-mono mr-1 ${active ? 'text-[#84CC16]' : 'text-[#8A978C]'}`}>
+                  {tab.step}
+                </span>
+                {tab.label}
               </span>
             </button>
           );
@@ -497,10 +685,10 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       {activeTab === 'draft' && compIdentity && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3">
+            <section className="rp-card p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#E6C577]">우리 팀 조합 성향</span>
-                <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-[#192436] text-sky-300">
+                <span className="text-xs font-bold text-[#3F6212]">우리 팀 조합 성향</span>
+                <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#ECFCCB] text-[#3F6212]">
                   {compIdentity.ourComp.primaryStyle}
                 </span>
               </div>
@@ -508,22 +696,22 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                 {compIdentity.ourComp.tags.map((t) => (
                   <span
                     key={t}
-                    className="px-2 py-0.5 text-[11px] rounded bg-[#0D141F] border border-[#283548] text-slate-300"
+                    className="px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]"
                   >
                     {t}
                   </span>
                 ))}
               </div>
-              <p className="text-xs text-slate-300 leading-relaxed bg-[#0D141F] border border-[#1E293B] rounded-md p-3">
-                <strong className="text-[#E6C577]">승리 플랜: </strong>
+              <p className="text-xs text-[#2B372E] leading-relaxed bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl p-3.5">
+                <strong className="text-[#3F6212]">승리 플랜: </strong>
                 {compIdentity.ourComp.winPlanHint}
               </p>
             </section>
 
-            <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3">
+            <section className="rp-card p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-rose-300">상대 팀 조합 성향</span>
-                <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-[#192436] text-rose-300">
+                <span className="text-xs font-bold text-[#BE123C]">상대 팀 조합 성향</span>
+                <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-[#FFE4E6] text-[#BE123C]">
                   {compIdentity.enemyComp?.primaryStyle || '상대 정보 없음'}
                 </span>
               </div>
@@ -533,34 +721,34 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     {compIdentity.enemyComp.tags.map((t) => (
                       <span
                         key={t}
-                        className="px-2 py-0.5 text-[11px] rounded bg-[#0D141F] border border-[#283548] text-slate-300"
+                        className="px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]"
                       >
                         {t}
                       </span>
                     ))}
                   </div>
-                  <p className="text-xs text-slate-400 leading-relaxed bg-[#0D141F] border border-[#1E293B] rounded-md p-3">
-                    <strong className="text-slate-200">상대 핵심 경계: </strong>
+                  <p className="text-xs text-[#2B372E] leading-relaxed bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl p-3.5">
+                    <strong className="text-[#BE123C]">상대 핵심 경계: </strong>
                     {compIdentity.enemyComp.winPlanHint}
                   </p>
                 </>
               ) : (
-                <p className="text-xs text-slate-500">상대 챔피언 상세 데이터가 없습니다.</p>
+                <p className="text-xs text-[#5A665C]">상대 챔피언 상세 데이터가 없습니다.</p>
               )}
             </section>
           </div>
 
           {/* 5v5 Lane Matchup & Archetype Table */}
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#1E293B] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-100">
-                포지션별 5:5 매치업 & 세부 아키타입
+          <section className="rp-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E1E5DC] flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#121A14]">
+                포지션별 5:5 매치업 &amp; 세부 아키타입
               </h3>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-xs font-mono text-[#5A665C]">
                 15분 골드차(GD@15) · CS차(CSD@15) 기준
               </span>
             </div>
-            <div className="divide-y divide-[#1E293B]">
+            <div className="divide-y divide-[#E1E5DC]">
               {roleScorecards.map(({ player, enemy, scorecard }) => {
                 const enemyArch = enemy
                   ? resolveChampionArchetype(enemy.championName, enemy.role)
@@ -568,26 +756,27 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                 return (
                   <div
                     key={player.role}
-                    className="px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 items-center gap-3 hover:bg-[#0D141F]/60"
+                    className="px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 items-center gap-3 hover:bg-[#F7F8F5] transition-colors"
                   >
                     <div className="md:col-span-4 flex items-center gap-3">
-                      <span className="w-10 text-[11px] font-mono font-bold text-slate-400">
+                      <span className="w-10 text-xs font-mono font-bold text-[#4D7C0F]">
                         {ROLE_LABELS[player.role]}
                       </span>
                       <ChampionAvatar
                         championName={player.championName}
                         ddragonVersion={ddragonVersion}
                         size="md"
+                        tone="ally"
                       />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-100 truncate">
+                        <p className="text-xs font-bold text-[#121A14] truncate">
                           {player.displayName}{' '}
-                          <span className="text-slate-400 font-normal">
+                          <span className="text-[#5A665C] font-normal">
                             ({player.championName})
                           </span>
                         </p>
                         {scorecard.archetype && (
-                          <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] rounded bg-sky-500/10 border border-sky-500/30 text-sky-300">
+                          <span className="inline-block mt-0.5 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#ECFCCB] text-[#3F6212]">
                             {scorecard.archetype.shortTag}
                           </span>
                         )}
@@ -597,15 +786,17 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     <div className="md:col-span-4 flex items-center justify-center gap-4 text-xs font-mono tabular-nums">
                       <span
                         className={
-                          player.goldDiff15 >= 0 ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'
+                          player.goldDiff15 >= 0
+                            ? 'text-[#3F6212] font-bold'
+                            : 'text-[#BE123C] font-bold'
                         }
                       >
                         GD@15 {formatSigned(player.goldDiff15)}G
                       </span>
-                      <span className="text-slate-600">|</span>
+                      <span className="text-[#C8D0BF]">|</span>
                       <span
                         className={
-                          player.csDiff15 >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          player.csDiff15 >= 0 ? 'text-[#3F6212] font-semibold' : 'text-[#BE123C] font-semibold'
                         }
                       >
                         CS@15 {formatSigned(player.csDiff15)}
@@ -616,14 +807,14 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                       {enemy ? (
                         <>
                           <div className="min-w-0 md:text-right">
-                            <p className="text-xs font-semibold text-slate-200 truncate">
+                            <p className="text-xs font-bold text-[#121A14] truncate">
                               {enemy.championName}{' '}
-                              <span className="text-[11px] font-mono text-slate-400">
+                              <span className="text-[11px] font-mono text-[#5A665C]">
                                 ({enemy.kills}/{enemy.deaths}/{enemy.assists})
                               </span>
                             </p>
                             {enemyArch && (
-                              <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] rounded bg-rose-500/10 border border-rose-500/30 text-rose-300">
+                              <span className="inline-block mt-0.5 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#FFE4E6] text-[#BE123C]">
                                 {enemyArch.shortTag}
                               </span>
                             )}
@@ -632,10 +823,11 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                             championName={enemy.championName}
                             ddragonVersion={ddragonVersion}
                             size="md"
+                            tone="enemy"
                           />
                         </>
                       ) : (
-                        <span className="text-xs text-slate-500">상대 정보 없음</span>
+                        <span className="text-xs text-[#8A978C]">상대 정보 없음</span>
                       )}
                     </div>
                   </div>
@@ -646,25 +838,188 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         </div>
       )}
 
-      {/* TAB 2: CHRONOLOGICAL GAME FLOW */}
+      {/* TAB 2: CHRONOLOGICAL MAP STORYTELLING & GAME FLOW */}
       {activeTab === 'flow' && (
         <div className="space-y-5">
+          {/* Control Tower Real-Map Pan & Zoom Scrollytelling Stage */}
+          {storyBeats.length > 0 && (
+            <section className="rp-card p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
+                      SCROLLYTELLING REPLAY
+                    </span>
+                    <span className="text-xs font-mono text-[#5A665C]">
+                      실사 소환사의 협곡 자동 줌·이동
+                    </span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#121A14]">
+                    경기 전환점 시간순 맵 스토리텔링 ({storyBeats.length}개 핵심 순간)
+                  </h3>
+                  <p className="text-xs text-[#5A665C]">
+                    오른쪽 타임라인 카드를 스크롤하거나 클릭하면 공식 롤 맵 카메라가 해당 교전 구역으로 자동 확대·이동하며 전술 동선을 그립니다.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!playingStory && activeBeatIdx >= storyBeats.length - 1) {
+                        setActiveBeatIdx(0);
+                      }
+                      setOverviewZoom(false);
+                      setPlayingStory((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold bg-[#132118] hover:bg-[#1B2F22] text-[#F7FAF7] cursor-pointer transition-colors"
+                  >
+                    {playingStory ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5 text-[#84CC16]" />
+                        <span>일시정지</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 text-[#84CC16]" />
+                        <span>시간순 자동 재생</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOverviewZoom((v) => !v)}
+                    className="px-3 py-2 rounded-full text-xs font-semibold bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] cursor-pointer transition-colors"
+                  >
+                    {overviewZoom ? '교전 구역 확대' : '1.0x 전체 맵'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Sticky Real Summoner's Rift Optical Viewport */}
+                <div className="lg:col-span-7 lg:sticky lg:top-6">
+                  <RiftCameraMap
+                    ddragonVersion={ddragonVersion}
+                    focusTarget={storyFocusTarget}
+                    deathEvents={match.deathEvents || []}
+                    objectiveWindows={match.objectiveWindows || []}
+                    routePoints={routePoints}
+                    activeRouteIndex={activeBeatIdx}
+                    defaultShowHeatmap={false}
+                    defaultShowRoute={true}
+                    onSelectRoutePoint={(idx) => {
+                      setPlayingStory(false);
+                      setOverviewZoom(false);
+                      setActiveBeatIdx(idx);
+                    }}
+                  />
+                </div>
+
+                {/* Scrollable Story Beats Timeline */}
+                <div className="lg:col-span-5 space-y-2.5">
+                  {storyBeats.map((beat, idx) => {
+                    const isActive = idx === activeBeatIdx;
+                    const badgeClass =
+                      beat.tone === 'lime'
+                        ? 'bg-[#ECFCCB] text-[#3F6212]'
+                        : beat.tone === 'warn'
+                          ? 'bg-[#FEF9C3] text-[#A16207]'
+                          : 'bg-[#FFE4E6] text-[#BE123C]';
+                    return (
+                      <button
+                        key={beat.id}
+                        ref={(el) => {
+                          beatRefs.current[idx] = el;
+                        }}
+                        data-beat-idx={idx}
+                        type="button"
+                        onClick={() => {
+                          setPlayingStory(false);
+                          setOverviewZoom(false);
+                          setActiveBeatIdx(idx);
+                        }}
+                        className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
+                          isActive
+                            ? 'bg-[#132118] border-[#2A4534] text-[#F7FAF7] shadow-lg'
+                            : 'bg-[#F7F8F5] border-[#E1E5DC] hover:border-[#C8D0BF] text-[#121A14]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-bold shrink-0 ${
+                                isActive
+                                  ? 'bg-[#84CC16] text-[#121A14]'
+                                  : 'bg-white border border-[#E1E5DC] text-[#5A665C]'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span
+                              className={`font-mono text-xs font-bold tabular-nums ${
+                                isActive ? 'text-[#84CC16]' : 'text-[#4D7C0F]'
+                              }`}
+                            >
+                              {beat.clock}
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              isActive ? 'bg-[#1B2F22] text-[#D9F99D] border border-[#2A4534]' : badgeClass
+                            }`}
+                          >
+                            {beat.badge}
+                          </span>
+                        </div>
+
+                        <p
+                          className={`text-sm font-bold leading-snug ${
+                            isActive ? 'text-[#F7FAF7]' : 'text-[#121A14]'
+                          }`}
+                        >
+                          {beat.title}
+                        </p>
+                        <p
+                          className={`text-xs leading-relaxed ${
+                            isActive ? 'text-[#A3B8A9]' : 'text-[#5A665C]'
+                          }`}
+                        >
+                          {beat.subtitle}
+                        </p>
+                        <p
+                          className={`text-[11px] font-mono tabular-nums pt-1 border-t ${
+                            isActive
+                              ? 'border-[#2A4534] text-[#D9F99D]'
+                              : 'border-[#E1E5DC] text-[#5A665C]'
+                          }`}
+                        >
+                          {beat.detailLine}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Team Gold Timeline Chart */}
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3">
+          <section className="rp-card p-5 sm:p-6 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-100">
+                <h3 className="text-sm font-bold text-[#121A14]">
                   시간순 팀 골드 격차 흐름
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#5A665C]">
                   0선 위는 우리 팀 우세, 아래는 열세 · 15분 체크포인트 기준선 표시
                 </p>
               </div>
-              <span className="text-xs font-mono tabular-nums text-slate-300">
+              <span className="text-xs font-mono tabular-nums px-3 py-1 rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#5A665C]">
                 15분 골드차{' '}
                 <strong
                   className={
-                    (match.goldDiff15 || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    (match.goldDiff15 || 0) >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                   }
                 >
                   {formatSigned(match.goldDiff15 || 0)}G
@@ -678,25 +1033,29 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                   data={match.goldTimeline || []}
                   margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E1E5DC" />
                   <XAxis
                     dataKey="minute"
                     tickFormatter={(v) => `${v}분`}
-                    stroke="#64748B"
+                    stroke="#8A978C"
                     fontSize={11}
                   />
                   <YAxis
                     tickFormatter={(v) => `${v > 0 ? '+' : ''}${Math.round(v / 1000)}k`}
-                    stroke="#64748B"
+                    stroke="#8A978C"
                     fontSize={11}
                     width={46}
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0D141F',
-                      borderColor: '#283548',
+                      backgroundColor: '#132118',
+                      borderColor: '#2A4534',
+                      borderRadius: '14px',
+                      color: '#F7FAF7',
                       fontSize: '12px',
                     }}
+                    itemStyle={{ color: '#84CC16', fontWeight: 700 }}
+                    labelStyle={{ color: '#A3B8A9' }}
                     labelFormatter={(v) => `${v}분`}
                     formatter={(val) => {
                       const n = Number(val ?? 0);
@@ -706,15 +1065,15 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                       ];
                     }}
                   />
-                  <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 4" />
-                  <ReferenceLine x={15} stroke="#C89B3C" strokeDasharray="3 3" />
+                  <ReferenceLine y={0} stroke="#98A68F" strokeDasharray="4 4" />
+                  <ReferenceLine x={15} stroke="#4D7C0F" strokeDasharray="3 3" />
                   <Area
                     type="monotone"
                     dataKey="teamGoldDiff"
-                    stroke="#C89B3C"
-                    fill="#C89B3C"
-                    fillOpacity={0.18}
-                    strokeWidth={2}
+                    stroke="#4D7C0F"
+                    fill="#84CC16"
+                    fillOpacity={0.22}
+                    strokeWidth={2.4}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -723,54 +1082,57 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
 
           {/* 3-Phase Chronological Breakdown */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {phaseBreakdown.map((ph) => (
+            {phaseBreakdown.map((ph, idx) => (
               <div
                 key={ph.phase}
-                className="bg-[#111926] border border-[#1E293B] rounded-lg p-4 space-y-2.5"
+                className="rp-card p-5 space-y-3"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-100">{ph.phase}</span>
-                  <span className="text-[11px] font-mono text-slate-500">{ph.window}</span>
+                  <span className="text-xs font-bold text-[#121A14]">
+                    <span className="font-mono text-[#4D7C0F] mr-1.5">0{idx + 1}</span>
+                    {ph.phase}
+                  </span>
+                  <span className="text-[11px] font-mono text-[#5A665C]">{ph.window}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center bg-[#0D141F] border border-[#1E293B] rounded-md p-2 font-mono tabular-nums">
+                <div className="grid grid-cols-3 gap-2 text-center bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl p-2.5 font-mono tabular-nums">
                   <div>
-                    <p className="text-[10px] text-slate-500">골드 변화</p>
+                    <p className="text-[10px] text-[#5A665C]">골드 변화</p>
                     <p
-                      className={`text-xs font-bold ${
-                        ph.goldDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      className={`text-xs font-extrabold mt-0.5 ${
+                        ph.goldDelta >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                       }`}
                     >
                       {formatSigned(Math.round(ph.goldDelta / 100) / 10, 1)}k
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-500">팀 데스</p>
-                    <p className="text-xs font-bold text-slate-200">
+                    <p className="text-[10px] text-[#5A665C]">팀 데스</p>
+                    <p className="text-xs font-extrabold text-[#121A14] mt-0.5">
                       {ph.deaths}회
                       {ph.isolated > 0 && (
-                        <span className="text-[10px] text-rose-400"> (고립{ph.isolated})</span>
+                        <span className="text-[10px] text-[#BE123C]"> (고립{ph.isolated})</span>
                       )}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-500">오브젝트</p>
-                    <p className="text-xs font-bold text-[#E6C577]">
+                    <p className="text-[10px] text-[#5A665C]">오브젝트</p>
+                    <p className="text-xs font-extrabold text-[#4D7C0F] mt-0.5">
                       {ph.objsSecured}/{ph.objsTotal}
                     </p>
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">{ph.summary}</p>
+                <p className="text-xs text-[#5A665C] leading-relaxed">{ph.summary}</p>
               </div>
             ))}
           </div>
 
           {/* Objective Windows Timeline */}
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-100">
+          <section className="rp-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E1E5DC] flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#121A14]">
                 주요 오브젝트 교전 타임라인 ({match.objectiveWindows.length}건)
               </h3>
-              <div className="flex items-center gap-1 bg-[#0D141F] border border-[#1E293B] rounded p-0.5 text-[11px]">
+              <div className="flex items-center gap-1 bg-[#F2F4F0] border border-[#E1E5DC] rounded-full p-1 text-xs">
                 {(
                   [
                     ['all', '전체'],
@@ -782,10 +1144,10 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     key={k}
                     type="button"
                     onClick={() => setObjFilter(k)}
-                    className={`px-2.5 py-1 rounded cursor-pointer ${
+                    className={`px-3 py-1 rounded-full cursor-pointer transition-all ${
                       objFilter === k
-                        ? 'bg-[#192436] text-slate-100 font-semibold'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-[#132118] text-[#F7FAF7] font-bold'
+                        : 'text-[#5A665C] hover:text-[#121A14] font-medium'
                     }`}
                   >
                     {label}
@@ -795,59 +1157,59 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
             </div>
 
             {filteredObjectives.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500">
+              <div className="p-6 text-center text-xs text-[#5A665C]">
                 해당 조건의 오브젝트 기록이 없습니다.
               </div>
             ) : (
-              <div className="divide-y divide-[#1E293B]">
+              <div className="divide-y divide-[#E1E5DC]">
                 {filteredObjectives.map((ow, idx) => {
                   const numDiff = (ow.allyNearCount || 0) - (ow.enemyNearCount || 0);
                   return (
                     <div
                       key={`${ow.objectiveType}-${ow.timestampSec}-${idx}`}
-                      className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F7F8F5] transition-colors"
                     >
                       <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs font-bold text-slate-300 w-12">
+                        <span className="font-mono text-xs font-bold text-[#121A14] w-12">
                           {formatClock(ow.timestampSec)}
                         </span>
                         <span
-                          className={`px-2 py-0.5 text-[11px] font-bold rounded ${
+                          className={`px-2.5 py-0.5 text-[11px] font-bold rounded-full border ${
                             ow.securedByUs
-                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                              ? 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]'
+                              : 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]'
                           }`}
                         >
                           {ow.securedByUs ? '확보' : '헌납'}
                         </span>
                         <div>
-                          <p className="text-xs font-bold text-slate-100">
+                          <p className="text-xs font-bold text-[#121A14]">
                             {OBJ_LABELS[ow.objectiveType]}
                           </p>
-                          <p className="text-[11px] text-slate-400">
+                          <p className="text-[11px] text-[#5A665C]">
                             {ow.outcomeLabel || (ow.securedByUs ? '오브젝트 확보 성공' : '오브젝트 내줌')}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-slate-300">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[#5A665C]">
                         <span className="inline-flex items-center gap-1">
-                          <Users className="w-3.5 h-3.5 text-slate-500" />
+                          <Users className="w-3.5 h-3.5 text-[#8A978C]" />
                           합류 아군 {ow.allyNearCount} vs 상대 {ow.enemyNearCount}{' '}
                           <strong
                             className={
-                              numDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                              numDiff >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                             }
                           >
                             ({numDiff >= 0 ? '+' : ''}
                             {numDiff})
                           </strong>
                         </span>
-                        <span className="text-slate-600">|</span>
+                        <span className="text-[#C8D0BF]">|</span>
                         <span>
                           직전 킬교환 {ow.preKillsForUs}:{ow.preKillsForEnemy}
                         </span>
-                        <span className="text-slate-600">|</span>
+                        <span className="text-[#C8D0BF]">|</span>
                         <span>
                           직후 킬교환 {ow.afterKillsForUs}:{ow.afterKillsForEnemy}
                         </span>
@@ -864,13 +1226,13 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       {/* TAB 3: 2-LAYER ROLE SCORECARDS */}
       {activeTab === 'roles' && (
         <div className="space-y-4">
-          <div className="bg-[#0D141F] border border-[#1E293B] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-sky-400 shrink-0" />
+          <div className="rp-anchor px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A3B8A9]">
+            <div className="flex items-center gap-2.5">
+              <Layers className="w-4 h-4 text-[#84CC16] shrink-0" />
               <span>
-                <strong className="text-slate-200">2계층 역할 평가</strong>: 포지션 공통 기본 의무{' '}
-                <strong className="text-[#E6C577]">60점</strong> + 챔피언 세부 아키타입{' '}
-                <strong className="text-sky-300">40점</strong> (기본 의무 2개 이상 미달 시 최고 등급 B 제한)
+                <strong className="text-[#F7FAF7]">2계층 역할 평가</strong>: 포지션 공통 기본 의무{' '}
+                <strong className="text-[#84CC16]">60점</strong> + 챔피언 세부 아키타입{' '}
+                <strong className="text-[#D9F99D]">40점</strong> (기본 의무 2개 이상 미달 시 최고 등급 B 제한)
               </span>
             </div>
           </div>
@@ -878,7 +1240,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
           {roleScorecards.map(({ player, scorecard }) => (
             <div
               key={player.role}
-              className="bg-[#111926] border border-[#1E293B] rounded-lg p-4 space-y-3"
+              className="rp-card p-5 space-y-3.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -886,20 +1248,21 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     championName={player.championName}
                     ddragonVersion={ddragonVersion}
                     size="md"
+                    tone="ally"
                   />
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-[#E6C577]">
+                      <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
                         {ROLE_LABELS[player.role]}
                       </span>
-                      <span className="text-sm font-bold text-slate-100">
+                      <span className="text-sm font-extrabold text-[#121A14]">
                         {player.displayName}
                       </span>
-                      <span className="text-xs text-slate-400">({player.championName})</span>
+                      <span className="text-xs text-[#5A665C]">({player.championName})</span>
                     </div>
-                    <p className="text-xs font-mono tabular-nums text-slate-400 mt-0.5">
+                    <p className="text-xs font-mono tabular-nums text-[#5A665C] mt-1">
                       KDA{' '}
-                      <strong className="text-slate-200">
+                      <strong className="text-[#121A14]">
                         {player.kills}/{player.deaths}/{player.assists}
                       </strong>{' '}
                       · KP {player.killParticipation}% · 딜 비중 {player.damageShare.toFixed(1)}% ·
@@ -912,7 +1275,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectMember(player.memberKey!)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded bg-[#0D141F] hover:bg-[#192436] border border-[#283548] text-slate-300 hover:text-slate-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] cursor-pointer transition-colors"
                   >
                     <span>개인 페이지</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
@@ -929,70 +1292,79 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
       {/* TAB 4: DEATH HEATMAP & DEEP STATS */}
       {activeTab === 'stats' && (
         <div className="space-y-5">
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3">
-            <h3 className="text-sm font-bold text-slate-100">
-              이 경기 데스 히트맵 (고립사 · 오브젝트 직전 데스 위치)
-            </h3>
-            <DeathHeatmap events={match.deathEvents || []} roster={roster} />
+          <section className="rp-card p-5 sm:p-6 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-[#121A14]">
+                이 경기 실사 데스 히트맵 (고립사 · 오브젝트 직전 데스 위치)
+              </h3>
+              <p className="text-xs text-[#5A665C] mt-0.5">
+                공식 소환사의 협곡 좌표계 위에 매핑된 데스 위치입니다. 마커를 클릭하면 해당 구역으로 확대됩니다.
+              </p>
+            </div>
+            <DeathHeatmap
+              events={match.deathEvents || []}
+              roster={roster}
+              ddragonVersion={ddragonVersion}
+            />
           </section>
 
           {/* Compact Team Stat Comparison Table */}
-          <section className="bg-[#111926] border border-[#1E293B] rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#1E293B] flex items-center gap-2">
-              <Activity className="w-4 h-4 text-[#E6C577]" />
-              <h3 className="text-sm font-bold text-slate-100">멤버별 핵심 전투 · 운영 통계</h3>
+          <section className="rp-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E1E5DC] flex items-center gap-2">
+              <Activity className="w-4 h-4 text-[#4D7C0F]" />
+              <h3 className="text-sm font-bold text-[#121A14]">멤버별 핵심 전투 · 운영 통계</h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-[#1E293B] bg-[#0D141F] text-[11px] text-slate-500">
-                    <th className="py-2.5 px-4">멤버 · 챔피언</th>
-                    <th className="py-2.5 px-3 text-right">K/D/A</th>
-                    <th className="py-2.5 px-3 text-right">GD@15</th>
-                    <th className="py-2.5 px-3 text-right">유효 딜</th>
-                    <th className="py-2.5 px-3 text-right">한타 생존</th>
-                    <th className="py-2.5 px-3 text-right">손해 데스</th>
-                    <th className="py-2.5 px-3 text-right">포탑 딜</th>
-                    <th className="py-2.5 px-4 text-right">오브젝트 딜</th>
+                  <tr className="border-b border-[#E1E5DC] bg-[#F7F8F5] text-[11px] text-[#5A665C]">
+                    <th className="py-2.5 px-4 font-semibold">멤버 · 챔피언</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">K/D/A</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">GD@15</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">유효 딜</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">한타 생존</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">손해 데스</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">포탑 딜</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">오브젝트 딜</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1E293B]/70 font-mono tabular-nums">
+                <tbody className="divide-y divide-[#E1E5DC] font-mono tabular-nums">
                   {match.players.map((p) => (
-                    <tr key={p.role} className="hover:bg-[#0D141F]/60">
-                      <td className="py-2.5 px-4 font-sans">
-                        <span className="text-[11px] font-mono text-slate-500 mr-2">
+                    <tr key={p.role} className="hover:bg-[#F7F8F5] transition-colors">
+                      <td className="py-3 px-4 font-sans">
+                        <span className="text-[11px] font-mono font-bold text-[#4D7C0F] mr-2">
                           {ROLE_LABELS[p.role]}
                         </span>
-                        <span className="font-semibold text-slate-100">{p.displayName}</span>{' '}
-                        <span className="text-slate-400 text-[11px]">({p.championName})</span>
+                        <span className="font-bold text-[#121A14]">{p.displayName}</span>{' '}
+                        <span className="text-[#5A665C] text-[11px]">({p.championName})</span>
                       </td>
-                      <td className="py-2.5 px-3 text-right text-slate-200">
+                      <td className="py-3 px-3 text-right font-semibold text-[#121A14]">
                         {p.kills}/{p.deaths}/{p.assists}
                       </td>
                       <td
-                        className={`py-2.5 px-3 text-right ${
-                          p.goldDiff15 >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        className={`py-3 px-3 text-right font-bold ${
+                          p.goldDiff15 >= 0 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                         }`}
                       >
                         {formatSigned(p.goldDiff15)}G
                       </td>
-                      <td className="py-2.5 px-3 text-right text-slate-200">
+                      <td className="py-3 px-3 text-right text-[#121A14]">
                         {p.effectiveDamageRatio ?? 48}%
                       </td>
-                      <td className="py-2.5 px-3 text-right text-slate-200">
+                      <td className="py-3 px-3 text-right text-[#121A14]">
                         {p.teamfightSurvivalRate ?? 55}%
                       </td>
                       <td
-                        className={`py-2.5 px-3 text-right ${
-                          (p.costlyDeaths ?? 0) <= 2 ? 'text-emerald-400' : 'text-rose-400'
+                        className={`py-3 px-3 text-right font-bold ${
+                          (p.costlyDeaths ?? 0) <= 2 ? 'text-[#3F6212]' : 'text-[#BE123C]'
                         }`}
                       >
                         {p.costlyDeaths ?? 0}회
                       </td>
-                      <td className="py-2.5 px-3 text-right text-slate-300">
+                      <td className="py-3 px-3 text-right text-[#5A665C]">
                         {((p.damageDealtToTurrets || 0) / 1000).toFixed(1)}k
                       </td>
-                      <td className="py-2.5 px-4 text-right text-slate-300">
+                      <td className="py-3 px-4 text-right text-[#5A665C]">
                         {((p.damageDealtToObjectives || 0) / 1000).toFixed(1)}k
                       </td>
                     </tr>
@@ -1002,17 +1374,17 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
             </div>
           </section>
 
-          {/* Next Match Promise */}
+          {/* Next Match Promise (Deep Forest Ink Anchor) */}
           {legacyReport && (
-            <section className="bg-[#111926] border border-[#C89B3C]/30 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <section className="rp-anchor p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <p className="text-xs font-bold text-[#E6C577]">
+                <p className="text-xs font-mono font-bold text-[#84CC16]">
                   다음 경기 팀 약속 추천 · {legacyReport.nextGamePromise.timingTag}
                 </p>
-                <p className="text-sm font-bold text-slate-100">
+                <p className="text-sm font-bold text-[#F7FAF7]">
                   {legacyReport.nextGamePromise.title}
                 </p>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#A3B8A9]">
                   {legacyReport.nextGamePromise.voiceScript}
                 </p>
               </div>
@@ -1035,7 +1407,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     setPinning(false);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full bg-[#84CC16] hover:bg-[#9BE22B] text-[#121A14] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {promisePinned ? (
                   <>
@@ -1056,13 +1428,13 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
 
       {/* Team Match Reflection Note */}
       {onSaveNote && match && (
-        <section className="bg-[#111926] border border-[#1E293B] rounded-lg p-5 space-y-3">
+        <section className="rp-card p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-bold text-[#121A14]">
                 팀 경기 회고 메모
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-[#5A665C]">
                 이 경기에서 팀원들과 나눈 피드백이나 다음 판 기억할 점을 간단히 기록해 두세요.
               </p>
             </div>
@@ -1077,9 +1449,9 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                   setSavingNote(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-[#192436] hover:bg-[#23324A] text-[#E6C577] border border-[#2A3A52] cursor-pointer disabled:opacity-60 shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full bg-[#132118] hover:bg-[#1B2F22] text-[#F7FAF7] cursor-pointer disabled:opacity-60 shrink-0"
             >
-              <Save className="w-3.5 h-3.5" />
+              <Save className="w-3.5 h-3.5 text-[#84CC16]" />
               <span>{savingNote ? '저장 중...' : '메모 저장'}</span>
             </button>
           </div>
@@ -1088,7 +1460,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
             value={noteDraft}
             onChange={(e) => setNoteDraft(e.target.value)}
             placeholder="예: 바론 60초 전 전원 귀환 콜 잊지 않기 / 6분 유충 합류 매우 좋았음"
-            className="w-full px-3 py-2 text-xs bg-[#0B111A] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]"
+            className="w-full px-3.5 py-2.5 text-xs bg-[#F7F8F5] border border-[#E1E5DC] rounded-2xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
           />
         </section>
       )}

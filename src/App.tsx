@@ -277,10 +277,10 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
 
   if (loading && !workspace) {
     return (
-      <div className="min-h-screen bg-[#0B111A] text-slate-200 flex items-center justify-center p-6">
-        <div className="bg-[#111926] border border-[#1E293B] rounded-lg px-6 py-5 text-xs text-slate-400 flex items-center gap-3">
-          <RefreshCw className="w-4 h-4 animate-spin text-[#C89B3C]" />
-          <span>6인 고정팀 대시보드 데이터를 불러오는 중...</span>
+      <div className="min-h-screen bg-[#F2F4F0] text-[#121A14] flex items-center justify-center p-6">
+        <div className="rp-card px-6 py-5 text-xs text-[#5A665C] flex items-center gap-3">
+          <RefreshCw className="w-4 h-4 animate-spin text-[#4D7C0F]" />
+          <span className="font-medium">6인 고정팀 대시보드 데이터를 불러오는 중...</span>
         </div>
       </div>
     );
@@ -288,15 +288,15 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
 
   if (loadError || !workspace) {
     return (
-      <div className="min-h-screen bg-[#0B111A] text-slate-200 flex items-center justify-center p-6">
-        <div className="bg-[#111926] border border-[#1E293B] rounded-lg p-6 max-w-md w-full space-y-4 text-center">
-          <p className="text-sm font-medium text-rose-300">
+      <div className="min-h-screen bg-[#F2F4F0] text-[#121A14] flex items-center justify-center p-6">
+        <div className="rp-card p-7 max-w-md w-full space-y-4 text-center">
+          <p className="text-sm font-semibold text-[#E11D48]">
             {loadError || '데이터를 불러오지 못했습니다.'}
           </p>
           <button
             type="button"
             onClick={fetchWorkspace}
-            className="px-4 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] text-[#0B111A] hover:bg-[#D7AE52] cursor-pointer"
+            className="px-5 py-2.5 text-xs font-bold rounded-full bg-[#132118] text-[#F7FAF7] hover:bg-[#1B2F22] transition-colors cursor-pointer"
           >
             다시 시도
           </button>
@@ -549,36 +549,48 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
   };
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full bg-white text-[#121A14]">
       {/* Brand Header */}
-      <div className="h-16 px-5 border-b border-[#1E293B] flex items-center justify-between">
-        <span className="font-display text-base font-bold tracking-tight text-slate-50 whitespace-nowrap">
-          RiftPulse
-        </span>
+      <div className="h-14 px-5 border-b border-[#E1E5DC] flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-[#132118] text-[#84CC16] flex items-center justify-center font-mono text-xs font-extrabold tracking-tight shrink-0">
+            RP
+          </div>
+          <div className="min-w-0">
+            <span className="block font-display text-sm font-extrabold tracking-tight text-[#121A14] leading-none whitespace-nowrap">
+              RiftPulse
+            </span>
+            <span className="block font-mono text-[10px] font-semibold text-[#4D7C0F] tracking-wider mt-0.5">
+              CONTROL TOWER
+            </span>
+          </div>
+        </div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
           aria-label="메뉴 닫기"
-          className="lg:hidden p-1 text-slate-400 hover:text-slate-100"
+          className="lg:hidden p-1.5 rounded-lg text-[#5A665C] hover:text-[#121A14] hover:bg-[#F2F4F0]"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
       {/* Fixed 6-Member Squad Info */}
-      <div className="px-5 py-4 border-b border-[#1E293B] space-y-1">
-        <p className="text-sm font-semibold text-slate-100 truncate">
-          {workspace.team.name}
-        </p>
-        <p className="text-[11px] text-slate-400 font-mono">
-          고정 {workspace.team.roster.length}인 · {workspace.team.region.toUpperCase()}
-        </p>
+      <div className="px-3.5 pt-3 pb-2 shrink-0">
+        <div className="px-3 py-2 rounded-2xl bg-[#F7F8F5] border border-[#E1E5DC] flex items-center justify-between gap-2">
+          <p className="text-xs font-bold text-[#121A14] truncate">
+            {workspace.team.name}
+          </p>
+          <p className="text-[11px] text-[#4D7C0F] font-mono font-semibold tabular-nums shrink-0">
+            {workspace.team.roster.length}인 · {workspace.team.region.toUpperCase()}
+          </p>
+        </div>
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
-        <div className="space-y-1">
-          <p className="px-3 pb-1 text-[11px] font-medium text-slate-500">
+      <nav className="flex-1 px-3 py-1.5 space-y-3.5 overflow-y-auto">
+        <div className="space-y-0.5">
+          <p className="px-3 pb-1 text-[11px] font-semibold text-[#5A665C] tracking-wide">
             팀 분석
           </p>
           {TEAM_NAV_ITEMS.map((item) => {
@@ -589,13 +601,17 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
                 key={item.id}
                 type="button"
                 onClick={() => navigateToTeamView(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-2xl transition-all whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#192436] text-[#E6C577]'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#131C2B]'
+                    ? 'bg-[#132118] text-[#F7FAF7] shadow-sm'
+                    : 'text-[#5A665C] hover:text-[#121A14] hover:bg-[#F7F8F5]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    active ? 'text-[#84CC16]' : 'text-[#5A665C]'
+                  }`}
+                />
                 <span>{item.label}</span>
               </button>
             );
@@ -603,8 +619,8 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
         </div>
 
         {/* Direct 6-Member Personal Growth Pages */}
-        <div className="space-y-1 pt-2 border-t border-[#1E293B]">
-          <p className="px-3 pb-1 text-[11px] font-medium text-slate-500">
+        <div className="space-y-0.5 pt-2.5 border-t border-[#E1E5DC]">
+          <p className="px-3 pb-1 text-[11px] font-semibold text-[#5A665C] tracking-wide">
             멤버별 개인 페이지
           </p>
           {workspace.team.roster.map((m) => {
@@ -617,17 +633,25 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
                 key={m.memberKey}
                 type="button"
                 onClick={() => navigateToMember(m.memberKey)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-md transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-xs rounded-xl transition-all cursor-pointer ${
                   active
-                    ? 'bg-[#192436] text-[#E6C577] font-semibold'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#131C2B] font-medium'
+                    ? 'bg-[#ECFCCB] text-[#365314] font-bold border border-[#BEF264]'
+                    : 'text-[#5A665C] hover:text-[#121A14] hover:bg-[#F7F8F5] font-medium border border-transparent'
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <UserCheck className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span className="flex items-center gap-2 min-w-0">
+                  <UserCheck
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      active ? 'text-[#4D7C0F]' : 'opacity-70'
+                    }`}
+                  />
                   <span className="truncate">{m.displayName}</span>
                 </span>
-                <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+                <span
+                  className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                    active ? 'text-[#3F6212]' : 'text-[#8A978C]'
+                  }`}
+                >
                   {roleTag}
                 </span>
               </button>
@@ -637,15 +661,15 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
       </nav>
 
       {/* Bottom Compact Summary + Actions + Settings */}
-      <div className="p-3 border-t border-[#1E293B] space-y-2.5">
-        <div className="px-2 text-[11px] text-slate-500 space-y-1">
+      <div className="p-3 border-t border-[#E1E5DC] space-y-2 bg-[#FAFBF9] shrink-0">
+        <div className="px-2 text-[11px] text-[#5A665C] space-y-1">
           <p className="flex items-center justify-between font-mono tabular-nums">
             <span>저장된 경기</span>
-            <span className="text-slate-300">{workspace.matches.length}판</span>
+            <span className="font-bold text-[#121A14]">{workspace.matches.length}판</span>
           </p>
           <p className="flex items-center justify-between font-mono tabular-nums">
             <span>진행 중 미션</span>
-            <span className="text-slate-300">
+            <span className="font-bold text-[#4D7C0F]">
               {workspace.actions.filter((a) => a.status === 'open').length}건
             </span>
           </p>
@@ -673,7 +697,7 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
                   }
                 }}
                 title="GitHub Pages에 반영된 최신 스냅샷 데이터를 다시 불러옵니다."
-                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md bg-[#131C2B] hover:bg-[#192436] border border-[#283548] text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-xl bg-white hover:bg-[#F2F4F0] border border-[#E1E5DC] text-[#121A14] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 <span>새로고침</span>
@@ -683,7 +707,7 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
                 target="_blank"
                 rel="noopener noreferrer"
                 title="GitHub Actions에서 Riot API 최신 경기 동기화를 수동 실행합니다 (Run workflow)."
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-[#84CC16] hover:bg-[#9BE22B] text-[#121A14] transition-colors whitespace-nowrap"
               >
                 <span>Riot 동기화</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
@@ -694,7 +718,7 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
               type="button"
               disabled={syncing}
               onClick={() => handleSyncRiot()}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-[#C89B3C] hover:bg-[#D7AE52] text-[#0B111A] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-[#84CC16] hover:bg-[#9BE22B] text-[#121A14] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
               <span>{syncing ? '동기화 중' : 'Riot 동기화'}</span>
@@ -705,13 +729,17 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
         <button
           type="button"
           onClick={() => navigateToTeamView('roster')}
-          className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+          className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap cursor-pointer ${
             activeView === 'roster'
-              ? 'bg-[#192436] text-[#E6C577]'
-              : 'text-slate-400 hover:text-slate-100 hover:bg-[#131C2B]'
+              ? 'bg-[#132118] text-[#F7FAF7]'
+              : 'text-[#5A665C] hover:text-[#121A14] hover:bg-[#F2F4F0]'
           }`}
         >
-          <Settings className="w-4 h-4 shrink-0" />
+          <Settings
+            className={`w-4 h-4 shrink-0 ${
+              activeView === 'roster' ? 'text-[#84CC16]' : ''
+            }`}
+          />
           <span>설정 (멤버 · 동기화)</span>
         </button>
       </div>
@@ -719,9 +747,9 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
   );
 
   return (
-    <div className="min-h-screen bg-[#0B111A] text-slate-100 flex">
-      {/* Desktop Fixed Sidebar (248px) */}
-      <aside className="hidden lg:block w-[248px] shrink-0 border-r border-[#1E293B] bg-[#0E1520] sticky top-0 h-screen">
+    <div className="min-h-screen bg-[#F2F4F0] text-[#121A14] flex">
+      {/* Desktop Fixed Sidebar (252px) */}
+      <aside className="hidden lg:block w-[252px] shrink-0 border-r border-[#E1E5DC] bg-white sticky top-0 h-screen">
         {renderSidebarContent()}
       </aside>
 
@@ -729,10 +757,10 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-[#132118]/45 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-[80vw] bg-[#0E1520] border-r border-[#1E293B] h-full z-10">
+          <aside className="relative w-64 max-w-[82vw] bg-white border-r border-[#E1E5DC] h-full z-10 shadow-2xl">
             {renderSidebarContent()}
           </aside>
         </div>
@@ -741,47 +769,63 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Mobile-only Drawer Trigger Bar */}
-        <header className="lg:hidden h-14 border-b border-[#1E293B] bg-[#0B111A]/95 sticky top-0 z-30 px-4 flex items-center gap-3">
+        <header className="lg:hidden h-14 border-b border-[#E1E5DC] bg-white/95 backdrop-blur-md sticky top-0 z-30 px-4 flex items-center gap-3">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="내비게이션 열기"
-            className="p-2 -ml-2 text-slate-400 hover:text-slate-100"
+            className="p-2 -ml-2 rounded-lg text-[#5A665C] hover:text-[#121A14] hover:bg-[#F2F4F0]"
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-display text-sm font-bold tracking-tight text-slate-50">
-            RiftPulse
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="w-6 h-6 rounded-lg bg-[#132118] text-[#84CC16] flex items-center justify-center font-mono text-[10px] font-bold">
+              RP
+            </span>
+            <span className="font-display text-sm font-extrabold tracking-tight text-[#121A14]">
+              RiftPulse
+            </span>
+          </div>
         </header>
 
         {/* Active View Viewport */}
-        <main className="flex-1 p-4 sm:p-8 max-w-[1440px] w-full mx-auto">
-          <div className="mb-6 flex items-center gap-2">
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-50">
-              {activeView === 'individual'
-                ? `${
-                    workspace.team.roster.find(
-                      (m) => m.memberKey === selectedMemberKey
-                    )?.displayName || '멤버'
-                  } 개인 성장 페이지`
-                : VIEW_TITLES[activeView]}
-            </h1>
-            <div className="group relative inline-flex items-center">
-              <button
-                type="button"
-                aria-label="페이지 설명 보기"
-                className="p-1 text-slate-400 hover:text-[#E6C577] focus:text-[#E6C577] transition-colors cursor-help focus:outline-none"
-              >
-                <HelpCircle className="w-4 h-4" />
-              </button>
-              <div
-                role="tooltip"
-                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 z-40 w-72 sm:w-80 rounded-lg border border-[#2C3E57] bg-[#131C2B] px-3.5 py-2.5 text-xs leading-relaxed text-slate-200 shadow-xl"
-              >
-                {VIEW_DESCRIPTIONS[activeView]}
+        <main className="flex-1 p-4 sm:p-7 lg:p-8 max-w-[1440px] w-full mx-auto">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#121A14]">
+                {activeView === 'individual'
+                  ? `${
+                      workspace.team.roster.find(
+                        (m) => m.memberKey === selectedMemberKey
+                      )?.displayName || '멤버'
+                    } 개인 성장 페이지`
+                  : VIEW_TITLES[activeView]}
+              </h1>
+              <div className="group relative inline-flex items-center">
+                <button
+                  type="button"
+                  aria-label="페이지 설명 보기"
+                  className="p-1.5 rounded-full text-[#5A665C] hover:text-[#4D7C0F] hover:bg-white transition-colors cursor-help focus:outline-none"
+                >
+                  <HelpCircle className="w-4 h-4" />
+                </button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 z-40 w-72 sm:w-80 rounded-2xl border border-[#2A4534] bg-[#132118] px-4 py-3 text-xs leading-relaxed text-[#F7FAF7] shadow-xl"
+                >
+                  {VIEW_DESCRIPTIONS[activeView]}
+                </div>
               </div>
             </div>
+
+            {activeView !== 'roster' && filteredMatches[0] && (
+              <div className="hidden sm:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#E1E5DC] text-xs font-mono tabular-nums text-[#5A665C]">
+                <span className="w-2 h-2 rounded-full bg-[#84CC16]" />
+                <span>최신 {formatKstDateTime(filteredMatches[0].gameCreation)}</span>
+                <span className="text-[#C8D0BF]">·</span>
+                <span className="font-semibold text-[#121A14]">{filteredMatches.length}경기</span>
+              </div>
+            )}
           </div>
 
           {activeView === 'overview' && (
@@ -903,13 +947,13 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
         </main>
 
         {/* Bottom Breadcrumb & Match Status Footer */}
-        <footer className="border-t border-[#1E293B]/70 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <footer className="border-t border-[#E1E5DC] px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A665C]">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-slate-400 truncate max-w-[140px] sm:max-w-none">
+            <span className="text-[#5A665C] font-medium truncate max-w-[140px] sm:max-w-none">
               {workspace.team.name}
             </span>
-            <span className="text-slate-600" aria-hidden="true">/</span>
-            <span className="text-slate-300 font-medium truncate">
+            <span className="text-[#C8D0BF]" aria-hidden="true">/</span>
+            <span className="text-[#121A14] font-semibold truncate">
               {activeView === 'individual'
                 ? `${
                     workspace.team.roster.find(
@@ -921,7 +965,7 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
           </div>
 
           {activeView !== 'roster' && (
-            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[#5A665C] font-mono tabular-nums">
               {filteredMatches[0] && (
                 <span>
                   최신 경기 {formatKstDateTime(filteredMatches[0].gameCreation)}
@@ -929,26 +973,27 @@ function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'
               )}
               {workspace.team.lastSyncedAt && (
                 <>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-[#C8D0BF]" aria-hidden="true">·</span>
                   <span>
                     동기화 {formatKstDateTime(workspace.team.lastSyncedAt)}
                   </span>
                 </>
               )}
-              <span className="text-slate-600" aria-hidden="true">·</span>
+              <span className="text-[#C8D0BF]" aria-hidden="true">·</span>
               <span>총 {filteredMatches.length}경기</span>
             </div>
           )}
         </footer>
       </div>
 
-      {/* Subtle Bottom-Right Toast */}
+      {/* High-Contrast Deep Forest Ink Toast */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 bg-[#182336] border border-[#2C3E57] text-slate-100 text-xs px-4 py-2.5 rounded-md shadow-lg"
+          className="fixed bottom-5 right-5 z-50 bg-[#132118] border border-[#2A4534] text-[#F7FAF7] text-xs font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5"
         >
-          {toast}
+          <span className="w-2 h-2 rounded-full bg-[#84CC16] shrink-0" />
+          <span>{toast}</span>
         </div>
       )}
     </div>

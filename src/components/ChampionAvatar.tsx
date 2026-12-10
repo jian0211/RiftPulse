@@ -37,9 +37,9 @@ const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', string> = {
 };
 
 const TONE_BORDER: Record<'ally' | 'enemy' | 'neutral', string> = {
-  ally: 'border-emerald-500/40 bg-[#0D1623]',
-  enemy: 'border-rose-500/40 bg-[#1A1219]',
-  neutral: 'border-[#263449] bg-[#0D141F]',
+  ally: 'border-[#84CC16]/70 bg-[#ECFCCB]/40 ring-1 ring-[#84CC16]/25',
+  enemy: 'border-rose-400/60 bg-rose-50 ring-1 ring-rose-400/20',
+  neutral: 'border-[#D5DDD0] bg-[#F7F8F5]',
 };
 
 export const ChampionAvatar: React.FC<ChampionAvatarProps> = ({
@@ -64,7 +64,7 @@ export const ChampionAvatar: React.FC<ChampionAvatarProps> = ({
   return (
     <div
       title={championName}
-      className={`relative shrink-0 rounded-md overflow-hidden border ${SIZE_CLASSES[size]} ${TONE_BORDER[tone]} flex items-center justify-center ${className}`}
+      className={`relative shrink-0 rounded-xl overflow-hidden border ${SIZE_CLASSES[size]} ${TONE_BORDER[tone]} flex items-center justify-center ${className}`}
     >
       {!failed && src ? (
         <img
@@ -76,7 +76,7 @@ export const ChampionAvatar: React.FC<ChampionAvatarProps> = ({
           className="w-full h-full object-cover scale-[1.06]"
         />
       ) : (
-        <span className="font-mono font-bold text-slate-300 tracking-tight select-none">
+        <span className="font-mono font-bold text-[#4D7C0F] tracking-tight select-none">
           {initials}
         </span>
       )}
