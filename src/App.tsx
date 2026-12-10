@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Bot,
   Crosshair,
   ExternalLink,
@@ -13,6 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AnalysisPrinciplesView } from './components/AnalysisPrinciplesView';
 import { CoachAgentView } from './components/CoachAgentView';
 import { IndividualView } from './components/IndividualView';
 import { LatestMatchView } from './components/LatestMatchView';
@@ -46,6 +48,7 @@ import {
 type NavView =
   | 'overview'
   | 'latest'
+  | 'principles'
   | 'coach'
   | 'individual'
   | 'macro'
@@ -59,7 +62,7 @@ const TEAM_NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: '팀 코칭 · 5분 브리핑', icon: LayoutDashboard },
   { id: 'latest', label: '최근 1경기 리포트', icon: Crosshair },
-  { id: 'coach', label: 'AI 감독실 (100경기)', icon: Bot },
+  { id: 'principles', label: '승리 기준 · 분석 원칙', icon: BookOpen },
   { id: 'macro', label: '팀 운영 · 히트맵', icon: MapIcon },
   { id: 'matches', label: '경기 타임라인 · 회고', icon: History },
   { id: 'roster', label: '6인 멤버 · 동기화', icon: Users },
@@ -68,6 +71,7 @@ const TEAM_NAV_ITEMS: Array<{
 const VIEW_TITLES: Record<NavView, string> = {
   overview: '팀 코칭 5분 브리핑',
   latest: '최근 1경기 정밀 리포트',
+  principles: '우리 팀 승리 기준 · 분석 원칙',
   coach: 'AI 수석 감독실 (최대 100경기)',
   individual: '개인 성장 페이지',
   macro: '팀 운영 5대 지표 & 데스 히트맵',
@@ -823,6 +827,13 @@ export default function App() {
                 });
               }}
               onGoToSync={() => navigateToTeamView('roster')}
+            />
+          )}
+
+          {activeView === 'principles' && (
+            <AnalysisPrinciplesView
+              matches={filteredMatches}
+              onGoToLatestMatch={() => navigateToTeamView('latest')}
             />
           )}
 

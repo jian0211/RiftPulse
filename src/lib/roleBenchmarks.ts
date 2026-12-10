@@ -9,8 +9,10 @@ import type {
   Role,
   RoleDutyCheck,
   RoleDutyStatus,
+  RoleDutyTier,
   RoleDutyVsEnemyStatus,
 } from '../types/analytics.ts';
+import { evaluateTwoLayerRoleScorecard } from './twoLayerBenchmarks.ts';
 
 export const ROLE_TITLES: Record<Role, string> = {
   TOP: '사이드 주도권 · 고립 억제',
@@ -53,6 +55,7 @@ function fmtSignedK(val: number): string {
 
 interface DutyEvalInput {
   key: string;
+  tier?: RoleDutyTier;
   label: string;
   shortDesc: string;
   myDisplay: string;
@@ -109,6 +112,7 @@ function finalizeDuty(input: DutyEvalInput): RoleDutyCheck {
 
   return {
     key: input.key,
+    tier: input.tier,
     label: input.label,
     shortDesc: input.shortDesc,
     myDisplay: input.myDisplay,
@@ -154,6 +158,15 @@ export function hasExtendedEnemyStats(enemy?: EnemyPlayerSlot | null): boolean {
 }
 
 export function evaluatePlayerRoleScorecard(
+  player: PlayerMatchMetrics,
+  enemy?: EnemyPlayerSlot | null,
+  gameDurationSec = 1800
+): PlayerRoleScorecard {
+  return evaluateTwoLayerRoleScorecard(player, enemy, gameDurationSec);
+}
+
+// Legacy single-layer evaluator retained only as reference below (unused)
+function _legacyEvaluatePlayerRoleScorecard(
   player: PlayerMatchMetrics,
   enemy?: EnemyPlayerSlot | null,
   gameDurationSec = 1800

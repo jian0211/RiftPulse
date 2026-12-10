@@ -130,6 +130,15 @@ export interface PlayerMatchMetrics {
   soloKills?: number;
   firstBloodInvolved?: boolean;
   peakGoldHoard?: { minute: number; gold: number } | null;
+  // 8. Riot Match-V5 Subclass / Archetype Challenge Signals
+  effectiveHealAndShielding?: number;
+  saveAllyFromDeath?: number;
+  immobilizeAndKillWithAlly?: number;
+  pickKillWithAlly?: number;
+  damageTakenOnTeamPercentage?: number; // 0..100
+  jungleCsBefore10Minutes?: number;
+  scuttleCrabKills?: number;
+  soloTurretsLategame?: number;
 }
 
 export interface DeathEvent {
@@ -949,8 +958,38 @@ export type RoleDutyStatus = 'pass' | 'warn' | 'fail';
 
 export type RoleDutyVsEnemyStatus = 'win' | 'even' | 'lose' | 'na';
 
+export type RoleDutyTier = 'core' | 'archetype';
+
+export type ChampionArchetypeId =
+  | 'sup_tank'
+  | 'sup_enchanter'
+  | 'sup_catcher'
+  | 'sup_mage'
+  | 'jug_tank'
+  | 'jug_bruiser'
+  | 'jug_carry'
+  | 'top_tank'
+  | 'top_split'
+  | 'top_ranged'
+  | 'mid_mage'
+  | 'mid_assassin'
+  | 'mid_roam'
+  | 'adc_hyper'
+  | 'adc_utility'
+  | 'adc_lane';
+
+export interface ChampionArchetypeInfo {
+  id: ChampionArchetypeId;
+  role: Role;
+  label: string; // e.g. '탱커 · 이니시'
+  shortTag: string; // e.g. '탱커/이니시'
+  summary: string;
+  keyMetrics: string[];
+}
+
 export interface RoleDutyCheck {
   key: string;
+  tier?: RoleDutyTier;
   label: string;
   shortDesc: string;
   myDisplay: string;
@@ -969,13 +1008,18 @@ export interface RoleDutyCheck {
 export interface PlayerRoleScorecard {
   role: Role;
   roleTitle: string;
+  archetype?: ChampionArchetypeInfo;
   memberKey: string | null;
   displayName: string;
   championName: string;
   enemyChampionName: string | null;
   hasEnemyComparison: boolean;
   totalScore: number; // 0..100
+  coreScore?: number; // 0..60
+  archetypeScore?: number; // 0..40
   grade: string; // S, A+, A, B+, B, C+, C, D
+  gradeCapped?: boolean;
+  gradeCapReason?: string | null;
   passCount: number;
   warnCount: number;
   failCount: number;

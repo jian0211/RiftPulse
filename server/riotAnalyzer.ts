@@ -1935,6 +1935,25 @@ function parseRiotMatchAndTimeline(
         soloKills,
         firstBloodInvolved,
         peakGoldHoard,
+        effectiveHealAndShielding: Math.round(
+          Number(
+            p.challenges?.effectiveHealAndShielding ??
+              Number(p.totalHealsOnTeammates || 0) +
+                Number(p.totalDamageShieldedOnTeammates || 0)
+          )
+        ),
+        saveAllyFromDeath: Number(p.challenges?.saveAllyFromDeath || 0),
+        immobilizeAndKillWithAlly: Number(p.challenges?.immobilizeAndKillWithAlly || 0),
+        pickKillWithAlly: Number(p.challenges?.pickKillWithAlly || 0),
+        damageTakenOnTeamPercentage:
+          typeof p.challenges?.damageTakenOnTeamPercentage === 'number'
+            ? Number((p.challenges.damageTakenOnTeamPercentage * 100).toFixed(1))
+            : tankShare,
+        jungleCsBefore10Minutes: Math.round(
+          Number(p.challenges?.jungleCsBefore10Minutes || 0)
+        ),
+        scuttleCrabKills: Number(p.challenges?.scuttleCrabKills || 0),
+        soloTurretsLategame: Number(p.challenges?.soloTurretsLategame || 0),
       };
     })
     .sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));

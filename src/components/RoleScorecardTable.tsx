@@ -49,14 +49,36 @@ export const RoleScorecardTable: React.FC<RoleScorecardTableProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
               <ShieldCheck className="w-3.5 h-3.5 text-[#E6C577] shrink-0" />
-              <span>{ROLE_LABELS[scorecard.role]} 역할 필수 기준</span>
+              <span>{ROLE_LABELS[scorecard.role]}</span>
             </span>
+            {scorecard.archetype && (
+              <span
+                title={scorecard.archetype.summary}
+                className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#192436] border border-[#283548] text-sky-300"
+              >
+                {scorecard.archetype.shortTag}
+              </span>
+            )}
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span
               className={`font-mono tabular-nums font-bold ${scoreColorClass(scorecard.totalScore)}`}
             >
               {scorecard.totalScore}점 ({scorecard.grade})
             </span>
+            {typeof scorecard.coreScore === 'number' &&
+              typeof scorecard.archetypeScore === 'number' && (
+                <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                  (기본 {scorecard.coreScore}/60 · 특화 {scorecard.archetypeScore}/40)
+                </span>
+              )}
+            {scorecard.gradeCapped && (
+              <span
+                title={scorecard.gradeCapReason || undefined}
+                className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-500/15 border border-amber-500/40 text-amber-300"
+              >
+                등급 상한 B
+              </span>
+            )}
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="font-mono tabular-nums text-[11px] text-slate-400">
               <span className="text-emerald-400">충족 {scorecard.passCount}</span>
@@ -77,6 +99,12 @@ export const RoleScorecardTable: React.FC<RoleScorecardTableProps> = ({
               </>
             )}
           </div>
+
+          {scorecard.gradeCapped && scorecard.gradeCapReason && (
+            <p className="text-[11px] text-amber-300/90 mt-1">
+              ⚠ {scorecard.gradeCapReason}
+            </p>
+          )}
 
           {mode === 'compact' && !open && weakest && (
             <p className="text-[11px] text-slate-400 leading-relaxed truncate">
@@ -114,7 +142,7 @@ export const RoleScorecardTable: React.FC<RoleScorecardTableProps> = ({
         <div className="flex items-center gap-3 shrink-0">
           {mode === 'expanded' && (
             <span className="text-[11px] text-slate-500 hidden sm:inline">
-              {scorecard.roleTitle}
+              {scorecard.archetype ? scorecard.archetype.label : scorecard.roleTitle}
             </span>
           )}
           {mode === 'compact' && (
@@ -140,7 +168,7 @@ export const RoleScorecardTable: React.FC<RoleScorecardTableProps> = ({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#1E293B] bg-[#0B111A]/60 text-[11px] text-slate-500">
-                <th className="py-2 px-4 font-medium">필수 역할 항목</th>
+                <th className="py-2 px-4 font-medium">역할 항목 (기본 60 · 세부 40)</th>
                 <th className="py-2 px-3 font-medium text-right whitespace-nowrap">내 수치</th>
                 <th className="py-2 px-3 font-medium text-right whitespace-nowrap">표준 목표</th>
                 <th className="py-2 px-3 font-medium text-right whitespace-nowrap">
@@ -169,7 +197,20 @@ export const RoleScorecardTable: React.FC<RoleScorecardTableProps> = ({
                     className="hover:bg-[#111926]/60 transition-colors align-top"
                   >
                     <td className="py-2.5 px-4">
-                      <p className="font-semibold text-slate-200">{duty.label}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {duty.tier && (
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded ${
+                              duty.tier === 'core'
+                                ? 'bg-[#192436] text-[#E6C577] border border-[#C89B3C]/30'
+                                : 'bg-sky-500/10 text-sky-300 border border-sky-500/30'
+                            }`}
+                          >
+                            {duty.tier === 'core' ? '기본 의무' : '세부 역할'}
+                          </span>
+                        )}
+                        <p className="font-semibold text-slate-200">{duty.label}</p>
+                      </div>
                       <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
                         {duty.status === 'pass' ? duty.shortDesc : duty.coachingHint}
                       </p>
