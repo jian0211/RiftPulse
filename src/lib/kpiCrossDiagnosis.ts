@@ -319,9 +319,9 @@ export const KPI_BASELINE_SPEC: KpiBaselineSpecItem[] = [
   {
     id: 'team_early_plates',
     group: 'team',
-    name: '초반 오브젝트 압박',
-    baseline: '14분 이전 포탑 방패 3칸 이상 또는 첫 포탑 확보',
-    flexibilityNote: '라인전 우세를 14분 전 골드·철거 압박으로 환산했는지 점검',
+    name: '초반 우위 · 포탑 압박',
+    baseline: '15분 팀 골드차 ≥ +1,000G · 팀 포탑 철거 딜 ≥ 22k',
+    flexibilityNote: '라인전 우세를 15분 골드 격차와 실제 포탑 철거 압박으로 환산했는지 점검',
     competencyId: 'laning_wave',
     pillarId: 'early',
   },
@@ -338,8 +338,8 @@ export const KPI_BASELINE_SPEC: KpiBaselineSpecItem[] = [
     id: 'team_kill_obj_conv',
     group: 'team',
     name: '킬-오브젝트 전환율',
-    baseline: '교전 승리 후 30초 이내 포탑·유충·드래곤·바론 전환',
-    flexibilityNote: '단순 킬 추격 대신 오브젝트·포탑 후속 이득 연결 비율 측정',
+    baseline: '전환율 ≥ 65% · 미전환 기회 ≤ 0.8회/판',
+    flexibilityNote: '단순 킬 추격 대신 오브젝트·포탑 후속 이득 연결 비율과 미전환 빈도 동시 측정',
     competencyId: 'objective_side',
     pillarId: 'combat',
   },
@@ -347,8 +347,8 @@ export const KPI_BASELINE_SPEC: KpiBaselineSpecItem[] = [
     id: 'team_vspm',
     group: 'team',
     name: '팀 합산 시야 점수',
-    baseline: '팀 전체 분당 시야 4.5점 이상 (제어 와드 분담 포함)',
-    flexibilityNote: '서폿 단독 부담이 아닌 3인 이상 제어와드 분담 여부 병행 확인',
+    baseline: '팀 전체 분당 시야 ≥ 6.5점 · 제어와드 ≥ 4인 분담',
+    flexibilityNote: '5인 고정 큐 기준 서폿 단독 부담을 넘어 4인 이상 제어와드 분담 여부 병행 확인',
     competencyId: 'map_vision',
     pillarId: 'objective',
   },
@@ -356,8 +356,8 @@ export const KPI_BASELINE_SPEC: KpiBaselineSpecItem[] = [
     id: 'team_lead_closing',
     group: 'team',
     name: '리드 굳히기',
-    baseline: '초중반 골드 우세를 무리한 바론·한타 패배(Throw) 없이 승리 연결',
-    flexibilityNote: '15분 우세 경기 승률 75%↑ · 급락(Throw) 발생률 15%↓ 기준',
+    baseline: '15분 리드 승률 ≥ 75% · 급락(Throw) ≤ 15%',
+    flexibilityNote: '15분 우세 경기 승률과 Throw 억제율을 동시에 반영해 점수 산출',
     competencyId: 'death_control',
     pillarId: 'combat',
   },
@@ -410,6 +410,14 @@ export const CROSS_DIAGNOSIS_RULES: Array<{
 
 function clampPct(n: number): number {
   return Math.max(0, Math.min(140, Math.round(n)));
+}
+
+function alignPctWithStatus(rawPct: number, status: KpiStatus): number {
+  const pct = clampPct(rawPct);
+  if (status === 'pass') return Math.max(100, pct);
+  if (status === 'warn') return Math.min(99, pct);
+  if (status === 'fail') return Math.min(85, pct);
+  return pct;
 }
 
 const HORIZON_LABELS: Record<KpiHorizon, string> = {
@@ -758,7 +766,7 @@ function evaluateIndividualKpis(
           ? `${round2(avg(lossCsPlayers.map((p) => p.cspm ?? 0))).toFixed(2)}/분`
           : null,
       passRatePct: isSupOnlyCs ? null : csPassRate,
-      baselinePct: isSupOnlyCs ? 100 : clampPct(avgCsRatio * 100),
+      baselinePct: isSupOnlyCs ? 100 : alignPctWithStatus(avgCsRatio * 100, csStatus),
       status: csStatus,
       statusLabel: statusToLabel(csStatus),
       severityScore:
@@ -812,7 +820,7 @@ function evaluateIndividualKpis(
         ? `${round2(avg(lossSoloPlayers.map((p) => p.isolatedDeaths ?? 0))).toFixed(2)}회`
         : null,
     passRatePct: soloPassRate,
-    baselinePct: clampPct(125 - avgIsoDeaths * 25),
+    baselinePct: alignPctWithStatus(125 - avgIsoDeaths * 25, soloStatus),
     status: soloStatus,
     statusLabel: statusToLabel(soloStatus),
     severityScore:
@@ -889,7 +897,7 @@ function evaluateIndividualKpis(
         ? `${round2(avg(lossDmgPlayers.map((p) => p.damagePerGoldRatio ?? 0))).toFixed(2)}`
         : null,
     passRatePct: dmgPassRate,
-    baselinePct: clampPct(avgDmgRatio * 100),
+    baselinePct: alignPctWithStatus(avgDmgRatio * 100, dmgStatus),
     status: dmgStatus,
     statusLabel: statusToLabel(dmgStatus),
     severityScore:
@@ -964,7 +972,7 @@ function evaluateIndividualKpis(
         ? `${avg(lossVspmPlayers.map((p) => p.vspm ?? 0)).toFixed(2)}/분`
         : null,
     passRatePct: vspmPassRate,
-    baselinePct: clampPct(avgVspmRatio * 100),
+    baselinePct: alignPctWithStatus(avgVspmRatio * 100, vspmStatus),
     status: vspmStatus,
     statusLabel: statusToLabel(vspmStatus),
     severityScore:
@@ -992,45 +1000,66 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
   const losses = matches.filter((m) => !m.win);
 
   // --------------------------------------------------------------------------
-  // 1. 초반 오브젝트 압박 (14분 이전 포탑 방패 >= 3칸 / 첫 포탑)
+  // 1. 초반 우위 · 포탑 압박 (15분 팀 골드차 >= +1,000G & 팀 포탑 철거 >= 22k)
   // --------------------------------------------------------------------------
-  const platesOf = (m: AnalyzedMatch) =>
-    m.players.reduce((sum, p) => sum + getPlayerPlates(p), 0);
+  const turretDmgOf = (m: AnalyzedMatch) =>
+    m.players.reduce((sum, p) => sum + (p.damageDealtToTurrets || 0), 0);
+  const fmtTeamK = (v: number) =>
+    Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`;
 
-  const avgPlates = avg(matches.map(platesOf));
-  const platePassRate = Math.round(
-    (matches.filter((m) => platesOf(m) >= 3).length / matches.length) * 100
+  const avgTeamGd15 = avg(matches.map(getMatchGoldDiff15));
+  const avgTeamTurretDmg = avg(matches.map(turretDmgOf));
+  const earlyPassRate = Math.round(
+    (matches.filter(
+      (m) => getMatchGoldDiff15(m) >= 1000 && turretDmgOf(m) >= 22000
+    ).length /
+      matches.length) *
+      100
   );
   const plateStatus: KpiStatus =
-    avgPlates >= 3.0 ? 'pass' : avgPlates >= 2.0 ? 'warn' : 'fail';
+    avgTeamGd15 >= 1000 && avgTeamTurretDmg >= 22000
+      ? 'pass'
+      : avgTeamGd15 >= 0 || avgTeamTurretDmg >= 18000
+        ? 'warn'
+        : 'fail';
+
+  const gd15Pct = clampPct(100 + (avgTeamGd15 - 1000) / 35);
+  const turretPct = clampPct((avgTeamTurretDmg / 22000) * 100);
+  let earlyBaselinePct = clampPct(gd15Pct * 0.55 + turretPct * 0.45);
+  if (plateStatus === 'warn') earlyBaselinePct = Math.min(earlyBaselinePct, 94);
+  if (plateStatus === 'fail') earlyBaselinePct = Math.min(earlyBaselinePct, 75);
+
+  const fmtEarlySlice = (slice: AnalyzedMatch[]) =>
+    `${fmtSigned(avg(slice.map(getMatchGoldDiff15)), 'G')} · 포탑 ${fmtTeamK(
+      avg(slice.map(turretDmgOf))
+    )}`;
 
   const earlyPressureRow: KpiScorecardRow = {
     id: 'team_early_plates',
     group: 'team',
-    label: '초반 오브젝트 압박 (14분 전 방패)',
-    shortLabel: '초반 방패 압박',
-    baselineDisplay: '14분 전 방패 ≥ 3칸 또는 첫 포탑',
-    positionContext: '팀 5인 포탑 방패 합산 (첫 포탑 플래그 미수집)',
-    actualDisplay: `평균 ${round1(avgPlates).toFixed(1)}칸/판`,
-    winAvgDisplay:
-      wins.length > 0 ? `${round1(avg(wins.map(platesOf))).toFixed(1)}칸` : null,
-    lossAvgDisplay:
-      losses.length > 0 ? `${round1(avg(losses.map(platesOf))).toFixed(1)}칸` : null,
-    passRatePct: platePassRate,
-    baselinePct: clampPct((avgPlates / 3.0) * 100),
+    label: '초반 우위 · 포탑 압박 (15분 골드차 · 포탑 철거)',
+    shortLabel: '초반·포탑 압박',
+    baselineDisplay: '15분 ≥ +1,000G · 포탑 ≥ 22k',
+    positionContext: '15분 팀 골드 격차(55%) + 팀 합산 포탑 철거 화력(45%) 실측',
+    actualDisplay: `${fmtSigned(avgTeamGd15, 'G')} · 포탑 ${fmtTeamK(avgTeamTurretDmg)}`,
+    winAvgDisplay: wins.length > 0 ? fmtEarlySlice(wins) : null,
+    lossAvgDisplay: losses.length > 0 ? fmtEarlySlice(losses) : null,
+    passRatePct: earlyPassRate,
+    baselinePct: earlyBaselinePct,
     status: plateStatus,
     statusLabel: statusToLabel(plateStatus),
     severityScore:
       plateStatus === 'fail'
-        ? Math.min(88, 60 + Math.round((3.0 - avgPlates) * 14))
+        ? Math.min(92, 64 + Math.round(Math.max(0, 1000 - avgTeamGd15) / 100))
         : plateStatus === 'warn'
-          ? 42
+          ? 44
           : 10,
     competencyId: 'laning_wave',
     pillarId: 'early',
     pillarLabel: PILLAR_SHORT_LABELS.early,
-    dataQuality: 'proxy',
-    measurementNote: '14분 전 팀 포탑 방패 합산 실측 · 첫 포탑(First Tower) 여부는 보완 권장',
+    dataQuality: 'direct',
+    measurementNote:
+      'Riot 타임라인 15분 팀 골드차와 팀 합산 포탑 철거 딜 실측 (최근 패치 과다 집계되는 방패 수치 대체)',
   };
 
   // --------------------------------------------------------------------------
@@ -1101,6 +1130,13 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
         ? Math.round((lossObjs.filter((o) => o.securedByUs).length / lossObjs.length) * 100)
         : null;
 
+    let objBaselinePct =
+      gather3PlusRate !== null
+        ? clampPct((secureRate / 60) * 100 * 0.7 + (gather3PlusRate / 55) * 100 * 0.3)
+        : clampPct((secureRate / 60) * 100);
+    if (objStatus === 'warn') objBaselinePct = Math.min(objBaselinePct, 94);
+    if (objStatus === 'fail') objBaselinePct = Math.min(objBaselinePct, 75);
+
     objSetupRow = {
       id: 'team_obj_setup',
       group: 'team',
@@ -1119,7 +1155,7 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
       lossAvgDisplay: lossSecRate !== null ? `확보 ${lossSecRate}%` : null,
       passRatePct:
         matchesWithObjs > 0 ? Math.round((matchObjPassCount / matchesWithObjs) * 100) : null,
-      baselinePct: clampPct((secureRate / 60) * 100),
+      baselinePct: objBaselinePct,
       status: objStatus,
       statusLabel: statusToLabel(objStatus),
       severityScore:
@@ -1193,6 +1229,16 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
     ).length;
     const convEligibleGames = convPerMatch.filter((x) => x.ratePct !== null).length;
 
+    const convOnlyPct = clampPct((convRate / 65) * 100);
+    const missOnlyPct = clampPct(
+      avgMissedPerGame <= 0.8
+        ? 100 + (0.8 - avgMissedPerGame) * 35
+        : Math.max(0, 100 - (avgMissedPerGame - 0.8) * 35)
+    );
+    let convBaselinePct = clampPct(convOnlyPct * 0.6 + missOnlyPct * 0.4);
+    if (convStatus === 'warn') convBaselinePct = Math.min(convBaselinePct, 94);
+    if (convStatus === 'fail') convBaselinePct = Math.min(convBaselinePct, 75);
+
     convRow = {
       id: 'team_kill_obj_conv',
       group: 'team',
@@ -1205,7 +1251,7 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
       lossAvgDisplay: calcGroupRate(lossConv),
       passRatePct:
         convEligibleGames > 0 ? Math.round((convPassGames / convEligibleGames) * 100) : null,
-      baselinePct: clampPct((convRate / 65) * 100),
+      baselinePct: convBaselinePct,
       status: convStatus,
       statusLabel: statusToLabel(convStatus),
       severityScore:
@@ -1219,12 +1265,12 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
       pillarLabel: PILLAR_SHORT_LABELS.combat,
       dataQuality: 'proxy',
       measurementNote:
-        '오브젝트 후속 전환·미전환 기회(POST_FIGHT_OBJ_MISS) 기반 · 전 구간 30초 킬 로그 보완 권장',
+        '오브젝트 후속 전환율(60%)과 미전환 기회 빈도(40%) 동시 반영',
     };
   }
 
   // --------------------------------------------------------------------------
-  // 4. 팀 합산 시야 점수 (팀 VSPM >= 4.5 + 제어 와드 분담)
+  // 4. 팀 합산 시야 점수 (5인 큐 기준: 팀 VSPM >= 6.5 + 제어와드 >= 4인 분담)
   // --------------------------------------------------------------------------
   const teamVspmOf = (m: AnalyzedMatch) =>
     m.players.reduce((sum, p) => sum + (p.vspm ?? 0), 0);
@@ -1237,21 +1283,29 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
   const avgTeamCw = avg(matches.map(teamCwOf));
   const avgCwBuyers = avg(matches.map(cwBuyersOf));
   const teamVspmPassRate = Math.round(
-    (matches.filter((m) => teamVspmOf(m) >= 4.5).length / matches.length) * 100
+    (matches.filter((m) => teamVspmOf(m) >= 6.5 && cwBuyersOf(m) >= 4).length /
+      matches.length) *
+      100
   );
   const teamVspmStatus: KpiStatus =
-    avgTeamVspm >= 4.5 && avgCwBuyers >= 3.0
+    avgTeamVspm >= 6.5 && avgCwBuyers >= 4.0
       ? 'pass'
-      : avgTeamVspm >= 3.8
+      : avgTeamVspm >= 5.5 && avgCwBuyers >= 3.0
         ? 'warn'
         : 'fail';
+
+  const vspmOnlyPct = clampPct((avgTeamVspm / 6.5) * 100);
+  const cwBuyerPct = clampPct((avgCwBuyers / 4.0) * 100);
+  let teamVspmBaselinePct = clampPct(vspmOnlyPct * 0.75 + cwBuyerPct * 0.25);
+  if (teamVspmStatus === 'warn') teamVspmBaselinePct = Math.min(teamVspmBaselinePct, 94);
+  if (teamVspmStatus === 'fail') teamVspmBaselinePct = Math.min(teamVspmBaselinePct, 75);
 
   const teamVisionRow: KpiScorecardRow = {
     id: 'team_vspm',
     group: 'team',
     label: '팀 합산 시야 점수 (팀 VSPM · 제어와드 분담)',
     shortLabel: '팀 합산 시야',
-    baselineDisplay: '팀 합산 ≥ 4.5점/분 · 제어와드 ≥ 3인 분담',
+    baselineDisplay: '팀 합산 ≥ 6.5점/분 · 제어와드 ≥ 4인 분담',
     positionContext: `경기당 제어와드 ${avgTeamCw.toFixed(1)}개 · 평균 ${avgCwBuyers.toFixed(1)}/5인 분담`,
     actualDisplay: `${avgTeamVspm.toFixed(2)}점/분 (${avgCwBuyers.toFixed(1)}인 분담)`,
     winAvgDisplay:
@@ -1259,12 +1313,12 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
     lossAvgDisplay:
       losses.length > 0 ? `${avg(losses.map(teamVspmOf)).toFixed(2)}/분` : null,
     passRatePct: teamVspmPassRate,
-    baselinePct: clampPct((avgTeamVspm / 4.5) * 100),
+    baselinePct: teamVspmBaselinePct,
     status: teamVspmStatus,
     statusLabel: statusToLabel(teamVspmStatus),
     severityScore:
       teamVspmStatus === 'fail'
-        ? Math.min(86, 58 + Math.round((4.5 - avgTeamVspm) * 20))
+        ? Math.min(86, 58 + Math.round((6.5 - avgTeamVspm) * 18))
         : teamVspmStatus === 'warn'
           ? 38
           : 10,
@@ -1273,7 +1327,7 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
     pillarLabel: PILLAR_SHORT_LABELS.objective,
     dataQuality: 'direct',
     measurementNote:
-      '팀 5인 VSPM 합산 및 제어와드 구매 분담 인원 실측 (단독 제어와드 개수는 노이즈 필터 주의)',
+      '5인 고정 큐 실측 기준 팀 5인 VSPM 합산(75%)과 제어와드 분담 인원(25%) 병행 판정',
   };
 
   // --------------------------------------------------------------------------
@@ -1308,6 +1362,18 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
     }경기 · 급락(Throw) ${throwMatches.length}회`;
   }
 
+  const throwOnlyPct = clampPct(
+    throwRate <= 15
+      ? 100 + (15 - throwRate) * 2
+      : Math.max(0, 100 - (throwRate - 15) * 1.8)
+  );
+  let leadBaselinePct =
+    aheadMatches.length > 0
+      ? clampPct(((leadWinRate ?? 0) / 75) * 100 * 0.5 + throwOnlyPct * 0.5)
+      : clampPct(100 - throwRate * 1.2);
+  if (leadStatus === 'warn') leadBaselinePct = Math.min(leadBaselinePct, 94);
+  if (leadStatus === 'fail') leadBaselinePct = Math.min(leadBaselinePct, 75);
+
   const leadClosingRow: KpiScorecardRow = {
     id: 'team_lead_closing',
     group: 'team',
@@ -1330,10 +1396,7 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
       aheadMatches.length > 0
         ? leadWinRate
         : Math.round(((matches.length - throwMatches.length) / matches.length) * 100),
-    baselinePct:
-      aheadMatches.length > 0
-        ? clampPct(((leadWinRate ?? 0) / 75) * 100)
-        : clampPct(100 - throwRate),
+    baselinePct: leadBaselinePct,
     status: leadStatus,
     statusLabel: statusToLabel(leadStatus),
     severityScore:
@@ -1346,7 +1409,7 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
     pillarId: 'combat',
     pillarLabel: PILLAR_SHORT_LABELS.combat,
     dataQuality: 'direct',
-    measurementNote: '15분 골드 우세 경기 최종 승률 및 골드 타임라인 Throw 감지 실측',
+    measurementNote: '15분 골드 우세 경기 승률(50%)과 Throw 억제율(50%) 동시 반영',
   };
 
   return [earlyPressureRow, objSetupRow, convRow, teamVisionRow, leadClosingRow];
@@ -1712,13 +1775,13 @@ function buildTopActionItems(
           pillarId: row.pillarId,
           metricKey: 'lane_diff_15',
           difficulty: 'medium',
-          title: '14분 전 유충·빅웨이브 연계로 포탑 방패 ≥ 3칸 확보',
-          situation: `6~14분 첫 유충 및 2차 귀환 직후 구간 (현재 팀 평균 ${row.actualDisplay})`,
-          problem: `14분 이전 팀 포탑 방패 채굴이 기준(3칸 이상)에 미달하여, 라인전 우세를 초반 골드 격차와 첫 포탑 압박으로 환산하지 못하고 있습니다.`,
+          title: '15분 골드 우위(+1,000G) 및 포탑 철거 화력(≥ 22k) 확보',
+          situation: `6~15분 초반 라인전·유충·전령 턴 구간 (현재 팀 평균 ${row.actualDisplay})`,
+          problem: `초반 골드 격차(+1,000G) 또는 팀 포탑 철거 화력(22k)이 기준에 미달해, 라인 주도권을 스노우볼 건물 이득으로 환산하지 못하고 있습니다.`,
           action:
-            '6분 첫 유충 확보 또는 갱킹 성공 직후 즉시 귀환하지 말고, 2인 이상 함께 빅웨이브를 포탑에 박아 방패 1~2칸을 강제 채굴한 뒤 턴을 종료하세요.',
+            '6분 첫 유충 확보 또는 갱킹 성공 직후 즉시 귀환하지 말고, 2인 이상 함께 빅웨이브를 포탑에 박아 1차 포탑 체력을 확실히 깎은 뒤 턴을 종료하세요.',
           currentValue: row.actualDisplay,
-          goalValue: '14분 전 팀 포탑 방패 ≥ 3.0칸',
+          goalValue: '15분 ≥ +1,000G · 포탑 ≥ 22k',
         };
 
       case 'team_obj_setup':
@@ -1757,7 +1820,7 @@ function buildTopActionItems(
           action:
             '2킬 이상 우위를 만든 순간 보이스로 "추격 중단 → 가장 가까운 포탑/오브젝트 1개 확정"을 3초 안에 선언하고, 이득 1개를 챙긴 직후 동시 귀환(리셋)하세요.',
           currentValue: row.actualDisplay,
-          goalValue: '킬-오브젝트 전환율 ≥ 65%',
+          goalValue: '전환율 ≥ 65% · 미전환 ≤ 0.8회/판',
         };
 
       case 'team_vspm':
@@ -1769,13 +1832,13 @@ function buildTopActionItems(
           pillarId: row.pillarId,
           metricKey: 'vision_habits',
           difficulty: 'easy',
-          title: '팀 합산 분당 시야 4.5점 달성 및 3인 이상 제어와드 분담',
+          title: '팀 합산 분당 시야 6.5점 달성 및 4인 이상 제어와드 분담',
           situation: `15분 이후 중반 시야 대치 구간 (현재 ${row.actualDisplay})`,
-          problem: `서포터·정글 1~2인에게 시야 부담이 편중되어 팀 합산 VSPM(4.5점)과 제어와드 분담이 기준치에 못 미칩니다.`,
+          problem: `5인 고정 큐 기준 팀 합산 VSPM(6.5점) 또는 제어와드 4인 분담이 기준치에 못 미쳐 교전 전 강가·정글 진입로 시야가 비어 있습니다.`,
           action:
-            '오브젝트 1분 전 귀환 시 정글·서폿 외 라이너 중 최소 1명이 제어와드를 추가 구매해 강가 진입로 2곳을 동시에 밝히세요.',
+            '오브젝트 1분 전 귀환 시 정글·서폿 외 라이너 중 최소 2명이 제어와드를 추가 구매해 강가 진입로와 정글 입구를 동시에 밝히세요.',
           currentValue: row.actualDisplay,
-          goalValue: '팀 VSPM ≥ 4.5 · ≥ 3인 분담',
+          goalValue: '팀 VSPM ≥ 6.5 · ≥ 4인 분담',
         };
 
       case 'team_lead_closing':
@@ -1961,9 +2024,9 @@ function buildMissingTeamRows(): KpiScorecardRow[] {
     {
       id: 'team_early_plates',
       group: 'team',
-      label: '초반 오브젝트 압박 (14분 전 방패)',
-      shortLabel: '초반 방패 압박',
-      baselineDisplay: '14분 전 방패 ≥ 3칸 또는 첫 포탑',
+      label: '초반 우위 · 포탑 압박 (15분 골드차 · 포탑 철거)',
+      shortLabel: '초반·포탑 압박',
+      baselineDisplay: '15분 ≥ +1,000G · 포탑 ≥ 22k',
       positionContext: '표본 없음',
       actualDisplay: '누락',
       winAvgDisplay: null,
@@ -2026,7 +2089,7 @@ function buildMissingTeamRows(): KpiScorecardRow[] {
       group: 'team',
       label: '팀 합산 시야 점수 (팀 VSPM · 제어와드 분담)',
       shortLabel: '팀 합산 시야',
-      baselineDisplay: '팀 합산 ≥ 4.5점/분 · 제어와드 ≥ 3인 분담',
+      baselineDisplay: '팀 합산 ≥ 6.5점/분 · 제어와드 ≥ 4인 분담',
       positionContext: '표본 없음',
       actualDisplay: '누락',
       winAvgDisplay: null,

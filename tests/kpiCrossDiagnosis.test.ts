@@ -402,15 +402,17 @@ describe('KPI Cross-Diagnosis Engine', () => {
     );
   });
 
-  it('computes DB met-vs-miss win-rate evidence for team KPIs', () => {
+  it('computes DB met-vs-miss win-rate evidence for team KPIs and reflects Throw/missed-conversion penalties in baselinePct', () => {
     const winMatch = makeMatch({ matchId: 'KR_EV_WIN', win: true });
     const lossMatch = makeMatch({
       matchId: 'KR_EV_LOSS',
       win: false,
+      goldDiff15: -1200,
       players: ROLE_ORDER.map((role) =>
         makePlayer(role, {
           win: false,
           turretPlates: 0,
+          damageDealtToTurrets: 1800,
           controlWardsBought: 0,
           vspm: 0.4,
         })
@@ -441,6 +443,11 @@ describe('KPI Cross-Diagnosis Engine', () => {
     );
     expect(report.teamScore100.totalScore).toBeGreaterThanOrEqual(0);
     expect(report.teamScore100.totalScore).toBeLessThanOrEqual(100);
+    // Throw 50% (1/2 games) must fail team_lead_closing and keep baselinePct <= 75%
+    const leadRow = report.teamKpis.find((r) => r.id === 'team_lead_closing');
+    expect(leadRow?.status).toBe('fail');
+    expect(leadRow?.baselinePct).toBeLessThanOrEqual(75);
+
     const evidence = computeTeamKpiWinEvidence([winMatch, lossMatch]);
     expect(evidence).toHaveLength(5);
     const earlyPlates = evidence.find((e) => e.kpiId === 'team_early_plates');

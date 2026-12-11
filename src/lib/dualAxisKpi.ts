@@ -368,8 +368,15 @@ export function computeTeamKpiWinEvidence(
     {
       kpiId: 'team_early_plates',
       isMet: (m) => {
-        const plates = m.players.reduce((s, p) => s + (p.turretPlates || 0), 0);
-        return plates >= 3;
+        const gd15 =
+          typeof m.goldDiff15 === 'number' && Number.isFinite(m.goldDiff15)
+            ? m.goldDiff15
+            : m.goldTimeline?.find((pt) => pt.minute === 15)?.teamGoldDiff ?? 0;
+        const turretSum = m.players.reduce(
+          (s, p) => s + (p.damageDealtToTurrets || 0),
+          0
+        );
+        return gd15 >= 1000 && turretSum >= 22000;
       },
     },
     {
@@ -400,7 +407,7 @@ export function computeTeamKpiWinEvidence(
         const cwBuyers = m.players.filter(
           (p) => (p.controlWardsBought || 0) >= 1
         ).length;
-        return teamVspm >= 4.5 && cwBuyers >= 3;
+        return teamVspm >= 6.5 && cwBuyers >= 4;
       },
     },
     {
@@ -496,8 +503,11 @@ function evaluateLayer2ForSingleRole(
     }
   ): IndividualLayerMetricRow => {
     const cur = avg(values);
-    const pct = clamp(Math.round(calcPct(cur)), 0, 140);
     const status = calcStatus(cur);
+    let pct = clamp(Math.round(calcPct(cur)), 0, 140);
+    if (status === 'pass') pct = Math.max(100, pct);
+    else if (status === 'warn') pct = Math.min(99, pct);
+    else if (status === 'fail') pct = Math.min(85, pct);
     return {
       id,
       layer: 'role',
@@ -1090,10 +1100,14 @@ export function buildPersonalTeamContributionScore(
     status: KpiStatus,
     note: string
   ): PersonalTeamContributionRow => {
-    const pts = Math.round(baselinePctToPoints(baselinePct, 20) * 10) / 10;
+    let alignedPct = clamp(Math.round(baselinePct), 0, 140);
+    if (status === 'pass') alignedPct = Math.max(100, alignedPct);
+    else if (status === 'warn') alignedPct = Math.min(99, alignedPct);
+    else if (status === 'fail') alignedPct = Math.min(85, alignedPct);
+    const pts = Math.round(baselinePctToPoints(alignedPct, 20) * 10) / 10;
     const severityScore =
       (status === 'fail' ? 60 : status === 'warn' ? 30 : 5) +
-      Math.max(0, 100 - baselinePct) * 0.4;
+      Math.max(0, 100 - alignedPct) * 0.4;
     return {
       id,
       label,
@@ -1104,7 +1118,7 @@ export function buildPersonalTeamContributionScore(
       lossAvgDisplay,
       points: pts,
       maxPoints: 20,
-      baselinePct,
+      baselinePct: alignedPct,
       passRatePct,
       status,
       statusLabel: statusToLabel(status),
