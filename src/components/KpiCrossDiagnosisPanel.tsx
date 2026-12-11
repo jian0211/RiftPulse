@@ -1476,14 +1476,12 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                         {isAdded ? (
                           <>
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>미션 등록됨</span>
+                            <span>체크리스트 등록됨</span>
                           </>
                         ) : (
                           <>
                             <ClipboardPlus className="w-3.5 h-3.5" />
-                            <span>
-                              {isIndividual ? '내 성장 미션 추가' : '체크리스트 등록'}
-                            </span>
+                            <span>체크리스트 등록</span>
                           </>
                         )}
                       </button>

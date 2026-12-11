@@ -150,15 +150,9 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
   const [logChampFilter, setLogChampFilter] = useState<string>('ALL');
   const [logResultFilter, setLogResultFilter] = useState<'ALL' | 'WIN' | 'LOSS'>('ALL');
 
-  // Personal Mission UI state
+  // Personal UI state
   const [linkCopied, setLinkCopied] = useState(false);
   const [addingMissionKey, setAddingMissionKey] = useState<string | null>(null);
-  const [showCustomForm, setShowCustomForm] = useState(false);
-  const [customTitle, setCustomTitle] = useState('');
-  const [customGoal, setCustomGoal] = useState('');
-  const [customHow, setCustomHow] = useState('');
-  const [customDifficulty, setCustomDifficulty] = useState<DifficultyLevel>('easy');
-  const [submittingCustom, setSubmittingCustom] = useState(false);
 
   const seasonCounts = useMemo(() => countMatchesBySeason(matches), [matches]);
 
@@ -348,31 +342,6 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
       });
     } finally {
       setAddingMissionKey(null);
-    }
-  };
-
-  const handleSubmitCustomMission = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!player || customTitle.trim().length < 2) return;
-    setSubmittingCustom(true);
-    try {
-      await onAddPersonalMission({
-        metricKey: 'vision_habits',
-        difficulty: customDifficulty,
-        targetScope: player.memberKey,
-        targetName: player.displayName,
-        title: customTitle.trim(),
-        currentValue: '개인 직접 설정',
-        goalValue: customGoal.trim() || '다음 5판 연속 달성',
-        howToExecute:
-          customHow.trim() || '경기 시작 전 체크하고 리플레이에서 달성 여부를 확인합니다.',
-      });
-      setCustomTitle('');
-      setCustomGoal('');
-      setCustomHow('');
-      setShowCustomForm(false);
-    } finally {
-      setSubmittingCustom(false);
     }
   };
 
@@ -1515,7 +1484,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
           {/* ================================================================= */}
           {activeTab === 'coaching' && (
             <div className="space-y-6">
-              {/* Unified Conclusion-First Dual-Axis Personal KPI + Personal Missions Side Panel */}
+              {/* Unified Conclusion-First Dual-Axis Personal KPI */}
               <KpiCrossDiagnosisPanel
                 mode="individual"
                 matches={seasonMatches}
@@ -1525,173 +1494,6 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                 onGoToPrinciples={onGoToPrinciples}
                 onAddAction={onAddPersonalMission}
                 existingActionTitles={personalActionTitles}
-                actionSidePanel={
-                  <section className="rp-card overflow-hidden">
-                    <div className="p-5 sm:px-6 border-b border-[#E1E5DC] flex items-center justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
-                          PERSONAL MISSIONS
-                        </p>
-                        <h3 className="text-base font-extrabold text-[#121A14]">
-                          {player.displayName}님의 다음 판 성장 미션
-                        </h3>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowCustomForm((prev) => !prev)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F7F8F5] hover:bg-[#ECFCCB] text-[#121A14] border border-[#E1E5DC] whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5 text-[#4D7C0F]" />
-                        <span>직접 추가</span>
-                      </button>
-                    </div>
-
-                    {showCustomForm && (
-                      <form
-                        onSubmit={handleSubmitCustomMission}
-                        className="p-5 sm:px-6 bg-[#F7F8F5] border-b border-[#E1E5DC] space-y-3"
-                      >
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-[#121A14]">
-                            성장 미션 제목
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={customTitle}
-                            onChange={(e) => setCustomTitle(e.target.value)}
-                            placeholder="예: 오브젝트 45초 전 라인 선푸시 후 선합류하기"
-                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                          />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div className="space-y-1">
-                            <label className="block text-[11px] font-bold text-[#121A14]">
-                              달성 목표 수치
-                            </label>
-                            <input
-                              type="text"
-                              value={customGoal}
-                              onChange={(e) => setCustomGoal(e.target.value)}
-                              placeholder="예: 오브젝트 직전 데스 0~1회"
-                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="block text-[11px] font-bold text-[#121A14]">
-                              실행 난이도
-                            </label>
-                            <select
-                              value={customDifficulty}
-                              onChange={(e) =>
-                                setCustomDifficulty(e.target.value as DifficultyLevel)
-                              }
-                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] focus:outline-none focus:border-[#4D7C0F]"
-                            >
-                              <option value="easy">1단계 · 바로 실행</option>
-                              <option value="medium">2단계 · 습관 교정</option>
-                              <option value="hard">3단계 · 팀 운영</option>
-                            </select>
-                          </div>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-[#121A14]">
-                            구체적 실행 방법
-                          </label>
-                          <input
-                            type="text"
-                            value={customHow}
-                            onChange={(e) => setCustomHow(e.target.value)}
-                            placeholder="예: 용/전령 45초 전 강가 시야 없는 단독 진입 금지"
-                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                          />
-                        </div>
-                        <div className="flex items-center justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setShowCustomForm(false)}
-                            className="px-3 py-1.5 text-xs font-semibold text-[#5A665C] hover:text-[#121A14] cursor-pointer"
-                          >
-                            취소
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={submittingCustom}
-                            className="px-4 py-1.5 text-xs font-extrabold rounded-xl bg-[#132118] hover:bg-[#1B2F22] text-[#84CC16] cursor-pointer disabled:opacity-60"
-                          >
-                            {submittingCustom ? '저장 중...' : '미션 저장'}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    {personalActions.length === 0 ? (
-                      <div className="p-6 text-center space-y-2">
-                        <p className="text-xs font-semibold text-[#121A14]">
-                          아직 등록된 개인 성장 미션이 없습니다.
-                        </p>
-                        <p className="text-[11px] text-[#5A665C] leading-relaxed">
-                          좌측 Top 3 개선 행동에서 &apos;내 성장 미션 추가&apos;를 누르거나 직접 목표를 등록해 보세요.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-[#E1E5DC]">
-                        {personalActions.map((act) => {
-                          const isDone = act.status === 'done';
-                          return (
-                            <div
-                              key={act.id}
-                              className={`p-4 sm:px-6 flex items-start justify-between gap-3 ${
-                                isDone ? 'opacity-55' : ''
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onToggleAction(act.id, isDone ? 'open' : 'done')
-                                }
-                                aria-label={isDone ? '진행 중으로 변경' : '완료 표시'}
-                                className="mt-0.5 text-[#5A665C] hover:text-[#4D7C0F] shrink-0 cursor-pointer"
-                              >
-                                {isDone ? (
-                                  <CheckSquare className="w-4 h-4 text-[#4D7C0F]" />
-                                ) : (
-                                  <Square className="w-4 h-4" />
-                                )}
-                              </button>
-                              <div className="flex-1 min-w-0 space-y-1">
-                                <p
-                                  className={`text-xs font-bold ${
-                                    isDone ? 'line-through text-[#5A665C]' : 'text-[#121A14]'
-                                  }`}
-                                >
-                                  {act.title}
-                                </p>
-                                <p className="text-[11px] font-mono text-[#5A665C] tabular-nums">
-                                  {DIFFICULTY_LABELS[act.difficulty]} · 현재 {act.currentValue} → 목표{' '}
-                                  {act.goalValue}
-                                </p>
-                                {act.howToExecute && (
-                                  <p className="text-[11px] text-[#5A665C] leading-relaxed">
-                                    {act.howToExecute}
-                                  </p>
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteAction(act.id)}
-                                aria-label="미션 삭제"
-                                className="p-1 text-[#8A978C] hover:text-[#E11D48] shrink-0 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                }
               />
 
               {/* AI Coach Narrative Deep-Dive (Shown ONLY when an AI Coach Report exists) */}
