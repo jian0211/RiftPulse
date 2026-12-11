@@ -21,12 +21,9 @@ const ROLE_TITLES: Record<Role, string> = {
 
 function scoreToGrade(score: number): string {
   if (score >= 90) return 'S';
-  if (score >= 82) return 'A+';
-  if (score >= 74) return 'A';
-  if (score >= 66) return 'B+';
-  if (score >= 58) return 'B';
-  if (score >= 50) return 'C+';
-  if (score >= 42) return 'C';
+  if (score >= 80) return 'A';
+  if (score >= 70) return 'B';
+  if (score >= 55) return 'C';
   return 'D';
 }
 
@@ -752,7 +749,7 @@ export function evaluateTwoLayerRoleScorecard(
           vsEnemy: compareHigherBetter(player.goldDiff15, 0, 250),
           passHint: '초반 라인전 강점을 확실히 살려 바텀 주도권과 골드 격차를 벌렸습니다.',
           enemyLoseHint: '초반 격차를 만들지 못해 상대 원딜에게 편한 성장을 내주었습니다.',
-          warnHint: '초반 라인 푸시 후 포탑 방패 채굴과 첫 드래곤 주도권으로 연결해 보세요.',
+          warnHint: '초반 라인 푸시 후 1차 포탑 압박과 첫 드래곤 주도권으로 연결해 보세요.',
           failHint: '라인전 압박형 원딜로 초반에 밀리면 중후반 캐리력이 급감합니다.',
         }),
         buildTurretPushDuty('adc_arch_lane_turret', 4500, 2200),

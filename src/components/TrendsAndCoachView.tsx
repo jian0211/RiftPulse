@@ -182,7 +182,7 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
             : recentFp.avgTfSurvival - prevFp.avgTfSurvival <= -3
               ? 'regressed'
               : 'steady',
-        note: '전투 마무리 · 목표 ≥ 60%',
+        note: '전투 마무리 · 목표 ≥ 58%',
       },
     ];
 

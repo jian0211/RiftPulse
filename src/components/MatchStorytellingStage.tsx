@@ -784,7 +784,7 @@ export const MatchStorytellingStage: React.FC<MatchStorytellingStageProps> = ({
                     <dd className="text-[#D7E4DA] leading-snug">{activeFactSheet.objectiveCallFact}</dd>
                   </div>
                   <div className="py-1.5">
-                    <dt className="text-[10px] font-bold text-[#84CC16]">직전 60초 시야</dt>
+                    <dt className="text-[10px] font-bold text-[#84CC16]">시야 제어 · 합류 거리</dt>
                     <dd className="text-[#D7E4DA] leading-snug">{activeFactSheet.visionTimingFact}</dd>
                   </div>
                   <div className="py-1.5 last:pb-0">

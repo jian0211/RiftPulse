@@ -139,7 +139,7 @@ export const ARCHETYPE_CATALOG: Record<ChampionArchetypeId, ChampionArchetypeInf
     role: 'ADC',
     label: '라인전 압박 원딜',
     shortTag: '라인압박',
-    summary: '초반 바텀 주도권과 포탑 방패 채굴로 스노우볼을 여는 역할',
+    summary: '초반 바텀 주도권과 1차 포탑 압박으로 스노우볼을 여는 역할',
     keyMetrics: ['15분 맞라인 골드차 (GD@15)', '포탑 철거 딜량'],
   },
 };

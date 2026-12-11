@@ -24,12 +24,9 @@ export const ROLE_TITLES: Record<Role, string> = {
 
 export function scoreToGrade(score: number): string {
   if (score >= 90) return 'S';
-  if (score >= 82) return 'A+';
-  if (score >= 74) return 'A';
-  if (score >= 66) return 'B+';
-  if (score >= 58) return 'B';
-  if (score >= 50) return 'C+';
-  if (score >= 42) return 'C';
+  if (score >= 80) return 'A';
+  if (score >= 70) return 'B';
+  if (score >= 55) return 'C';
   return 'D';
 }
 

@@ -10,7 +10,11 @@ import {
   TeamAggregateSummary,
 } from '../types/analytics';
 import { resolveChampionArchetype } from './championArchetypes';
-import { evaluatePlayerRoleScorecard, scoreToGrade } from './roleBenchmarks';
+import { evaluatePlayerRoleScorecard } from './roleBenchmarks';
+import {
+  evaluateMemberThreeLayerForMatches,
+  scoreToBand,
+} from './kpiCrossDiagnosis';
 import {
   computeMemberQuadrantDistribution,
   DiagnosticQuadrantId,
@@ -258,7 +262,7 @@ function buildQuickMatchNote(
   quadrantTitle: string
 ): string {
   if (gradeCapped) {
-    return `⚠ 기본 의무 2개↑ 미달로 B 상한 발동 · 특화 지표보다 기본 생존·시야·CS 회복 우선`;
+    return `⚠ 기본 의무(L1+L2) 2개↑ 미달로 B 상한 발동 · 성향 지표보다 기본 생존·시야·CS 회복 우선`;
   }
   if (me.preObjectiveDeaths >= 1 && !win) {
     return `${quadrantTitle} · 오브젝트 직전 ${me.preObjectiveDeaths}데스 발생 · 선합류 타이밍 점검 필요`;
@@ -266,8 +270,8 @@ function buildQuickMatchNote(
   if (me.isolatedDeaths >= 2) {
     return `${quadrantTitle} · 단독 고립사 ${me.isolatedDeaths}회 · 시야 없는 사이드 전진 주의`;
   }
-  if (win && roleScore >= 74) {
-    return `${quadrantTitle} · 2계층 역할 ${roleScore}점 · 한타 생존 ${me.teamfightSurvivalRate ?? 55}%로 팀 승리 견인`;
+  if (win && roleScore >= 70) {
+    return `${quadrantTitle} · 개인 토탈(3계층) ${roleScore}점 · 한타 생존 ${me.teamfightSurvivalRate ?? 55}%로 팀 승리 견인`;
   }
   if (me.goldDiff15 >= 500) {
     return `${quadrantTitle} · 초반 15분 +${me.goldDiff15}G 리드 확보 · 주도권 구간 강점 발휘`;
@@ -301,11 +305,33 @@ export function computeMemberProfileDeepDive(
       if (!me) return null;
       const enemy = match.enemies?.find((e) => e.role === me.role) || null;
       const scorecard = evaluatePlayerRoleScorecard(me, enemy, match.gameDurationSec);
+      const threeLayer = evaluateMemberThreeLayerForMatches([match], memberKey, me.role);
+      const threeLayerScore = threeLayer?.totalScore ?? scorecard.totalScore;
+      const threeLayerGrade = threeLayer?.grade ?? scoreToBand(threeLayerScore).grade;
+      const threeLayerCapped = Boolean(threeLayer?.gradeCapped ?? scorecard.gradeCapped);
       const fourPillars = evaluateMatchFourPillars(match);
-      const quadrant = evaluateDiagnosticQuadrant(fourPillars, scorecard);
+      const quadrant = evaluateDiagnosticQuadrant(fourPillars, {
+        ...scorecard,
+        totalScore: threeLayerScore,
+        grade: threeLayerGrade,
+        gradeCapped: threeLayerCapped,
+      });
       const archetype = resolveChampionArchetype(me.championName, me.role);
       const kda = round2((me.kills + me.assists) / Math.max(1, me.deaths));
-      return { match, me, enemy, scorecard, fourPillars, quadrant, archetype, kda };
+      return {
+        match,
+        me,
+        enemy,
+        scorecard,
+        threeLayer,
+        threeLayerScore,
+        threeLayerGrade,
+        threeLayerCapped,
+        fourPillars,
+        quadrant,
+        archetype,
+        kda,
+      };
     })
     .filter((x): x is NonNullable<typeof x> => Boolean(x))
     .sort((a, b) => b.match.gameCreation - a.match.gameCreation);
@@ -313,10 +339,14 @@ export function computeMemberProfileDeepDive(
   if (entries.length === 0) return null;
 
   const totalGames = entries.length;
-  const avgRoleScore = Math.round(
-    entries.reduce((s, e) => s + e.scorecard.totalScore, 0) / totalGames
+  const overallThreeLayer = evaluateMemberThreeLayerForMatches(
+    entries.map((e) => e.match),
+    memberKey
   );
-  const overallGrade = scoreToGrade(avgRoleScore);
+  const avgRoleScore =
+    overallThreeLayer?.totalScore ??
+    Math.round(entries.reduce((s, e) => s + e.threeLayerScore, 0) / totalGames);
+  const overallGrade = overallThreeLayer?.grade ?? scoreToBand(avgRoleScore).grade;
 
   // 1. Recent 10-game form & consistency
   const recent10 = entries.slice(0, 10);
@@ -329,8 +359,8 @@ export function computeMemberProfileDeepDive(
     deaths: e.me.deaths,
     assists: e.me.assists,
     kda: e.kda,
-    roleScore: e.scorecard.totalScore,
-    roleGrade: e.scorecard.grade,
+    roleScore: e.threeLayerScore,
+    roleGrade: e.threeLayerGrade,
     goldDiff15: e.me.goldDiff15,
     gameCreation: e.match.gameCreation,
   }));
@@ -356,7 +386,7 @@ export function computeMemberProfileDeepDive(
     (recent10.filter((e) => e.match.win).length / Math.max(1, recent10.length)) * 100
   );
 
-  const scores = entries.map((e) => e.scorecard.totalScore);
+  const scores = entries.map((e) => e.threeLayerScore);
   const meanScore = scores.reduce((a, b) => a + b, 0) / scores.length;
   const variance =
     scores.reduce((s, v) => s + (v - meanScore) ** 2, 0) / scores.length;
@@ -388,9 +418,14 @@ export function computeMemberProfileDeepDive(
       const kills = list.reduce((s, x) => s + x.me.kills, 0);
       const deaths = list.reduce((s, x) => s + x.me.deaths, 0);
       const assists = list.reduce((s, x) => s + x.me.assists, 0);
-      const avgRS = Math.round(
-        list.reduce((s, x) => s + x.scorecard.totalScore, 0) / g
+      const roleThreeLayer = evaluateMemberThreeLayerForMatches(
+        list.map((x) => x.match),
+        memberKey,
+        role
       );
+      const avgRS =
+        roleThreeLayer?.totalScore ??
+        Math.round(list.reduce((s, x) => s + x.threeLayerScore, 0) / g);
       const champCount = new Map<string, number>();
       list.forEach((x) =>
         champCount.set(x.me.championName, (champCount.get(x.me.championName) || 0) + 1)
@@ -418,7 +453,7 @@ export function computeMemberProfileDeepDive(
           list.reduce((s, x) => s + x.me.killParticipation, 0) / g
         ),
         avgRoleScore: avgRS,
-        roleGrade: scoreToGrade(avgRS),
+        roleGrade: roleThreeLayer?.grade ?? scoreToBand(avgRS).grade,
         topChampions,
       };
     })
@@ -448,7 +483,7 @@ export function computeMemberProfileDeepDive(
       const totalD = list.reduce((s, x) => s + x.me.deaths, 0);
       const totalA = list.reduce((s, x) => s + x.me.assists, 0);
       const avgRS = Math.round(
-        list.reduce((s, x) => s + x.scorecard.totalScore, 0) / g
+        list.reduce((s, x) => s + x.threeLayerScore, 0) / g
       );
 
       return {
@@ -477,7 +512,7 @@ export function computeMemberProfileDeepDive(
           list.reduce((s, x) => s + x.me.killParticipation, 0) / g
         ),
         avgRoleScore: avgRS,
-        roleGrade: scoreToGrade(avgRS),
+        roleGrade: scoreToBand(avgRS).grade,
       };
     })
     .sort((a, b) => b.games - a.games || b.winRate - a.winRate || b.kda - a.kda);
@@ -528,7 +563,7 @@ export function computeMemberProfileDeepDive(
           list.reduce((s, x) => s + x.me.goldDiff15, 0) / g
         ),
         avgRoleScore: Math.round(
-          list.reduce((s, x) => s + x.scorecard.totalScore, 0) / g
+          list.reduce((s, x) => s + x.threeLayerScore, 0) / g
         ),
         champions: champs,
       };
@@ -632,7 +667,7 @@ export function computeMemberProfileDeepDive(
       avgKills: round1(list.reduce((s, x) => s + x.me.kills, 0) / g),
       avgDeaths: round1(list.reduce((s, x) => s + x.me.deaths, 0) / g),
       avgRoleScore: Math.round(
-        list.reduce((s, x) => s + x.scorecard.totalScore, 0) / g
+        list.reduce((s, x) => s + x.threeLayerScore, 0) / g
       ),
       myChampions: Array.from(new Set(list.map((x) => x.me.championName))).slice(0, 3),
     };
@@ -879,11 +914,11 @@ export function computeMemberProfileDeepDive(
       tone: 'strength',
     });
   }
-  if (player.primaryRole === 'SUP' && player.avgVspm >= 1.8) {
+  if ((player.primaryRole === 'SUP' || player.primaryRole === 'JUG') && player.avgVspm >= 2.0) {
     traits.push({
       key: 'str_vspm',
       label: '시야 장악 모범생',
-      detail: `분당 시야 점수 ${player.avgVspm} (기본 의무 ≥ 1.80)`,
+      detail: `분당 시야 점수 ${player.avgVspm} (공통 KPI 기준 ≥ 2.0)`,
       tone: 'strength',
     });
   }
@@ -945,7 +980,7 @@ export function computeMemberProfileDeepDive(
     cautions.push({
       key: 'caut_surv',
       label: '한타 생존율 보강',
-      detail: `평균 한타 생존율 ${player.avgTeamfightSurvivalRate}% (목표 ≥ 60%)`,
+      detail: `평균 한타 생존율 ${player.avgTeamfightSurvivalRate}% (목표 ≥ 58%)`,
       tone: 'caution',
     });
   }
@@ -1007,11 +1042,11 @@ export function computeMemberProfileDeepDive(
     teamfightSurvivalRate: e.me.teamfightSurvivalRate ?? 55,
     isolatedDeaths: e.me.isolatedDeaths,
     preObjectiveDeaths: e.me.preObjectiveDeaths,
-    roleScore: e.scorecard.totalScore,
-    coreScore: e.scorecard.coreScore ?? 0,
-    archetypeScore: e.scorecard.archetypeScore ?? 0,
-    roleGrade: e.scorecard.grade,
-    gradeCapped: Boolean(e.scorecard.gradeCapped),
+    roleScore: e.threeLayerScore,
+    coreScore: (e.threeLayer?.commonScore ?? 0) + (e.threeLayer?.roleScore ?? 0),
+    archetypeScore: e.threeLayer?.archetypeScore ?? 0,
+    roleGrade: e.threeLayerGrade,
+    gradeCapped: e.threeLayerCapped,
     fourPillarPassCount: e.fourPillars.passCount,
     quadrantId: e.quadrant.id,
     quadrantShortLabel: e.quadrant.shortLabel,
@@ -1019,8 +1054,8 @@ export function computeMemberProfileDeepDive(
     growthNote: buildQuickMatchNote(
       e.me,
       e.match.win,
-      e.scorecard.totalScore,
-      Boolean(e.scorecard.gradeCapped),
+      e.threeLayerScore,
+      e.threeLayerCapped,
       e.quadrant.shortLabel
     ),
   }));

@@ -11,6 +11,7 @@ import { ChampionAvatar } from './ChampionAvatar';
 import { RoleScorecardTable } from './RoleScorecardTable';
 import { formatSigned } from '../lib/analyticsEngine';
 import type { DiagnosticQuadrantMeta } from '../lib/winPillars';
+import type { IndividualThreeLayerScore } from '../lib/kpiCrossDiagnosis';
 import {
   EnemyPlayerSlot,
   PlayerMatchMetrics,
@@ -22,6 +23,7 @@ interface RoleMatchupCardProps {
   player: PlayerMatchMetrics;
   enemy: EnemyPlayerSlot | null;
   scorecard: PlayerRoleScorecard;
+  threeLayer?: IndividualThreeLayerScore | null;
   quadrant: DiagnosticQuadrantMeta | null;
   gameDurationSec: number;
   ddragonVersion: string;
@@ -54,8 +56,8 @@ function fmtSignedK(val: number): string {
 }
 
 function scoreColorClass(score: number): string {
-  if (score >= 76) return 'text-[#3F6212]';
-  if (score >= 58) return 'text-[#B45309]';
+  if (score >= 70) return 'text-[#3F6212]';
+  if (score >= 55) return 'text-[#B45309]';
   return 'text-[#BE123C]';
 }
 
@@ -203,11 +205,14 @@ export const RoleMatchupCard: React.FC<RoleMatchupCardProps> = ({
   player,
   enemy,
   scorecard,
+  threeLayer,
   quadrant,
   gameDurationSec,
   ddragonVersion,
   onSelectMember,
 }) => {
+  const displayScore = threeLayer?.totalScore ?? scorecard.totalScore;
+  const displayGrade = threeLayer?.grade ?? scorecard.grade;
   const mirrorMetrics = buildMirrorMetrics(player, enemy, gameDurationSec);
 
   const strengths = scorecard.duties.filter(
@@ -270,15 +275,15 @@ export const RoleMatchupCard: React.FC<RoleMatchupCardProps> = ({
                 </strong>
               </span>
               <span>·</span>
-              <span className={`font-extrabold ${scoreColorClass(scorecard.totalScore)}`}>
-                {scorecard.totalScore}점 ({scorecard.grade})
+              <span className={`font-extrabold ${scoreColorClass(displayScore)}`}>
+                {displayScore}점 ({displayGrade})
               </span>
-              {typeof scorecard.coreScore === 'number' &&
-                typeof scorecard.archetypeScore === 'number' && (
-                  <span className="text-[11px]">
-                    (기본 {scorecard.coreScore}/60 · 특화 {scorecard.archetypeScore}/40)
-                  </span>
-                )}
+              {threeLayer ? (
+                <span className="text-[11px]">
+                  (공통 {threeLayer.commonScore}/40 · 역할 {threeLayer.roleScore}/30 · 성향{' '}
+                  {threeLayer.archetypeScore}/30)
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -534,7 +539,6 @@ export const RoleMatchupCard: React.FC<RoleMatchupCardProps> = ({
         typeof player.skillshotsDodged === 'number' ||
         typeof player.visionScoreAdvantageLaneOpponent === 'number' ||
         (player.outnumberedKills ?? 0) > 0 ||
-        (player.turretPlatesTaken ?? 0) > 0 ||
         typeof player.wardTakedownsBefore20M === 'number') && (
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E1E5DC] text-[11px] font-mono tabular-nums">
           <span className="text-[10px] font-sans font-bold text-[#5A665C] mr-1">
@@ -560,11 +564,6 @@ export const RoleMatchupCard: React.FC<RoleMatchupCardProps> = ({
                 {player.visionScoreAdvantageLaneOpponent >= 0 ? '+' : ''}
                 {player.visionScoreAdvantageLaneOpponent}%
               </strong>
-            </span>
-          )}
-          {(player.turretPlatesTaken ?? 0) > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-[#FEF9C3]/75 border border-[#FDE047] text-[#A16207]">
-              포탑 채굴 <strong>{player.turretPlatesTaken}칸</strong>
             </span>
           )}
           {typeof player.wardTakedownsBefore20M === 'number' && (

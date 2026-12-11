@@ -410,7 +410,7 @@ export function computeLatestMatchReport(
   const objTotal = match.objectiveWindows.length;
   const objSecured = match.objectiveWindows.filter((o) => o.securedByUs).length;
   const objPrepared = match.objectiveWindows.filter(
-    (o) => o.allyWardsPlaced60s + o.allyWardsCleared60s >= 2
+    (o) => (o.allyNearCount ?? 0) >= 3
   ).length;
   const objVisionRate = objTotal > 0 ? Math.round((objPrepared / objTotal) * 100) : 0;
   const objSecureRate = objTotal > 0 ? Math.round((objSecured / objTotal) * 100) : 0;

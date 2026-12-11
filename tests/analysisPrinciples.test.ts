@@ -281,15 +281,19 @@ describe('Analysis Principles: AI Coach Dossier Noise Filter', () => {
 
     const dossier = buildTeamCoachingDossier([m1, m2], FIXED_SQUAD_ROSTER);
 
+    expect(dossier).toContain('단일 평가 기준서 · 2축 KPI 실측 성적표');
+    expect(dossier).toContain('팀 운영 KPI 5종');
+    expect(dossier).toContain('70점 4사분면');
     expect(dossier).toContain('4대 기둥');
     expect(dossier).toContain('기둥:');
     expect(dossier).toContain('사분면');
     expect(dossier).toContain('합류');
 
-    // Noise-filtered metrics must never appear as dossier criteria
+    // Noise-filtered & distorted metrics must never appear as dossier criteria
     expect(dossier).not.toContain('귀환지연(1300G+)');
     expect(dossier).not.toContain('퍼블관여');
     expect(dossier).not.toContain('오브젝트 60초 전 시야');
     expect(dossier).not.toContain('제어와드');
+    expect(dossier).not.toContain('방패 ');
   });
 });

@@ -14,6 +14,7 @@ import {
   buildPersonalDualTopActions,
   buildPersonalTeamContributionScore,
   computeTeamScore100,
+  DUAL_AXIS_PASS_CUTOFF,
   type DualAxisDiagnosis,
   type IndividualThreeLayerScore,
   type PersonalTeamContributionScore,
@@ -1331,9 +1332,9 @@ function evaluateTeamKpis(matches: AnalyzedMatch[]): KpiScorecardRow[] {
   };
 
   // --------------------------------------------------------------------------
-  // 5. 리드 굳히기 (15분 리드 승률 & Throw 억제)
+  // 5. 리드 굳히기 (15분 리드 승률 & Throw 억제 — 15분 +500G 이상 리드 기준 통일)
   // --------------------------------------------------------------------------
-  const aheadMatches = matches.filter((m) => getMatchGoldDiff15(m) > 0);
+  const aheadMatches = matches.filter((m) => getMatchGoldDiff15(m) >= 500);
   const throwMatches = matches.filter((m) => m.throwPoint !== null);
   const throwRate = Math.round((throwMatches.length / matches.length) * 100);
   const leadWinRate =
@@ -1441,41 +1442,41 @@ function summarizeRows(rows: KpiScorecardRow[]) {
 }
 
 function classifyCrossPattern(
-  indScorePct: number,
-  teamScorePct: number
+  indScore100: number,
+  teamScore100: number
 ): {
   id: CrossDiagnosisPatternId;
   title: string;
   tag: string;
 } {
-  const indGood = indScorePct >= 68;
-  const teamGood = teamScorePct >= 68;
+  const indGood = indScore100 >= DUAL_AXIS_PASS_CUTOFF;
+  const teamGood = teamScore100 >= DUAL_AXIS_PASS_CUTOFF;
 
   if (indGood && teamGood) {
     return {
       id: 'ideal_sync',
       title: '개인 체급 × 팀 운영 이상적 싱크',
-      tag: '개인 KPI 우수 · 팀 KPI 우수',
+      tag: '개인 ≥ 70점 · 팀(기여) ≥ 70점',
     };
   }
   if (indGood && !teamGood) {
     return {
       id: 'ind_high_team_low',
-      title: '개인 우세 대비 팀 이득 전환 정체 (턴 배분·합류 괴리)',
-      tag: '개인 KPI 우수 · 팀 KPI 부진',
+      title: '개인플레이 경향 · 팀 이득 전환 정체 (턴 배분·합류 괴리)',
+      tag: '개인 ≥ 70점 · 팀(기여) < 70점',
     };
   }
   if (!indGood && teamGood) {
     return {
       id: 'team_high_ind_low',
-      title: '팀 운영 편승 · 개인 성장 체급 저하 (조기 합류·로밍 과다)',
-      tag: '팀 KPI 우수 · 개인 KPI 부진',
+      title: '희생·과합류 · 개인 체급 저하 (조기 합류·로밍 과다)',
+      tag: '개인 < 70점 · 팀(기여) ≥ 70점',
     };
   }
   return {
     id: 'both_low',
-    title: '개인 체급 · 팀 운영 동시 붕괴 (최우선 기본기 복구)',
-    tag: '개인 KPI 부진 · 팀 KPI 부진',
+    title: '개인 체급 · 팀 운영 동시 교정 (최우선 기본기 복구)',
+    tag: '개인 < 70점 · 팀(기여) < 70점',
   };
 }
 
@@ -1532,9 +1533,10 @@ function buildPhaseBreakdowns(matches: AnalyzedMatch[]): PhaseTurnDiagnostic[] {
   const avgEarlyDeaths = avg(
     matches.map((m) => (m.deathEvents || []).filter((d) => d.timestampSec <= 840).length)
   );
-  const avgPlates = avg(
-    matches.map((m) => m.players.reduce((s, p) => s + getPlayerPlates(p), 0))
-  );
+  const avgTeamTurretK = (
+    avg(matches.map((m) => m.players.reduce((s, p) => s + (p.damageDealtToTurrets || 0), 0))) /
+    1000
+  ).toFixed(1);
   const earlyStatus: KpiStatus =
     avgGd15 >= 0 && avgEarlyDeaths <= 10
       ? 'pass'
@@ -1562,7 +1564,7 @@ function buildPhaseBreakdowns(matches: AnalyzedMatch[]): PhaseTurnDiagnostic[] {
         ? 'warn'
         : 'fail';
 
-  const ahead = matches.filter((m) => getMatchGoldDiff15(m) > 0);
+  const ahead = matches.filter((m) => getMatchGoldDiff15(m) >= 500);
   const throwCount = matches.filter((m) => m.throwPoint !== null).length;
   const avgThrowMin =
     throwCount > 0
@@ -1584,7 +1586,7 @@ function buildPhaseBreakdowns(matches: AnalyzedMatch[]): PhaseTurnDiagnostic[] {
     )
   );
   const lateStatus: KpiStatus =
-    throwCount / matches.length <= 0.15 && avgTfSurv >= 60
+    throwCount / matches.length <= 0.15 && avgTfSurv >= 58
       ? 'pass'
       : throwCount / matches.length <= 0.3 && avgTfSurv >= 50
         ? 'warn'
@@ -1599,12 +1601,12 @@ function buildPhaseBreakdowns(matches: AnalyzedMatch[]): PhaseTurnDiagnostic[] {
       statusLabel: statusToLabel(earlyStatus),
       evidence: `15분 팀 골드 ${fmtSigned(avgGd15, 'G')} · 14분 전 데스 ${avgEarlyDeaths.toFixed(
         1
-      )}회 · 포탑 방패 ${avgPlates.toFixed(1)}칸`,
+      )}회 · 팀 포탑 딜 ${avgTeamTurretK}k`,
       diagnosis:
         earlyStatus === 'pass'
           ? '초반 주도권과 골드 기반을 안정적으로 확보해 중반 오브젝트 선점 턴을 열었습니다.'
           : earlyStatus === 'warn'
-            ? '초반 격차는 버텼으나 포탑 방패 압박이나 소규모 교전 데스가 1~2회씩 누적되어 주도권이 반감됐습니다.'
+            ? '초반 격차는 버텼으나 1차 포탑 압박이나 소규모 교전 데스가 1~2회씩 누적되어 주도권이 반감됐습니다.'
             : '14분 이전 잦은 교전 패배·골드 손실로 첫 용/유충 주도권 턴 자체를 상대에게 넘겨주는 흐름이 반복됩니다.',
     },
     {
@@ -1791,7 +1793,7 @@ function buildTopActionItems(
           competencyId: row.competencyId,
           competencyLabel,
           pillarId: row.pillarId,
-          metricKey: 'objective_vision_60s',
+          metricKey: 'vision_habits',
           difficulty: 'medium',
           title: '오브젝트 45초 전 3인+ 선집결 콜로 확보율 60% 돌파',
           situation: `드래곤·유충·전령·바론 생성 45~60초 전 (현재 ${row.actualDisplay})`,
@@ -1888,7 +1890,7 @@ function buildDataGapSuggestions(
       title: '30초 킬-오브젝트 전환 타임스탬프 · 첫 포탑(First Tower) 플래그',
       missingMetrics: '교전 승리 후 30초 내 포탑/오브젝트 획득 로그 · firstTowerKill 여부',
       whyNeeded:
-        '현재 초반 압박은 14분 전 포탑 방패 합산으로, 킬-오브젝트 전환은 오브젝트 후속 창과 미전환 이벤트로 간접 측정하고 있습니다. 첫 포탑 플래그와 전체 킬 직후 30초 건물/오브젝트 이벤트 매칭을 추가하면 이득 전환율을 오차 없이 수치화할 수 있습니다.',
+        '현재 초반 압박은 15분 골드차·포탑 피해량 실측으로, 킬-오브젝트 전환은 오브젝트 후속 창과 미전환 이벤트로 간접 측정하고 있습니다. 첫 포탑 플래그와 전체 킬 직후 30초 건물/오브젝트 이벤트 매칭을 추가하면 이득 전환율을 오차 없이 수치화할 수 있습니다.',
       collectionHint:
         'Riot Match-V5 participant.firstTowerKill 및 Timeline CHAMPION_KILL → BUILDING_KILL/ELITE_MONSTER_KILL(Δt ≤ 30s) 매핑 추가',
     });
@@ -2231,12 +2233,38 @@ export function computeKpiCrossDiagnosis(
   const teamSummary = summarizeRows(teamKpis);
   const competencies = buildCompetencyEvaluations(individualKpis, teamKpis);
 
-  const pattern = classifyCrossPattern(
-    individualSummary.scorePct,
-    teamSummary.scorePct
+  // Compute canonical 100-point Dual-Axis scores FIRST so crossDiagnosis & memberMatrix use the exact same 70-point Constitution!
+  const teamScore100 = computeTeamScore100(teamKpis);
+  const individualThreeLayer =
+    scopedMatches.length > 0
+      ? buildIndividualThreeLayerScore(
+          scopedMatches,
+          individualKpis,
+          targetScope,
+          targetRole
+        )
+      : null;
+  const personalTeamContribution =
+    scopedMatches.length > 0
+      ? buildPersonalTeamContributionScore(scopedMatches, targetScope, targetRole)
+      : null;
+  const dualAxisVerdict = buildDualAxisDiagnosis(
+    targetLabel,
+    individualThreeLayer,
+    personalTeamContribution
   );
 
-  // Build 6-member cross-diagnosis matrix over the same time window (horizon)
+  const indAxisScore100 = individualThreeLayer
+    ? individualThreeLayer.totalScore
+    : individualSummary.scorePct;
+  const teamAxisScore100 =
+    !isTeam && personalTeamContribution
+      ? personalTeamContribution.totalScore
+      : teamScore100.totalScore;
+
+  const pattern = classifyCrossPattern(indAxisScore100, teamAxisScore100);
+
+  // Build 6-member cross-diagnosis matrix over the same time window (horizon) using unified 3-Layer (Y) x Personal Contribution (X)
   const horizonMatchesForMatrix =
     horizon === 'recent10'
       ? sortedMatches.slice(0, 10)
@@ -2255,13 +2283,31 @@ export function computeKpiCrossDiagnosis(
       .filter((p): p is PlayerMatchMetrics => Boolean(p));
     const pRole = getPrimaryRoleFromPlayers(mPlayers);
     const mIndRows = evaluateIndividualKpis(mMatches, member.memberKey, pRole);
-    const mTeamRows = evaluateTeamKpis(mMatches);
-    const mIndSum = summarizeRows(mIndRows);
-    const mTeamSum = summarizeRows(mTeamRows);
-    const mPattern = classifyCrossPattern(mIndSum.scorePct, mTeamSum.scorePct);
-    const worstKpi = [...mIndRows, ...mTeamRows]
+    const mThreeLayer =
+      mMatches.length > 0
+        ? buildIndividualThreeLayerScore(mMatches, mIndRows, member.memberKey, pRole)
+        : null;
+    const mContrib =
+      mMatches.length > 0
+        ? buildPersonalTeamContributionScore(mMatches, member.memberKey, pRole)
+        : null;
+    const mIndScore = mThreeLayer ? mThreeLayer.totalScore : 0;
+    const mContribScore = mContrib ? mContrib.totalScore : 0;
+    const mPattern = classifyCrossPattern(mIndScore, mContribScore);
+    const worstInd = mIndRows
       .filter((r) => r.status !== 'missing')
       .sort((a, b) => b.severityScore - a.severityScore)[0];
+    const worstContrib = mContrib
+      ? [...mContrib.rows].sort((a, b) => b.severityScore - a.severityScore)[0]
+      : null;
+    const keyLeakage =
+      mMatches.length === 0
+        ? '출전 기록 없음'
+        : worstContrib && (!worstInd || worstContrib.severityScore > worstInd.severityScore)
+          ? `${worstContrib.shortLabel} (${worstContrib.actualDisplay})`
+          : worstInd
+            ? `${worstInd.shortLabel} (${worstInd.actualDisplay})`
+            : '기준 충족';
     const wins = mMatches.filter((m) => m.win).length;
 
     return {
@@ -2271,21 +2317,19 @@ export function computeKpiCrossDiagnosis(
       games: mMatches.length,
       wins,
       winRate: mMatches.length > 0 ? Math.round((wins / mMatches.length) * 100) : 0,
-      indScorePct: mIndSum.scorePct,
-      teamScorePct: mTeamSum.scorePct,
-      gap: mIndSum.scorePct - mTeamSum.scorePct,
+      indScorePct: mIndScore,
+      teamScorePct: mContribScore,
+      gap: mIndScore - mContribScore,
       patternId: mPattern.id,
       patternLabel:
         mPattern.id === 'ideal_sync'
           ? '이상적 싱크'
           : mPattern.id === 'ind_high_team_low'
-            ? '턴 배분 지연'
+            ? '개인플레이 경향'
             : mPattern.id === 'team_high_ind_low'
-              ? '개인 체급 저하'
-              : '동시 보완 필요',
-      keyLeakage: worstKpi
-        ? `${worstKpi.shortLabel} (${worstKpi.actualDisplay})`
-        : '출전 기록 없음',
+              ? '희생 · 과합류'
+              : '동시 교정 필요',
+      keyLeakage,
     };
   });
 
@@ -2299,33 +2343,33 @@ export function computeKpiCrossDiagnosis(
   const winRate =
     scopedMatches.length > 0 ? Math.round((wins / scopedMatches.length) * 100) : 0;
 
-  const gapDelta = individualSummary.scorePct - teamSummary.scorePct;
+  const gapDelta = indAxisScore100 - teamAxisScore100;
+  const axisBLabel = isTeam ? '팀 운영 KPI' : '본인 팀 기여 KPI';
   const gapSummary =
     scopedMatches.length === 0
       ? '선택된 필터에 해당하는 경기가 없습니다.'
-      : `개인 KPI 달성도 ${individualSummary.scorePct}% vs 팀 KPI 달성도 ${
-          teamSummary.scorePct
-        }% (괴리 ${fmtSigned(gapDelta, '%p')})`;
+      : `개인 토탈 ${indAxisScore100}점 vs ${axisBLabel} ${teamAxisScore100}점 (격차 ${fmtSigned(
+          gapDelta,
+          '점'
+        )})`;
 
   const detailParagraphs: string[] = [];
   if (scopedMatches.length > 0) {
     if (pattern.id === 'ind_high_team_low') {
       detailParagraphs.push(
-        `[교차 진단 · 개인 우수 / 팀 부진] ${targetLabel}의 개인 지표(${individualSummary.scorePct}%)는 기준선 이상을 수행하고 있으나, 팀 운영 지표(${teamSummary.scorePct}%)가 ${Math.abs(
-          gapDelta
-        )}%p 뒤처집니다. 라인전에서 만든 우위를 웨이브 정리 후 '턴'으로 환산하는 타이밍이 늦거나, 사이드 운영 중 합류가 어긋나 팀이 수적 열세 교전을 반복했을 가능성이 높습니다.`
+        `[교차 진단 · 개인플레이 경향] ${targetLabel}의 개인 토탈 KPI(${indAxisScore100}점)는 70점 기준선을 넘겼으나, ${axisBLabel}(${teamAxisScore100}점)가 70점에 미달합니다. 라인전에서 만든 우위를 웨이브 정리 후 오브젝트 선합류·포탑 전환 '턴'으로 환원하는 속도를 높여야 합니다.`
       );
     } else if (pattern.id === 'team_high_ind_low') {
       detailParagraphs.push(
-        `[교차 진단 · 팀 우수 / 개인 부진] 팀 단위 운영(${teamSummary.scorePct}%)은 준수하지만 ${targetLabel}의 개인 수행 지표(${individualSummary.scorePct}%)가 낮습니다. 과도한 조기 합류나 로밍으로 본인 라인 미니언·경험치를 대량 손실해 중후반 체급이 무너졌는지 점검해야 합니다.`
+        `[교차 진단 · 희생·과합류] ${axisBLabel}(${teamAxisScore100}점)는 70점 이상으로 준수하지만 ${targetLabel}의 개인 토탈 KPI(${indAxisScore100}점)가 70점 미만입니다. 과도한 조기 합류나 로밍으로 본인 라인 CS·15분 격차·역할 기본기가 무너졌는지 점검해야 합니다.`
       );
     } else if (pattern.id === 'ideal_sync') {
       detailParagraphs.push(
-        `[교차 진단 · 이상적 싱크] 개인 KPI(${individualSummary.scorePct}%)와 팀 KPI(${teamSummary.scorePct}%)가 모두 기준선을 상회하고 있습니다. 현재 ${wins}승 ${losses}패(${winRate}%)의 승리를 만든 초반 턴 설계와 오브젝트 선점 루틴을 표준 패턴으로 고정하세요.`
+        `[교차 진단 · 이상적 싱크] 개인 토탈 KPI(${indAxisScore100}점)와 ${axisBLabel}(${teamAxisScore100}점)가 모두 70점 기준선을 상회하고 있습니다. 현재 ${wins}승 ${losses}패(${winRate}%)의 승리를 만든 초반 턴 설계와 오브젝트 선점 루틴을 표준 패턴으로 고정하세요.`
       );
     } else {
       detailParagraphs.push(
-        `[교차 진단 · 동시 미달] 개인 수행(${individualSummary.scorePct}%)과 팀 운영(${teamSummary.scorePct}%)이 동시에 기준치를 밑돌고 있습니다. 복잡한 중후반 설계보다 '15분 격차 방어·고립 데스 억제·오브젝트 45초 전 3인 집결' 같은 기본 마지노선 회복이 최우선입니다.`
+        `[교차 진단 · 동시 교정] 개인 토탈 KPI(${indAxisScore100}점)와 ${axisBLabel}(${teamAxisScore100}점)가 모두 70점 기준선에 못 미칩니다. 복잡한 중후반 설계보다 '15분 격차 방어·고립 데스 억제·오브젝트 45초 전 3인 집결' 같은 기본 마지노선 회복이 최우선입니다.`
       );
     }
 
@@ -2357,25 +2401,6 @@ export function computeKpiCrossDiagnosis(
     scopedMatches.length > 0
       ? buildTopActionItems(individualKpis, [], null, targetLabel)
       : [];
-  const teamScore100 = computeTeamScore100(teamKpis);
-  const individualThreeLayer =
-    scopedMatches.length > 0
-      ? buildIndividualThreeLayerScore(
-          scopedMatches,
-          individualKpis,
-          targetScope,
-          targetRole
-        )
-      : null;
-  const personalTeamContribution =
-    scopedMatches.length > 0
-      ? buildPersonalTeamContributionScore(scopedMatches, targetScope, targetRole)
-      : null;
-  const dualAxisVerdict = buildDualAxisDiagnosis(
-    targetLabel,
-    individualThreeLayer,
-    personalTeamContribution
-  );
   const personalDualTopActions =
     scopedMatches.length > 0
       ? buildPersonalDualTopActions(
@@ -2431,3 +2456,66 @@ export function computeKpiCrossDiagnosis(
     dataGapSuggestions,
   };
 }
+
+function resolveDominantRole(
+  matches: AnalyzedMatch[],
+  memberKey: string
+): Role | null {
+  const counts = new Map<Role, number>();
+  for (const m of matches) {
+    const p = m.players.find((pl) => pl.memberKey === memberKey);
+    if (p) {
+      counts.set(p.role, (counts.get(p.role) ?? 0) + 1);
+    }
+  }
+  let best: Role | null = null;
+  let bestCount = 0;
+  for (const [r, c] of counts.entries()) {
+    if (c > bestCount) {
+      best = r;
+      bestCount = c;
+    }
+  }
+  return best;
+}
+
+/**
+ * Lightweight canonical 3-Layer (40+30+30) Personal Total KPI evaluator for any match subset.
+ * Ensures IndividualView, LatestMatchView, RoleMatchupCard, and AI Dossier share exact 100-pt scores & S~D grades.
+ */
+export function evaluateMemberThreeLayerForMatches(
+  matches: AnalyzedMatch[],
+  memberKey: string | null,
+  role?: Role | null
+): IndividualThreeLayerScore | null {
+  if (matches.length === 0) return null;
+  const scoped = memberKey
+    ? matches.filter((m) =>
+        m.players.some(
+          (p) => p.memberKey === memberKey && (!role || p.role === role)
+        )
+      )
+    : matches;
+  if (scoped.length === 0) return null;
+  const targetRole = role ?? (memberKey ? resolveDominantRole(scoped, memberKey) : null);
+  const indRows = evaluateIndividualKpis(scoped, memberKey ?? 'TEAM', targetRole);
+  return buildIndividualThreeLayerScore(scoped, indRows, memberKey ?? 'TEAM', targetRole);
+}
+
+/**
+ * Lightweight canonical Personal Team Contribution (5x20 = 100pt) evaluator for any match subset.
+ */
+export function evaluateMemberContributionForMatches(
+  matches: AnalyzedMatch[],
+  memberKey: string,
+  role?: Role | null
+): PersonalTeamContributionScore | null {
+  if (matches.length === 0) return null;
+  const scoped = matches.filter((m) =>
+    m.players.some((p) => p.memberKey === memberKey && (!role || p.role === role))
+  );
+  if (scoped.length === 0) return null;
+  const targetRole = role ?? resolveDominantRole(scoped, memberKey);
+  return buildPersonalTeamContributionScore(scoped, memberKey, targetRole);
+}
+

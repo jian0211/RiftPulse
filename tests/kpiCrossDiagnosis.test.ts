@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifyDualAxis70,
   computeKpiCrossDiagnosis,
   computeTeamKpiWinEvidence,
+  evaluateMemberThreeLayerForMatches,
 } from '../src/lib/kpiCrossDiagnosis.ts';
+import { computeTeamAnalytics } from '../src/lib/analyticsEngine.ts';
+import { computeMemberProfileDeepDive } from '../src/lib/memberProfileAnalytics.ts';
 import { FIXED_SQUAD_ROSTER } from '../server/config/roster.ts';
 import type {
   AnalyzedMatch,
@@ -239,7 +243,7 @@ describe('KPI Cross-Diagnosis Engine', () => {
     expect(report.individualSummary.scorePct).toBeGreaterThan(
       report.teamSummary.scorePct
     );
-    expect(report.crossDiagnosis.detailParagraphs[0]).toContain('개인 우수 / 팀 부진');
+    expect(report.crossDiagnosis.detailParagraphs[0]).toContain('개인플레이 경향');
     expect(report.topActions[0].situation.length).toBeGreaterThan(5);
     expect(report.topActions[0].problem.length).toBeGreaterThan(5);
     expect(report.topActions[0].action.length).toBeGreaterThan(5);
@@ -619,5 +623,47 @@ describe('KPI Cross-Diagnosis Engine', () => {
     expect(gdCsd?.status).toBe('fail');
     expect(gdCsd?.baselinePct).toBeLessThanOrEqual(85);
   });
+
+  it('enforces strict 70-point 4-quadrant cutoff without hidden gap override, filters non-ahead non-throw losses from lead_closing evidence, and keeps memberProfileAnalytics in sync with 3-Layer S~D grading', () => {
+    // Strict 70-pt 4-quadrant regression: (86, 71) must be ideal_sync even though gap = 15 >= 12
+    expect(classifyDualAxis70(86, 71)).toBe('ideal_sync');
+    expect(classifyDualAxis70(70, 70)).toBe('ideal_sync');
+    expect(classifyDualAxis70(75, 69)).toBe('solo_play');
+    expect(classifyDualAxis70(69, 75)).toBe('over_sacrifice');
+    expect(classifyDualAxis70(69, 69)).toBe('both_low');
+
+    // Non-ahead, non-throw loss must be excluded (null) from team_lead_closing evidence
+    const aheadWin = makeMatch({ matchId: 'KR_LC_1', win: true, goldDiff15: 1200, throwPoint: null });
+    const behindCleanLoss = makeMatch({
+      matchId: 'KR_LC_2',
+      win: false,
+      goldDiff15: -1500,
+      throwPoint: null,
+    });
+    const ev = computeTeamKpiWinEvidence([aheadWin, behindCleanLoss]);
+    const leadClosingEv = ev.find((e) => e.kpiId === 'team_lead_closing');
+    expect(leadClosingEv?.metSample).toBe(1);
+    expect(leadClosingEv?.missSample).toBe(0);
+
+    // memberProfileAnalytics parity with evaluateMemberThreeLayerForMatches (5-tier S~D only)
+    const topKey = FIXED_SQUAD_ROSTER[0].memberKey;
+    const summary = computeTeamAnalytics([aheadWin, behindCleanLoss], FIXED_SQUAD_ROSTER);
+    const deepDive = computeMemberProfileDeepDive(
+      topKey,
+      [aheadWin, behindCleanLoss],
+      summary,
+      FIXED_SQUAD_ROSTER
+    );
+    const canonicalThreeLayer = evaluateMemberThreeLayerForMatches(
+      [aheadWin, behindCleanLoss],
+      topKey
+    );
+    expect(deepDive).not.toBeNull();
+    expect(canonicalThreeLayer).not.toBeNull();
+    expect(deepDive!.avgRoleScore).toBe(canonicalThreeLayer!.totalScore);
+    expect(deepDive!.overallGrade).toBe(canonicalThreeLayer!.grade);
+    expect(['S', 'A', 'B', 'C', 'D']).toContain(deepDive!.overallGrade);
+  });
 });
+
 

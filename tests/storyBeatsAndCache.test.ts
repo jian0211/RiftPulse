@@ -144,14 +144,15 @@ describe('storyBeats & match_story_feedbacks repository', () => {
     expect(facts.triggerFact).toContain('13:50');
     expect(facts.triggerFact).toContain('Ahri → 서폿유저 처치');
     expect(facts.objectiveCallFact).toContain('아군 3 vs 상대 5');
-    expect(facts.objectiveCallFact).toContain('정글유저(1,350G)');
-    expect(facts.visionTimingFact).toContain('아군 와드 0설치');
+    expect(facts.objectiveCallFact).not.toContain('1,350G');
     expect(facts.visionTimingFact).toContain('서폿(서폿유저)');
+    expect(facts.visionTimingFact).toContain('정글(정글유저)');
     expect(facts.unobservableNote).toContain('보이스 콜');
 
     const promptBlock = formatBeatForAiPrompt(match, beats[0], 0);
     expect(promptBlock).toContain('beatId="obj-DRAGON-845-0"');
     expect(promptBlock).toContain('Ahri → 서폿유저 처치');
+    expect(promptBlock).not.toContain('미사용 1350G');
   });
 
   it('persists and retrieves batch story feedback in SQLite', () => {

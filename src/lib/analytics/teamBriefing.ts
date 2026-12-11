@@ -166,7 +166,7 @@ export function computeTeamCoachingBriefing(
     const objTotal = m.objectiveWindows.length;
     const objSecured = m.objectiveWindows.filter((o) => o.securedByUs).length;
     const objPrep = m.objectiveWindows.filter(
-      (o) => o.allyWardsPlaced60s + o.allyWardsCleared60s >= 2
+      (o) => (o.allyNearCount ?? 0) >= 3
     ).length;
     const objectiveSecureRate =
       objTotal > 0 ? Math.round((objSecured / objTotal) * 100) : 0;
@@ -553,7 +553,7 @@ export function computeTeamCoachingBriefing(
       growthPoint:
         scopedSummary.avgGoldDiff15 < 0
           ? '15분 전 불리한 라인 싸움에 억지 합류하기보다, 유리한 라인(강사이드) 쪽 유충·바위게로 3인 동선을 모으면 초반 손실이 절반 이하로 줄어듭니다.'
-          : '초반에 잡은 소규모 교전 승리를 바로 포탑 방패나 첫 유충/용 선합류로 연결하는 후속 콜을 더하면 스노우볼이 훨씬 커집니다.',
+          : '초반에 잡은 소규모 교전 승리를 바로 1차 포탑 압박이나 첫 유충/용 선합류로 연결하는 후속 콜을 더하면 스노우볼이 훨씬 커집니다.',
     },
     {
       phaseKey: 'mid',

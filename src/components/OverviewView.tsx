@@ -224,7 +224,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[11px] font-bold tracking-wide px-2.5 py-1 rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                TEAM TELEMETRY · 4 WIN PILLARS
+                TEAM TELEMETRY · DUAL-AXIS KPI
               </span>
               <span className="text-xs font-mono tabular-nums text-[#5A665C]">
                 {horizon === 'recent5'
@@ -592,12 +592,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
               <div className="font-mono tabular-nums">
                 <p className="text-[11px] font-sans font-semibold text-[#5A665C]">
-                  개인 KPI 달성
+                  개인 토탈 (3계층)
                 </p>
                 <p className="text-lg font-extrabold text-[#121A14] leading-tight">
                   {kpiSnapshot.individualThreeLayer?.totalScore ??
                     kpiSnapshot.individualSummary.scorePct}
                   <span className="text-xs font-semibold text-[#5A665C] ml-0.5">점</span>
+                  {kpiSnapshot.individualThreeLayer && (
+                    <span className="text-xs font-bold text-[#3F6212] ml-1">
+                      ({kpiSnapshot.individualThreeLayer.grade})
+                    </span>
+                  )}
                 </p>
               </div>
             </div>

@@ -289,7 +289,7 @@ export const VisionIntentStudioView: React.FC<VisionIntentStudioViewProps> = ({
   const handleRegisterRoleAction = async (roleGroup: string, title: string, basis: string, detail: string) => {
     if (!onAddTeamAction) return;
     await onAddTeamAction({
-      metricKey: roleGroup === 'JUG' ? 'objective_vision_60s' : 'vision_habits',
+      metricKey: 'vision_habits',
       difficulty: 'medium',
       title: `[시야 의도 · ${roleGroup}] ${title}`,
       currentValue: basis,

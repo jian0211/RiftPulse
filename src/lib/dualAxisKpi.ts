@@ -219,9 +219,9 @@ export const PERSONAL_CONTRIB_BASELINE_SPEC: Array<{
   },
   {
     id: 'contrib_vision_share',
-    name: '제어와드 · 시야 제거 분담',
+    name: '팀 시야 제거 · 분담 기여',
     baseline: '서폿 ≥ 16회 / 정글 ≥ 13회 / 미드·원딜 ≥ 7회 / 탑 ≥ 5회',
-    whyTeamContrib: '서포터 단독 부담을 덜어주고 팀 전체 시야 싸움에 분담한 기여',
+    whyTeamContrib: '서포터 단독 부담을 덜어주고 와드 제거와 팀 시야 분담에 참여한 정도 (단순 개인 제어와드 구매 수 단독 판정 배제)',
   },
   {
     id: 'contrib_obj_turret_conv',
@@ -386,18 +386,29 @@ export function computeTeamKpiWinEvidence(
         if (objs.length === 0) return null;
         const secured = objs.filter((o) => o.securedByUs).length;
         const setup = objs.filter((o) => (o.allyNearCount ?? 0) >= 3).length;
-        return secured / objs.length >= 0.6 && setup / objs.length >= 0.5;
+        return secured / objs.length >= 0.6 && setup / objs.length >= 0.55;
       },
     },
     {
       kpiId: 'team_kill_obj_conv',
       isMet: (m) => {
+        const objs = m.objectiveWindows || [];
+        const convertedObjs = objs.filter(
+          (o) =>
+            o.securedByUs &&
+            (o.aftermathRating === 'clean_reset' || o.aftermathRating === 'snowball')
+        ).length;
+        const turretBonus =
+          m.players.reduce((s, p) => s + (p.damageDealtToTurrets || 0), 0) >= 22000 ? 1 : 0;
+        const converted = convertedObjs + turretBonus;
         const misses = (m.missedOpportunities || []).filter(
           (mo) =>
             mo.type === 'POST_FIGHT_OBJ_MISS' ||
             mo.type === 'POST_KILL_TURRET_WASTE'
         ).length;
-        return misses === 0;
+        const total = converted + misses;
+        if (total === 0) return null;
+        return converted / total >= 0.65 && misses === 0;
       },
     },
     {
@@ -412,7 +423,15 @@ export function computeTeamKpiWinEvidence(
     },
     {
       kpiId: 'team_lead_closing',
-      isMet: (m) => !m.throwPoint && (m.goldDiff15 >= 500 ? m.win : true),
+      isMet: (m) => {
+        const gd15 =
+          typeof m.goldDiff15 === 'number' && Number.isFinite(m.goldDiff15)
+            ? m.goldDiff15
+            : m.goldTimeline?.find((pt) => pt.minute === 15)?.teamGoldDiff ?? 0;
+        // 15분 리드(>= +500G)도 없고 Throw도 없었던 경기는 리드 굳히기 표본에서 제외
+        if (gd15 < 500 && !m.throwPoint) return null;
+        return !m.throwPoint && m.win;
+      },
     },
   ];
 
@@ -852,6 +871,8 @@ export function buildIndividualThreeLayerScore(
       label: string;
       standardDisplay: string;
       scores: number[];
+      winScores: number[];
+      lossScores: number[];
       displays: string[];
       notes: string[];
     }
@@ -882,10 +903,14 @@ export function buildIndividualThreeLayerScore(
         label: duty.label,
         standardDisplay: duty.standardDisplay,
         scores: [] as number[],
+        winScores: [] as number[],
+        lossScores: [] as number[],
         displays: [] as string[],
         notes: [] as string[],
       };
       d.scores.push(duty.score); // out of 20
+      if (app.match.win) d.winScores.push(duty.score);
+      else d.lossScores.push(duty.score);
       d.displays.push(duty.myDisplay);
       d.notes.push(duty.shortDesc);
       dutyAggMap.set(duty.label, d);
@@ -902,15 +927,27 @@ export function buildIndividualThreeLayerScore(
     .sort((a, b) => b.games - a.games)
     .slice(0, 3);
 
+  const avgArchPctAll = avg(
+    Array.from(archGroupMap.values()).flatMap((g) => g.scorePcts)
+  );
+  const archetypeScore = clamp(Math.round((avgArchPctAll / 100) * 30), 0, 30);
+
   const topDuties = Array.from(dutyAggMap.values())
     .sort((a, b) => b.scores.length - a.scores.length)
     .slice(0, 2);
 
   const perDutyMax = topDuties.length > 0 ? Math.round((30 / topDuties.length) * 10) / 10 : 15;
+  const rawDutyPts = topDuties.map((d) =>
+    clamp((avg(d.scores) / 20) * perDutyMax, 0, perDutyMax)
+  );
+  const rawDutySum = rawDutyPts.reduce((s, v) => s + v, 0);
+  const scaleFactor = rawDutySum > 0 ? archetypeScore / rawDutySum : 1;
+
   const archetypeMetrics: IndividualLayerMetricRow[] = topDuties.map((d, idx) => {
     const avgScore20 = avg(d.scores);
     const pct = clamp(Math.round((avgScore20 / 15) * 100), 0, 140);
-    const pts = Math.round(clamp((avgScore20 / 20) * perDutyMax, 0, perDutyMax) * 10) / 10;
+    const scaledPts = clamp(rawDutyPts[idx] * scaleFactor, 0, perDutyMax);
+    const pts = Math.round(scaledPts * 10) / 10;
     const status: KpiStatus =
       avgScore20 >= 15 ? 'pass' : avgScore20 >= 11 ? 'warn' : 'fail';
     return {
@@ -925,16 +962,13 @@ export function buildIndividualThreeLayerScore(
       baselinePct: pct,
       status,
       statusLabel: statusToLabel(status),
-      winAvgDisplay: null,
-      lossAvgDisplay: null,
+      winAvgDisplay:
+        d.winScores.length > 0 ? `${Math.round((avg(d.winScores) / 20) * 100)}%` : null,
+      lossAvgDisplay:
+        d.lossScores.length > 0 ? `${Math.round((avg(d.lossScores) / 20) * 100)}%` : null,
       note: d.notes[0] || '챔피언 아키타입 특화 핵심 수행 지표',
     };
   });
-
-  const avgArchPctAll = avg(
-    Array.from(archGroupMap.values()).flatMap((g) => g.scorePcts)
-  );
-  const archetypeScore = clamp(Math.round((avgArchPctAll / 100) * 30), 0, 30);
 
   // Guardrail check: >= 2 failed items in Layer 1 (Common) + Layer 2 (Role) caps grade at B
   const coreFailures = [...commonMetrics, ...roleMetrics].filter(
@@ -1233,6 +1267,20 @@ export function buildPersonalTeamContributionScore(
   };
 }
 
+export const DUAL_AXIS_PASS_CUTOFF = 70;
+
+export function classifyDualAxis70(
+  individualScore: number,
+  teamOrContribScore: number
+): DualAxisPatternId {
+  const indGood = individualScore >= DUAL_AXIS_PASS_CUTOFF;
+  const teamGood = teamOrContribScore >= DUAL_AXIS_PASS_CUTOFF;
+  if (indGood && teamGood) return 'ideal_sync';
+  if (indGood && !teamGood) return 'solo_play';
+  if (!indGood && teamGood) return 'over_sacrifice';
+  return 'both_low';
+}
+
 export function buildDualAxisDiagnosis(
   targetLabel: string,
   individual: IndividualThreeLayerScore | null,
@@ -1244,34 +1292,27 @@ export function buildDualAxisDiagnosis(
   const contribScore = contribution.totalScore;
   const gapDelta = indScore - contribScore;
 
-  let patternId: DualAxisPatternId;
+  const patternId = classifyDualAxis70(indScore, contribScore);
   let tag: string;
   let headline: string;
   let summary: string;
 
-  if (indScore >= 70 && contribScore >= 70 && Math.abs(gapDelta) < 15) {
-    patternId = 'ideal_sync';
+  if (patternId === 'ideal_sync') {
     tag = '이상적 캐리 · 싱크';
-    headline = `개인 토탈(${indScore}점)과 팀 기여(${contribScore}점)가 모두 안정권 — 내 성장이 팀 이득으로 연결 중`;
-    summary = `${targetLabel}의 3계층 개인 수행(공통 ${individual.commonScore} · 역할 ${individual.roleScore} · 성향 ${individual.archetypeScore})과 본인 팀 기여(${contribScore}점)가 균형을 이루고 있습니다. 현재 루틴을 유지하세요.`;
-  } else if (
-    (indScore >= 70 && contribScore < 70) ||
-    (indScore >= 65 && gapDelta >= 12)
-  ) {
-    patternId = 'solo_play';
+    headline = `개인 토탈(${indScore}점)과 팀 기여(${contribScore}점)가 모두 70점 이상 안정권 — 내 성장이 팀 이득으로 연결 중`;
+    summary =
+      Math.abs(gapDelta) >= 15
+        ? `${targetLabel}의 3계층 개인 수행(공통 ${individual.commonScore} · 역할 ${individual.roleScore} · 성향 ${individual.archetypeScore})과 본인 팀 기여(${contribScore}점)가 모두 70점 기준선을 넘었습니다. 다만 두 축 간 ${Math.abs(gapDelta)}점 편차가 있으므로 ${gapDelta > 0 ? '오브젝트 선합류·턴 환원' : '개인 라인전·CS 체급'}을 미세 조정하면 완성도가 더욱 올라갑니다.`
+        : `${targetLabel}의 3계층 개인 수행(공통 ${individual.commonScore} · 역할 ${individual.roleScore} · 성향 ${individual.archetypeScore})과 본인 팀 기여(${contribScore}점)가 균형을 이루고 있습니다. 현재 루틴을 유지하세요.`;
+  } else if (patternId === 'solo_play') {
     tag = '개인플레이 경향';
-    headline = `개인 토탈(${indScore}점)은 높으나 본인 팀 기여(${contribScore}점)가 ${Math.abs(gapDelta)}점 낮음 — 턴 환원 필요`;
-    summary = `라인전·체급·챔프 본분은 잘 수행했지만, 오브젝트 직전 생존·교전 합류·시야 분담·포탑 전환으로 연결되는 팀 공헌이 뒤처집니다. 개인플레이 비중을 줄이고 45초 전 선합류로 체급을 팀 턴에 실어주세요.`;
-  } else if (
-    (indScore < 70 && contribScore >= 70) ||
-    (contribScore >= 65 && gapDelta <= -12)
-  ) {
-    patternId = 'over_sacrifice';
+    headline = `개인 토탈(${indScore}점)은 70점 이상이나 본인 팀 기여(${contribScore}점)가 미달 — 턴 환원 필요`;
+    summary = `라인전·체급·챔프 본분은 잘 수행했지만, 오브젝트 직전 생존·교전 합류·시야 분담·포탑 전환으로 연결되는 팀 공헌이 70점 기준선에 못 미칩니다. 개인플레이 비중을 줄이고 45초 전 선합류로 체급을 팀 턴에 실어주세요.`;
+  } else if (patternId === 'over_sacrifice') {
     tag = '희생 · 과합류 경향';
-    headline = `본인 팀 기여(${contribScore}점)는 높으나 개인 토탈(${indScore}점)이 ${Math.abs(gapDelta)}점 낮음 — 체급 관리 필요`;
-    summary = `팀 교전 합류와 시야·오브젝트 기여는 헌신적이지만, 조기 로밍·합류 과정에서 본인 CS·15분 격차·역할 기본기가 손실됐습니다. 움직이기 전 본인 웨이브 1턴 정리를 먼저 챙기세요.`;
+    headline = `본인 팀 기여(${contribScore}점)는 70점 이상이나 개인 토탈(${indScore}점)이 미달 — 체급 관리 필요`;
+    summary = `팀 교전 합류와 시야·오브젝트 기여는 헌신적이지만, 조기 로밍·합류 과정에서 본인 CS·15분 격차·역할 기본기가 70점 아래로 떨어졌습니다. 움직이기 전 본인 웨이브 1턴 정리를 먼저 챙기세요.`;
   } else {
-    patternId = 'both_low';
     tag = '기본기 · 기여 동시 교정';
     headline = `개인 토탈(${indScore}점)과 본인 팀 기여(${contribScore}점)가 모두 70점 미만 — 핵심 마지노선부터 복구`;
     summary = `개인 체급 형성(공통 ${individual.commonScore}/40)과 팀 턴 합류(${contribScore}/100)가 동시에 흔들리고 있습니다. 15분 격차 방어·고립 데스 억제·오브젝트 60초 전 생존 3가지부터 단계적으로 회복하세요.`;
@@ -1366,7 +1407,7 @@ function makeContributionActionItem(
         situation: `교전 승리 및 라인 우위 직후 30초 턴 (${targetLabel} 현재 ${row.actualDisplay})`,
         problem: `개인 성장 대비 오브젝트·포탑 누적 딜이 기준(${row.baselineDisplay})보다 낮아, 이긴 싸움이 건물·오브젝트 철거로 덜 이어집니다.`,
         action:
-          '킬을 낸 직후 딸피 1명 추격 대신 가장 가까운 포탑 방패·포탑·드래곤에 즉시 화력을 집중해 팀 이득을 확정하세요.',
+          '킬을 낸 직후 딸피 1명 추격 대신 가장 가까운 포탑·드래곤·바론에 즉시 화력을 집중해 팀 이득을 확정하세요.',
       };
     case 'contrib_tf_survival':
     default:

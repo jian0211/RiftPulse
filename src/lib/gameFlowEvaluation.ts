@@ -91,16 +91,16 @@ interface MatchFlowRaw {
   win: boolean;
   gd15: number;
   earlyDeaths14m: number;
-  turretPlates: number;
   skirmishTotal: number;
   skirmishWins: number;
   objTotal: number;
   objSecured: number;
-  objVisionReadyCount: number;
+  objGather3PlusCount: number;
   objBlindCount: number;
   objNumAdv: number | null;
   objCleanAftermathCount: number;
-  teamVspm: number;
+  teamVspmSum: number;
+  visionShare4Plus: boolean;
   teamWardsKilled: number;
   preObjDeaths: number;
   isolatedDeaths: number;
@@ -125,18 +125,12 @@ function extractMatchFlowRaw(m: AnalyzedMatch): MatchFlowRaw {
       : m.goldTimeline?.find((pt) => pt.minute === 15)?.teamGoldDiff ?? 0;
 
   const earlyDeaths14m = deaths.filter((d) => d.timestampSec <= 840).length;
-  const turretPlates = players.reduce((s, p) => s + (p.turretPlates || 0), 0);
   const skirmishTotal = skirmishes.length;
   const skirmishWins = skirmishes.filter((sk) => sk.wonSkirmish).length;
 
   const objTotal = objs.length;
   const objSecured = objs.filter((o) => o.securedByUs).length;
-  // Same rule as teamAnalytics.objectiveVisionScoreRate so the number matches other pages.
-  const objVisionReadyCount = objs.filter(
-    (o) =>
-      o.allyWardsPlaced60s >= 2 ||
-      (o.allyWardsPlaced60s >= 1 && o.allyWardsCleared60s >= 1)
-  ).length;
+  const objGather3PlusCount = objs.filter((o) => (o.allyNearCount || 0) >= 3).length;
   const objBlindCount = objs.filter((o) => o.setupPhase?.status === 'blind').length;
   const objNumAdv =
     objTotal > 0
@@ -146,7 +140,9 @@ function extractMatchFlowRaw(m: AnalyzedMatch): MatchFlowRaw {
     (o) => o.aftermathRating === 'snowball' || o.aftermathRating === 'clean_reset'
   ).length;
 
-  const teamVspm = players.length > 0 ? avg(players.map((p) => p.vspm || 0)) : 0;
+  const teamVspmSum = players.reduce((s, p) => s + (p.vspm || 0), 0);
+  const visionShareBuyers = players.filter((p) => (p.controlWardsBought || 0) >= 1).length;
+  const visionShare4Plus = visionShareBuyers >= 4;
   const teamWardsKilled = players.reduce((s, p) => s + (p.wardsKilled || 0), 0);
 
   const preObjDeaths = players.reduce((s, p) => s + (p.preObjectiveDeaths || 0), 0);
@@ -173,16 +169,16 @@ function extractMatchFlowRaw(m: AnalyzedMatch): MatchFlowRaw {
     win: m.win,
     gd15,
     earlyDeaths14m,
-    turretPlates,
     skirmishTotal,
     skirmishWins,
     objTotal,
     objSecured,
-    objVisionReadyCount,
+    objGather3PlusCount,
     objBlindCount,
     objNumAdv,
     objCleanAftermathCount,
-    teamVspm,
+    teamVspmSum,
+    visionShare4Plus,
     teamWardsKilled,
     preObjDeaths,
     isolatedDeaths,
@@ -238,7 +234,9 @@ export function computeTeamGameFlowDiagnosis(
   // --- Stage 1: Early Laning (0~14m) ---
   const avgGd15 = Math.round(avg(scoped.map((r) => r.gd15)));
   const avgEarlyDeaths = Number(avg(scoped.map((r) => r.earlyDeaths14m)).toFixed(1));
-  const avgPlates = Number(avg(scoped.map((r) => r.turretPlates)).toFixed(1));
+  const gd15LeadRate = Math.round(
+    (scoped.filter((r) => r.gd15 >= 0).length / Math.max(1, scoped.length)) * 100
+  );
   const totalSkirmishes = scoped.reduce((s, r) => s + r.skirmishTotal, 0);
   const totalSkirmishWins = scoped.reduce((s, r) => s + r.skirmishWins, 0);
   const skirmishWinRate =
@@ -296,10 +294,10 @@ export function computeTeamGameFlowDiagnosis(
         met: skirmishWinRate === null || skirmishWinRate >= 50,
       },
       {
-        label: '평균 포탑 방패',
-        value: `${avgPlates}개`,
-        target: '≥ 3개',
-        met: avgPlates >= 3,
+        label: '15분 골드 우세율',
+        value: `${gd15LeadRate}%`,
+        target: '≥ 55%',
+        met: gd15LeadRate >= 55,
       },
     ],
     winAvgDisplay:
@@ -323,59 +321,49 @@ export function computeTeamGameFlowDiagnosis(
           }
         : {
             timingTag: '초반 5~14분',
-            title: '라인 주도권 확보 후 첫 유충·포탑 방패 연결',
-            currentVsGoal: `15분 골드 ${avgGd15 >= 0 ? '+' : ''}${avgGd15.toLocaleString()}G → 목표 +500G 이상`,
+            title: '라인 주도권 확보 후 첫 유충·1차 포탑 압박 연결',
+            currentVsGoal: `15분 골드 ${avgGd15 >= 0 ? '+' : ''}${avgGd15.toLocaleString()}G → 목표 +1,000G 이상`,
             voiceScript:
-              '우리 강사이드 웨이브 먼저 밀고 정글이랑 유충·방패까지 턴 맞춰서 챙기자',
+              '우리 강사이드 웨이브 먼저 밀고 정글이랑 유충·1차 포탑 압박까지 턴 맞춰서 챙기자',
             whyNow:
-              '초반에 0G 이상만 버텨도 중반 오브젝트 합류 주도권과 팀 승률이 크게 올라갑니다.',
+              '초반에 0G 이상(+1,000G 목표) 우위를 만들면 중반 오브젝트 합류 주도권과 팀 승률이 크게 올라갑니다.',
             actionSteps: [
               '유리한 라인(강사이드)을 중심으로 정글 동선 맞추기',
-              '라인전 킬/귀환 직후 포탑 방패와 첫 유충으로 즉시 이득 전환하기',
+              '라인전 킬/귀환 직후 빅웨이브를 1차 포탑에 박아 골드 격차와 유충 턴 연결하기',
             ],
           },
   };
 
-  // --- Stage 2: Vision & Information (All Game) ---
+  // --- Stage 2: Vision & Information (All Game — Noise Filter #1 Applied: Team VSPM Sum + 4-Player Vision Share) ---
   const totalObjCount = scoped.reduce((s, r) => s + r.objTotal, 0);
-  const totalVisionReady = scoped.reduce((s, r) => s + r.objVisionReadyCount, 0);
   const totalBlind = scoped.reduce((s, r) => s + r.objBlindCount, 0);
-  const visionReadyRate =
-    totalObjCount > 0 ? Math.round((totalVisionReady / totalObjCount) * 100) : 0;
   const blindRate = totalObjCount > 0 ? Math.round((totalBlind / totalObjCount) * 100) : 0;
-  const avgTeamVspm = Number(avg(scoped.map((r) => r.teamVspm)).toFixed(2));
+  const avgTeamVspmSum = Number(avg(scoped.map((r) => r.teamVspmSum)).toFixed(2));
+  const visionShareRate = Math.round(
+    (scoped.filter((r) => r.visionShare4Plus).length / scoped.length) * 100
+  );
   const avgWardsKilled = Number(avg(scoped.map((r) => r.teamWardsKilled)).toFixed(1));
 
   const s2Status: GameFlowStatus =
-    visionReadyRate >= 60 && blindRate <= 25
+    avgTeamVspmSum >= 6.5 && visionShareRate >= 65 && blindRate <= 25
       ? 'good'
-      : visionReadyRate >= 45 && blindRate <= 40
+      : avgTeamVspmSum >= 5.5 && blindRate <= 40
         ? 'warn'
         : 'weak';
   const s2Score = clamp(
-    Math.round(visionReadyRate * 0.8 + (100 - blindRate) * 0.25),
+    Math.round(
+      Math.min(100, (avgTeamVspmSum / 6.5) * 75) +
+        (visionShareRate / 100) * 15 +
+        (100 - blindRate) * 0.12
+    ),
     10,
     98
   );
-  const s2Split = calcWinRateSplit(benchmarkPool, (r) =>
-    r.objTotal > 0 ? r.objVisionReadyCount / r.objTotal >= 0.5 : null
-  );
-  const winVisionRate =
-    winsPool.reduce((s, r) => s + r.objTotal, 0) > 0
-      ? Math.round(
-          (winsPool.reduce((s, r) => s + r.objVisionReadyCount, 0) /
-            winsPool.reduce((s, r) => s + r.objTotal, 0)) *
-            100
-        )
-      : null;
-  const lossVisionRate =
-    lossesPool.reduce((s, r) => s + r.objTotal, 0) > 0
-      ? Math.round(
-          (lossesPool.reduce((s, r) => s + r.objVisionReadyCount, 0) /
-            lossesPool.reduce((s, r) => s + r.objTotal, 0)) *
-            100
-        )
-      : null;
+  const s2Split = calcWinRateSplit(benchmarkPool, (r) => r.teamVspmSum >= 6.5 && r.visionShare4Plus);
+  const winVspmSum =
+    winsPool.length > 0 ? Number(avg(winsPool.map((r) => r.teamVspmSum)).toFixed(2)) : null;
+  const lossVspmSum =
+    lossesPool.length > 0 ? Number(avg(lossesPool.map((r) => r.teamVspmSum)).toFixed(2)) : null;
 
   const stage2: GameFlowStageEval = {
     id: 'vision_control',
@@ -385,19 +373,25 @@ export function computeTeamGameFlowDiagnosis(
     status: s2Status,
     statusLabel: statusLabelOf(s2Status),
     score: s2Score,
-    primaryLabel: '오브젝트 60초 전 선시야',
-    primaryValue: totalObjCount > 0 ? `${visionReadyRate}%` : '표본 없음',
-    targetLabel: '≥ 60% · 블라인드 진입 ≤ 25%',
+    primaryLabel: '팀 합산 VSPM',
+    primaryValue: `${avgTeamVspmSum.toFixed(2)}점/분`,
+    targetLabel: '≥ 6.5 · 4인+ 분담 ≥ 65%',
     summary:
       s2Status === 'good'
-        ? '오브젝트 전 선시야 확보와 와드 정리가 안정적으로 이뤄지고 있습니다.'
-        : `블라인드 상태 진입이 ${blindRate}%로 높아, 어두운 정글에 늦게 들어가다 교전이 꼬이는 구간이 보입니다.`,
+        ? '팀 전체 시야 점수(VSPM ≥ 6.5)와 4인 이상 시야 분담·적 와드 제거가 안정적으로 작동하고 있습니다.'
+        : `팀 합산 VSPM(${avgTeamVspmSum.toFixed(2)}점/분) 또는 4인+ 시야 분담(${visionShareRate}%)이 낮고, 블라인드 진입(${blindRate}%)이 잦습니다.`,
     subMetrics: [
       {
-        label: '60초 전 선시야율',
-        value: `${visionReadyRate}%`,
-        target: '≥ 60%',
-        met: visionReadyRate >= 60,
+        label: '팀 합산 VSPM',
+        value: `${avgTeamVspmSum.toFixed(2)}/분`,
+        target: '≥ 6.5/분',
+        met: avgTeamVspmSum >= 6.5,
+      },
+      {
+        label: '4인+ 시야 분담률',
+        value: `${visionShareRate}%`,
+        target: '≥ 65%',
+        met: visionShareRate >= 65,
       },
       {
         label: '블라인드 진입률',
@@ -406,39 +400,36 @@ export function computeTeamGameFlowDiagnosis(
         met: blindRate <= 25,
       },
       {
-        label: '팀 평균 VSPM',
-        value: `${avgTeamVspm}`,
-        target: '≥ 1.05',
-        met: avgTeamVspm >= 1.05,
-      },
-      {
         label: '경기당 와드 제거',
         value: `${avgWardsKilled}개`,
         target: '≥ 14개',
         met: avgWardsKilled >= 14,
       },
     ],
-    winAvgDisplay: winVisionRate !== null ? `${winVisionRate}%` : '-',
-    lossAvgDisplay: lossVisionRate !== null ? `${lossVisionRate}%` : '-',
+    winAvgDisplay: winVspmSum !== null ? `${winVspmSum.toFixed(2)}/분` : '-',
+    lossAvgDisplay: lossVspmSum !== null ? `${lossVspmSum.toFixed(2)}/분` : '-',
     ...s2Split,
     recommendation: {
-      timingTag: '오브젝트 75초 전',
-      title: '서폿·정글 2인 동행 선시야 & 블라인드 진입 금지',
-      currentVsGoal: `선시야율 ${visionReadyRate}% → 목표 60% 이상`,
+      timingTag: '15분+ · 오브젝트 60초 전',
+      title: '팀 VSPM 6.5 달성 · 4인 이상 시야 분담 & 블라인드 진입 금지',
+      currentVsGoal: `팀 VSPM ${avgTeamVspmSum.toFixed(2)}/분 · 4인+ 분담 ${visionShareRate}% → 6.5 / 65%+`,
       voiceScript:
-        '용 1분 15초 남았어! 미드 밀고 서폿·정글 같이 강가 시야부터 뚫고 지우자',
-      whyNow: `현재 오브젝트 60초 전 선시야율이 ${visionReadyRate}%(블라인드 ${blindRate}%)라 상대에게 자리를 먼저 내주는 경우가 많습니다.`,
+        '오브젝트 1분 전 귀환 시 정글·서폿 외 라이너 2명도 시야 같이 분담하고, 어두운 강가는 2인 이상 동행하자',
+      whyNow: `단순 60초 전 와드 개수가 아니라 팀 합산 VSPM(${avgTeamVspmSum.toFixed(2)})과 4인+ 시야 분담·블라인드 억제(${blindRate}%)가 실제 승패를 가릅니다.`,
       actionSteps: [
-        '오브젝트 75초 전 귀환 완료 → 제어와드 1~2개 챙겨 강가 진입',
-        '시야 없는 부시 체크는 절대 혼자 가지 말고 2인 이상 함께 렌즈 돌리기',
+        '15분 이후 미드 선푸시와 동시에 정글·서폿+라이너가 강가 국경선 시야와 렌즈 제거를 함께 분담하기',
+        '시야 없는 부시 체크는 절대 혼자 가지 말고 2인 이상 함께 진입하기',
       ],
     },
   };
 
-  // --- Stage 3: Objective Setup (Mid Game) ---
+  // --- Stage 3: Objective Setup (Mid Game — Aligned with Constitution: >= 60% secure & >= 55% 3+ gather) ---
   const totalObjSecured = scoped.reduce((s, r) => s + r.objSecured, 0);
   const objSecureRate =
     totalObjCount > 0 ? Math.round((totalObjSecured / totalObjCount) * 100) : 0;
+  const totalGather3Plus = scoped.reduce((s, r) => s + r.objGather3PlusCount, 0);
+  const gather3PlusRate =
+    totalObjCount > 0 ? Math.round((totalGather3Plus / totalObjCount) * 100) : 0;
   const numAdvValues = scoped
     .map((r) => r.objNumAdv)
     .filter((v): v is number => v !== null);
@@ -449,18 +440,20 @@ export function computeTeamGameFlowDiagnosis(
     totalObjCount > 0 ? Math.round((totalCleanAftermath / totalObjCount) * 100) : 0;
 
   const s3Status: GameFlowStatus =
-    objSecureRate >= 50 && avgNumAdv >= 0
+    objSecureRate >= 60 && gather3PlusRate >= 55 && avgNumAdv >= 0
       ? 'good'
-      : objSecureRate >= 40 || avgNumAdv >= 0
+      : objSecureRate >= 48 || gather3PlusRate >= 45 || avgNumAdv >= 0
         ? 'warn'
         : 'weak';
   const s3Score = clamp(
-    Math.round(objSecureRate * 0.75 + (avgNumAdv + 1.5) * 18),
+    Math.round(objSecureRate * 0.6 + gather3PlusRate * 0.25 + (avgNumAdv + 1.5) * 10),
     10,
     98
   );
   const s3Split = calcWinRateSplit(benchmarkPool, (r) =>
-    r.objNumAdv !== null ? r.objNumAdv >= 0 : null
+    r.objTotal > 0
+      ? r.objSecured / r.objTotal >= 0.6 && r.objGather3PlusCount / r.objTotal >= 0.55
+      : null
   );
   const winObjRate =
     winsPool.reduce((s, r) => s + r.objTotal, 0) > 0
@@ -489,19 +482,25 @@ export function computeTeamGameFlowDiagnosis(
     score: s3Score,
     primaryLabel: '오브젝트 확보율',
     primaryValue: totalObjCount > 0 ? `${objSecureRate}%` : '표본 없음',
-    targetLabel: '≥ 50% · 합류 인원 우세',
+    targetLabel: '≥ 60% · 3인+ 선합류 ≥ 55%',
     summary:
       s3Status === 'good'
-        ? '오브젝트 타이밍에 먼저 모여 수적 우세로 이득을 잘 챙기고 있습니다.'
+        ? '오브젝트 타이밍에 3인 이상 먼저 모여 수적 우세로 이득을 잘 챙기고 있습니다.'
         : avgNumAdv < 0
-          ? `평균 합류 인원차가 ${avgNumAdv.toFixed(1)}명으로, 상대보다 늦게 합류해 불리한 싸움을 여는 편입니다.`
-          : `오브젝트 확보율이 ${objSecureRate}%로 낮아 교전 전 라인 정리와 자리 선점이 필요합니다.`,
+          ? `평균 합류 인원차가 ${avgNumAdv.toFixed(1)}명(3인+ 합류 ${gather3PlusRate}%)으로, 상대보다 늦게 합류해 불리한 싸움을 여는 편입니다.`
+          : `오브젝트 확보율이 ${objSecureRate}%로 기준(60%)에 미달해 교전 전 라인 정리와 선집결이 필요합니다.`,
     subMetrics: [
       {
         label: '오브젝트 확보율',
         value: `${objSecureRate}% (${totalObjSecured}/${totalObjCount})`,
-        target: '≥ 50%',
-        met: objSecureRate >= 50,
+        target: '≥ 60%',
+        met: objSecureRate >= 60,
+      },
+      {
+        label: '3인+ 선합류율',
+        value: `${gather3PlusRate}%`,
+        target: '≥ 55%',
+        met: gather3PlusRate >= 55,
       },
       {
         label: '합류 인원차',
@@ -623,14 +622,14 @@ export function computeTeamGameFlowDiagnosis(
     },
   };
 
-  // --- Stage 5: Teamfight & Closing (Late Game) ---
+  // --- Stage 5: Teamfight & Closing (Late Game — Aligned with Constitution: >= 58% survival, >= 50% eff dmg, >= 22k turret, <= 0.8 missed) ---
   const avgTfSurvival = Math.round(avg(scoped.map((r) => r.tfSurvival)));
   const avgEffDmg = Math.round(avg(scoped.map((r) => r.effDmgRatio)));
   const avgTurretDmg = Math.round(avg(scoped.map((r) => r.turretDmg)));
   const avgMissedOpp = Number(avg(scoped.map((r) => r.missedOppCount)).toFixed(1));
 
   const s5Status: GameFlowStatus =
-    avgTfSurvival >= 60 && avgEffDmg >= 48
+    avgTfSurvival >= 58 && avgEffDmg >= 50
       ? 'good'
       : avgTfSurvival >= 50 || avgEffDmg >= 46
         ? 'warn'
@@ -640,7 +639,7 @@ export function computeTeamGameFlowDiagnosis(
     10,
     98
   );
-  const s5Split = calcWinRateSplit(benchmarkPool, (r) => r.tfSurvival >= 60);
+  const s5Split = calcWinRateSplit(benchmarkPool, (r) => r.tfSurvival >= 58);
   const winTfSurv =
     winsPool.length > 0 ? Math.round(avg(winsPool.map((r) => r.tfSurvival))) : null;
   const lossTfSurv =
@@ -656,7 +655,7 @@ export function computeTeamGameFlowDiagnosis(
     score: s5Score,
     primaryLabel: '팀 한타 생존율',
     primaryValue: `${avgTfSurvival}%`,
-    targetLabel: '≥ 60% · 유효 딜 ≥ 48%',
+    targetLabel: '≥ 58% · 유효 딜 ≥ 50%',
     summary:
       s5Status === 'good'
         ? '한타에서 살아서 딜을 넣고 포탑·오브젝트 철거로 게임을 잘 마무리하고 있습니다.'
@@ -665,26 +664,26 @@ export function computeTeamGameFlowDiagnosis(
       {
         label: '팀 한타 생존율',
         value: `${avgTfSurvival}%`,
-        target: '≥ 60%',
-        met: avgTfSurvival >= 60,
+        target: '≥ 58%',
+        met: avgTfSurvival >= 58,
       },
       {
         label: '유효 딜 비율',
         value: `${avgEffDmg}%`,
-        target: '≥ 48%',
-        met: avgEffDmg >= 48,
+        target: '≥ 50%',
+        met: avgEffDmg >= 50,
       },
       {
         label: '평균 팀 포탑 딜',
         value: `${(avgTurretDmg / 1000).toFixed(1)}k`,
-        target: '≥ 16.0k',
-        met: avgTurretDmg >= 16000,
+        target: '≥ 22.0k',
+        met: avgTurretDmg >= 22000,
       },
       {
         label: '놓친 마무리 기회',
         value: `${avgMissedOpp}회`,
-        target: '≤ 1.0회',
-        met: avgMissedOpp <= 1,
+        target: '≤ 0.8회',
+        met: avgMissedOpp <= 0.8,
       },
     ],
     winAvgDisplay: winTfSurv !== null ? `${winTfSurv}%` : '-',
@@ -693,7 +692,7 @@ export function computeTeamGameFlowDiagnosis(
     recommendation: {
       timingTag: '한타 직전 · 직후',
       title: '포커싱 통일 + 한타 승리 직후 포탑·바론 즉시 전환',
-      currentVsGoal: `한타 생존율 ${avgTfSurvival}% · 유효 딜 ${avgEffDmg}% → 60% / 48%+`,
+      currentVsGoal: `한타 생존율 ${avgTfSurvival}% · 유효 딜 ${avgEffDmg}% → 58% / 50%+`,
       voiceScript:
         '우리 진입 각 맞추고 앞라인부터 같이 녹이자! 이겼으면 집 가지 말고 바로 미드 포탑·바론!',
       whyNow: `한타에서 살아서 나와야 포탑과 바론으로 게임을 닫을 수 있습니다 (놓친 마무리 기회 평균 ${avgMissedOpp}회).`,

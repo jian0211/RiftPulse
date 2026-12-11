@@ -330,7 +330,15 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
     }));
   }, [report.personalTeamContribution]);
 
-  const activeActions = isIndividual
+  const showPersonalDualAxis =
+    (isIndividual || (mode === 'match' && matchFocusScope !== 'TEAM')) &&
+    Boolean(
+      report.individualThreeLayer &&
+        report.personalTeamContribution &&
+        report.dualAxisVerdict
+    );
+
+  const activeActions = showPersonalDualAxis
     ? report.personalDualTopActions
     : report.topActions;
 
@@ -657,7 +665,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
       {/* ================================================================ */}
       {/* 1단계 (결론 먼저): 종합 점수 · 등급 · 2축 상태 판정 (Dark Anchor) */}
       {/* ================================================================ */}
-      {isIndividual && threeLayer && contrib && dualVerdict ? (
+      {showPersonalDualAxis && threeLayer && contrib && dualVerdict ? (
         <div className="rp-anchor p-5 space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center pb-4 border-b border-[#2A4534]">
             {/* Two Side-by-Side 100pt Score Cards (Never Merged!) */}
@@ -820,7 +828,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
       {/* ================================================================ */}
       {/* 2단계 (근거 지표 · 차트): 개인 2축 vs 팀 교차 차트                 */}
       {/* ================================================================ */}
-      {isIndividual && threeLayer && contrib ? (
+      {showPersonalDualAxis && threeLayer && contrib ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1003,16 +1011,24 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E1E5DC]">
-                  {[...threeLayer.commonMetrics, ...threeLayer.roleMetrics].map(
-                    (row) => {
-                      const st = statusMeta(row.status);
-                      return (
-                        <tr key={row.id} className="hover:bg-[#FAFBF9]">
-                          <td className="py-2.5 px-4">
-                            <div className="font-bold text-[#121A14]">
-                              [개인 {row.layer === 'common' ? '공통' : '역할'}]{' '}
-                              {row.label}
-                            </div>
+                  {[
+                    ...threeLayer.commonMetrics,
+                    ...threeLayer.roleMetrics,
+                    ...threeLayer.archetypeMetrics,
+                  ].map((row) => {
+                    const st = statusMeta(row.status);
+                    const layerLabel =
+                      row.layer === 'common'
+                        ? '공통'
+                        : row.layer === 'role'
+                          ? '역할'
+                          : '성향';
+                    return (
+                      <tr key={row.id} className="hover:bg-[#FAFBF9]">
+                        <td className="py-2.5 px-4">
+                          <div className="font-bold text-[#121A14]">
+                            [개인 {layerLabel}] {row.label}
+                          </div>
                             <div className="text-[11px] text-[#5A665C]">
                               {row.note}
                             </div>
@@ -1160,18 +1176,18 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
                   <h4 className="text-sm font-extrabold text-[#121A14]">
-                    개인 KPI × 팀 KPI 교차 진단 맵 (4사분면)
+                    개인 토탈 KPI × 본인 팀 기여 KPI 교차 맵 (70점 4사분면)
                   </h4>
                   <p className="text-[11px] text-[#5A665C]">
-                    가로축 팀 운영(%) · 세로축 개인 수행(%) · 점을 클릭하면 해당 멤버를 확인합니다
+                    가로축 본인 팀 기여(100점) · 세로축 개인 토탈 3계층(100점) · 점선 70점 기준선 · 점 클릭 시 멤버 상세
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[#5A665C]">
-                  <span className="text-[#0369A1] font-semibold">↖ 턴 배분 지연</span>
+                  <span className="text-[#0369A1] font-semibold">↖ 체급 우수·연계 부족</span>
                   <span>·</span>
                   <span className="text-[#3F6212] font-semibold">↗ 이상적 싱크</span>
                   <span>·</span>
-                  <span className="text-[#A16207] font-semibold">↘ 체급 저하</span>
+                  <span className="text-[#A16207] font-semibold">↘ 헌신형·체급 저하</span>
                 </div>
               </div>
 
@@ -1179,34 +1195,34 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                 <ResponsiveContainer width="100%" height="100%">
                   <ScatterChart margin={{ top: 14, right: 28, bottom: 16, left: 4 }}>
                     <ReferenceArea
-                      x1={68}
+                      x1={70}
                       x2={100}
-                      y1={68}
+                      y1={70}
                       y2={100}
                       fill="#ECFCCB"
                       fillOpacity={0.55}
                     />
                     <ReferenceArea
                       x1={0}
-                      x2={68}
-                      y1={68}
+                      x2={70}
+                      y1={70}
                       y2={100}
                       fill="#E0F2FE"
                       fillOpacity={0.45}
                     />
                     <ReferenceArea
-                      x1={68}
+                      x1={70}
                       x2={100}
                       y1={0}
-                      y2={68}
+                      y2={70}
                       fill="#FEF9C3"
                       fillOpacity={0.5}
                     />
                     <ReferenceArea
                       x1={0}
-                      x2={68}
+                      x2={70}
                       y1={0}
-                      y2={68}
+                      y2={70}
                       fill="#FFE4E6"
                       fillOpacity={0.42}
                     />
@@ -1214,13 +1230,13 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                     <XAxis
                       type="number"
                       dataKey="x"
-                      name="팀 KPI"
+                      name="본인 팀 기여 KPI"
                       domain={[0, 100]}
-                      ticks={[0, 34, 68, 100]}
-                      tickFormatter={(v) => `${v}%`}
+                      ticks={[0, 35, 70, 100]}
+                      tickFormatter={(v) => `${v}점`}
                       tick={{ fill: '#5A665C', fontSize: 10, fontFamily: 'monospace' }}
                       label={{
-                        value: '팀 KPI 달성도 (%) →',
+                        value: '본인 팀 기여 KPI (100점) →',
                         position: 'insideBottom',
                         offset: -10,
                         style: { fill: '#5A665C', fontSize: 10, fontWeight: 700 },
@@ -1229,22 +1245,22 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                     <YAxis
                       type="number"
                       dataKey="y"
-                      name="개인 KPI"
+                      name="개인 토탈 KPI"
                       domain={[0, 100]}
-                      ticks={[0, 34, 68, 100]}
-                      tickFormatter={(v) => `${v}%`}
+                      ticks={[0, 35, 70, 100]}
+                      tickFormatter={(v) => `${v}점`}
                       tick={{ fill: '#5A665C', fontSize: 10, fontFamily: 'monospace' }}
                       width={42}
                     />
                     <ZAxis range={[110, 110]} />
                     <ReferenceLine
-                      x={68}
+                      x={70}
                       stroke="#132118"
                       strokeDasharray="4 4"
                       strokeWidth={1.2}
                     />
                     <ReferenceLine
-                      y={68}
+                      y={70}
                       stroke="#132118"
                       strokeDasharray="4 4"
                       strokeWidth={1.2}
@@ -1261,9 +1277,9 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                               {d.primaryRole ? `(${ROLE_LABELS[d.primaryRole]})` : ''}
                             </div>
                             <div className="font-mono tabular-nums">
-                              개인 KPI {d.indScorePct}% · 팀 KPI {d.teamScorePct}% (괴리{' '}
+                              개인 토탈 {d.indScorePct}점 · 팀 기여 {d.teamScorePct}점 (격차{' '}
                               {d.gap > 0 ? '+' : ''}
-                              {d.gap}%p)
+                              {d.gap}점)
                             </div>
                             <div className="text-[11px] text-[#D9F99D]">
                               판정: {d.patternLabel} · 최우선 누수: {d.keyLeakage}
@@ -1361,8 +1377,10 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                 teamBarData
               )}
               {renderHorizontalBarSection(
-                `개인 KPI 5종 (${report.targetLabel})`,
-                `${threeLayer ? threeLayer.totalScore : report.individualSummary.scorePct}점`,
+                `개인 토탈 KPI 3계층 (${report.targetLabel})`,
+                threeLayer
+                  ? `${threeLayer.totalScore}점 (${threeLayer.grade})`
+                  : `${report.individualSummary.scorePct}점`,
                 `충족 ${report.individualSummary.pass} · 주의 ${report.individualSummary.warn} · 미달 ${report.individualSummary.fail}`,
                 indBarData
               )}

@@ -5,6 +5,13 @@ import {
   formatMemberMasteryForPrompt,
 } from '../../../src/lib/roleBenchmarks.ts';
 import {
+  classifyDualAxis70,
+  computeKpiCrossDiagnosis,
+  computeTeamKpiWinEvidence,
+  evaluateMemberContributionForMatches,
+  evaluateMemberThreeLayerForMatches,
+} from '../../../src/lib/kpiCrossDiagnosis.ts';
+import {
   computeMemberQuadrantDistribution,
   computeTeamFourPillarSummary,
   evaluateMatchFourPillars,
@@ -43,6 +50,44 @@ export function buildTeamCoachingDossier(
     earlierSlice.length >= 3 ? computeTeamFourPillarSummary(earlierSlice) : null;
 
   const teamPillarEvidenceBlock = formatTeamPillarEvidenceForPrompt(sorted);
+  const teamKpiReport = computeKpiCrossDiagnosis(sorted, roster, {
+    targetScope: 'TEAM',
+    horizon: 'all',
+  });
+  const teamKpiWinEvidence = computeTeamKpiWinEvidence(sorted);
+  const winEvidenceMap = new Map(teamKpiWinEvidence.map((e) => [e.kpiId, e]));
+
+  const teamKpiLines = teamKpiReport.teamKpis
+    .map((r) => {
+      const ev = winEvidenceMap.get(r.id);
+      const pts = Math.round(teamKpiReport.teamScore100.itemPoints[r.id] ?? 0);
+      const evStr =
+        ev && ev.metWinRate !== null && ev.missWinRate !== null
+          ? ` | DB승률: 충족 ${ev.metWinRate}%(${ev.metSample}판) vs 미달 ${ev.missWinRate}%(${ev.missSample}판)`
+          : '';
+      return `- ${r.shortLabel}: ${r.actualDisplay} (${pts}/20점 · ${r.statusLabel})${evStr}`;
+    })
+    .join('\n');
+
+  const dualAxisPatternNames: Record<string, string> = {
+    ideal_sync: '이상적 싱크 (≥70 × ≥70)',
+    solo_play: '체급 우수 · 팀 연계 부족 (≥70 × <70)',
+    over_sacrifice: '헌신형 · 개인 체급 저하 (<70 × ≥70)',
+    both_low: '체급·팀 기여 동시 보강 (<70 × <70)',
+  };
+
+  const memberDualAxisLines = roster
+    .map((r) => {
+      const tl = evaluateMemberThreeLayerForMatches(sorted, r.memberKey);
+      const contrib = evaluateMemberContributionForMatches(sorted, r.memberKey);
+      if (!tl || !contrib) return null;
+      const pattern = classifyDualAxis70(tl.totalScore, contrib.totalScore);
+      const capTag = tl.gradeCapped ? ' [Guardrail B상한]' : '';
+      const primaryRole = fullSummary.memberAggregates[r.memberKey]?.primaryRole;
+      return `- ${r.displayName} (${primaryRole ? ROLE_LABELS[primaryRole] : '-'}): 개인 토탈 ${tl.totalScore}점(${tl.grade}${capTag} · 공통${tl.commonScore}/40+역할${tl.roleScore}/30+성향${tl.archetypeScore}/30) × 본인 팀 기여 ${contrib.totalScore}점(${contrib.grade}) → 70점 4사분면: ${dualAxisPatternNames[pattern]}`;
+    })
+    .filter((line): line is string => Boolean(line))
+    .join('\n');
 
   // 5-man lineup combinations
   const lineupMap = new Map<string, { games: number; wins: number; gold15Sum: number }>();
@@ -88,7 +133,7 @@ export function buildTeamCoachingDossier(
       return [
         `- ${p.displayName} [key:${p.memberKey} | 주포지션:${p.primaryRole ? ROLE_LABELS[p.primaryRole] : '-'} (${p.roleSummary})]:`,
         `  전적 ${p.games}판 ${p.wins}승(${p.winRate}%) | KDA ${p.avgKda} (${p.avgKills}/${p.avgDeaths}/${p.avgAssists}) | KP ${p.avgKp}%`,
-        `  라인전(10/15분): G10 ${formatSigned(p.avgGoldDiff10)} / G15 ${formatSigned(p.avgGoldDiff15)} / CS15 ${formatSigned(p.avgCsDiff15, 1)} / XP15 ${formatSigned(p.avgXpDiff15)} / 방패 ${p.avgTurretPlates} / 솔로킬 ${p.avgSoloKills}`,
+        `  라인전(10/15분): G10 ${formatSigned(p.avgGoldDiff10)} / G15 ${formatSigned(p.avgGoldDiff15)} / CS15 ${formatSigned(p.avgCsDiff15, 1)} / XP15 ${formatSigned(p.avgXpDiff15)} / 포탑딜 ${(p.avgTurretDamage / 1000).toFixed(1)}k / 솔로킬 ${p.avgSoloKills}`,
         `  성장·전투: CSPM ${p.avgCspm} / GPM ${p.avgGpm} / 유효딜 ${p.avgEffectiveDamageRatio}% / 딜효율 ${p.avgDamagePerGold}x / 가치데스 ${p.valueDeathRate}% (손해데스 ${p.avgCostlyDeaths})`,
         `  오브젝트·제어: 오브젝트딜 ${p.avgObjectiveDamage.toLocaleString()} / 포탑딜 ${p.avgTurretDamage.toLocaleString()} / CC ${p.avgCcSeconds}초 / 피해경감 ${p.avgDamageMitigated.toLocaleString()} / 한타생존 ${p.avgTeamfightSurvivalRate}%`,
         `  시야·리스크: VSPM ${p.avgVspm} / 와드제거 ${p.avgWardsCleared} / 고립사 ${p.avgIsolatedDeaths}회(${p.isolatedDeathRate}%) / 오브젝트전데스 ${p.avgPreObjectiveDeaths}회`,
@@ -230,6 +275,12 @@ export function buildTeamCoachingDossier(
     earlierSummary && earlierFourPillars
       ? `[시기별 추세] 최근 ${recentSlice.length}판 승률 ${recentSummary.winRate}% (기둥3+ ${recentFourPillars.threePlusRate}%, 15분골드 ${formatSigned(recentSummary.avgGoldDiff15)}G, 합류차 ${fmtNumAdv(recentFourPillars.avgObjNumAdv)}, 직전데스 ${recentFourPillars.avgPreObjDeaths}회, 한타생존 ${recentFourPillars.avgTfSurvival}%) vs 이전 ${earlierSlice.length}판 승률 ${earlierSummary.winRate}% (기둥3+ ${earlierFourPillars.threePlusRate}%, 15분골드 ${formatSigned(earlierSummary.avgGoldDiff15)}G, 합류차 ${fmtNumAdv(earlierFourPillars.avgObjNumAdv)}, 직전데스 ${earlierFourPillars.avgPreObjDeaths}회, 한타생존 ${earlierFourPillars.avgTfSurvival}%)`
       : `[시기별 추세] 현재 총 ${sorted.length}경기 누적 중`,
+    '',
+    `[단일 평가 기준서 · 2축 KPI 실측 성적표 (팀 운영 100점 × 개인 토탈 3계층 100점 · 70점 4사분면 · S~D 5단계)]`,
+    `- 팀 운영 KPI 5종: ${teamKpiReport.teamScore100.totalScore}점 (${teamKpiReport.teamScore100.grade} · ${teamKpiReport.teamScore100.statusLabel}) | 팀 평균 개인 토탈: ${teamKpiReport.individualThreeLayer?.totalScore ?? '-'}점 (${teamKpiReport.individualThreeLayer?.grade ?? '-'}) | 교차 판정: ${teamKpiReport.crossDiagnosis.patternTitle}`,
+    teamKpiLines,
+    `[고정 6인 2축 KPI 실측 (개인 토탈 3계층 40+30+30 × 본인 팀 기여 5×20 · 70점 4사분면)]`,
+    memberDualAxisLines || '- 데이터 없음',
     '',
     teamPillarEvidenceBlock,
     '',

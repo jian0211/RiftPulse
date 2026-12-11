@@ -25,6 +25,10 @@ import { analyzeTeamCompIdentity } from '../lib/championArchetypes';
 import { formatKstDateTime } from '../lib/dateFormat';
 import { evaluatePlayerRoleScorecard } from '../lib/roleBenchmarks';
 import {
+  computeKpiCrossDiagnosis,
+  evaluateMemberThreeLayerForMatches,
+} from '../lib/kpiCrossDiagnosis';
+import {
   evaluateDiagnosticQuadrant,
   evaluateMatchFourPillars,
   PillarStatus,
@@ -155,20 +159,39 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     [match, roster]
   );
 
+  const matchKpiReport = useMemo(
+    () =>
+      match
+        ? computeKpiCrossDiagnosis([match], roster, {
+            targetScope: 'TEAM',
+            horizon: 'single',
+            selectedMatchId: match.matchId,
+          })
+        : null,
+    [match, roster]
+  );
+
   const roleScorecards = useMemo(() => {
     if (!match) return [];
     const enemyByRole = new Map((match.enemies || []).map((e) => [e.role, e]));
     return ROLES.map((role) => {
       const player = match.players.find((p) => p.role === role);
       if (!player) return null;
+      const scorecard = evaluatePlayerRoleScorecard(
+        player,
+        enemyByRole.get(role),
+        match.gameDurationSec
+      );
+      const threeLayer = evaluateMemberThreeLayerForMatches(
+        [match],
+        player.memberKey || null,
+        player.role
+      );
       return {
         player,
         enemy: enemyByRole.get(role) || null,
-        scorecard: evaluatePlayerRoleScorecard(
-          player,
-          enemyByRole.get(role),
-          match.gameDurationSec
-        ),
+        scorecard,
+        threeLayer,
       };
     }).filter((item): item is NonNullable<typeof item> => item !== null);
   }, [match]);
@@ -296,7 +319,12 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
               >
                 {match.win ? 'VICTORY · 승리' : 'DEFEAT · 패배'}
               </span>
-              <span className="px-3 py-0.5 text-xs font-mono font-bold rounded-full bg-[#132118] text-[#84CC16]">
+              {matchKpiReport && (
+                <span className="px-3 py-0.5 text-xs font-mono font-bold rounded-full bg-[#132118] text-[#84CC16]">
+                  팀 운영 KPI {matchKpiReport.teamScore100.totalScore}점 ({matchKpiReport.teamScore100.grade})
+                </span>
+              )}
+              <span className="px-3 py-0.5 text-xs font-mono font-bold rounded-full bg-[#F7F8F5] border border-[#E1E5DC] text-[#121A14]">
                 4대 기둥 {fourPillars.passCount}/4 충족
               </span>
               {compIdentity && (
@@ -449,7 +477,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     </h3>
                   </div>
                   <p className="text-xs text-[#5A665C] mt-0.5">
-                    포지션 카드를 클릭하면 해당 라인의 맞라이너 비교만 집중해서 볼 수 있습니다. (기본 60점 + 특화 40점)
+                    포지션 카드를 클릭하면 해당 라인의 맞라이너 비교만 집중해서 볼 수 있습니다. (개인 토탈 3계층: 공통 40 + 역할 30 + 성향 30 · S~D 5단계)
                   </p>
                 </div>
                 {selectedRoleFilter !== 'ALL' && (
@@ -464,7 +492,9 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                {roleScorecards.map(({ player, enemy, scorecard }) => {
+                {roleScorecards.map(({ player, enemy, scorecard, threeLayer }) => {
+                  const displayScore = threeLayer?.totalScore ?? scorecard.totalScore;
+                  const displayGrade = threeLayer?.grade ?? scorecard.grade;
                   const isSelected = selectedRoleFilter === player.role;
                   const lead = scorecard.enemyWinCount - scorecard.enemyLoseCount;
                   const leadBadge = !scorecard.hasEnemyComparison
@@ -512,7 +542,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                             isSelected ? 'text-[#F7FAF7]' : 'text-[#121A14]'
                           }`}
                         >
-                          {scorecard.grade} ({scorecard.totalScore})
+                          {displayGrade} ({displayScore})
                         </span>
                       </div>
 
@@ -590,14 +620,21 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
               .filter((item) =>
                 selectedRoleFilter === 'ALL' ? true : item.player.role === selectedRoleFilter
               )
-              .map(({ player, enemy, scorecard }) => {
-                const q = fourPillars ? evaluateDiagnosticQuadrant(fourPillars, scorecard) : null;
+              .map(({ player, enemy, scorecard, threeLayer }) => {
+                const q = fourPillars
+                  ? evaluateDiagnosticQuadrant(fourPillars, {
+                      ...scorecard,
+                      totalScore: threeLayer?.totalScore ?? scorecard.totalScore,
+                      grade: threeLayer?.grade ?? scorecard.grade,
+                    })
+                  : null;
                 return (
                   <RoleMatchupCard
                     key={player.role}
                     player={player}
                     enemy={enemy}
                     scorecard={scorecard}
+                    threeLayer={threeLayer}
                     quadrant={q}
                     gameDurationSec={match.gameDurationSec}
                     ddragonVersion={ddragonVersion}
@@ -632,7 +669,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                     <th className="py-2.5 px-3 font-semibold text-right">손해 데스</th>
                     <th className="py-2.5 px-3 font-semibold text-right">스킬샷(적/회)</th>
                     <th className="py-2.5 px-3 font-semibold text-right">맞라이너 시야</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">포탑 채굴</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">포탑 피해</th>
                     <th className="py-2.5 px-4 font-semibold text-right">오브젝트 딜</th>
                   </tr>
                 </thead>
@@ -718,9 +755,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
                             : '-'}
                         </td>
                         <td className="py-3 px-3 text-right text-[#5A665C]">
-                          {typeof p.turretPlatesTaken === 'number'
-                            ? `${p.turretPlatesTaken}칸`
-                            : '-'}
+                          {((p.damageDealtToTurrets || 0) / 1000).toFixed(1)}k
                         </td>
                         <td className="py-3 px-4 text-right text-[#5A665C]">
                           {((p.damageDealtToObjectives || 0) / 1000).toFixed(1)}k

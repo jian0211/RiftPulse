@@ -530,27 +530,19 @@ export function buildStoryBeatFactSheet(
       ow.playerDetails?.allyFarNotes && ow.playerDetails.allyFarNotes.length > 0
         ? ` 원거리 이탈: ${ow.playerDetails.allyFarNotes.join(', ')}.`
         : '';
-    const unspentPart =
-      unspentList.length > 0
-        ? ` 미귀환 보유 골드: ${unspentList.slice(0, 2).join(', ')}.`
-        : ow.playerDetails?.unspentGoldHolders?.length
-          ? ` 미귀환 보유: ${ow.playerDetails.unspentGoldHolders.slice(0, 2).join(', ')}.`
-          : '';
     objectiveCallFact = `합류 인원 아군 ${allyCnt} vs 상대 ${enemyCnt}, 팀 골드차 ${
       goldAtMoment >= 0 ? '+' : ''
     }${Math.round(goldAtMoment).toLocaleString()}G (2분 변화 ${
       goldSwing2m >= 0 ? '+' : ''
-    }${Math.round(goldSwing2m).toLocaleString()}G).${wavePart}${farPart}${unspentPart}`;
+    }${Math.round(goldSwing2m).toLocaleString()}G).${wavePart}${farPart}`;
   } else if (beat.death) {
     const d = beat.death;
-    objectiveCallFact = `${d.tradeSummary || '교전 교환 기록 없음'}${
-      (d.unspentGoldAtDeath ?? 0) >= 1000
-        ? ` · 사망 시 미사용 골드 ${d.unspentGoldAtDeath?.toLocaleString()}G 보유`
-        : ''
-    } · 당시 팀 골드차 ${goldAtMoment >= 0 ? '+' : ''}${Math.round(goldAtMoment).toLocaleString()}G.`;
+    objectiveCallFact = `${d.tradeSummary || '교전 교환 기록 없음'} · 당시 팀 골드차 ${
+      goldAtMoment >= 0 ? '+' : ''
+    }${Math.round(goldAtMoment).toLocaleString()}G.`;
   }
 
-  // 3. Vision Timing Fact
+  // 3. Vision Control & Support/Jungle Presence Fact (excluding raw 60s ward count noise)
   const supJugNearStr = [
     supSnap ? `서폿(${supSnap.displayName}) ${(supDist! / 1000).toFixed(1)}k` : null,
     jugSnap ? `정글(${jugSnap.displayName}) ${(jugDist! / 1000).toFixed(1)}k` : null,
@@ -558,20 +550,20 @@ export function buildStoryBeatFactSheet(
     .filter(Boolean)
     .join(' · ');
 
-  const visionTimingFact = `직전 60초 반경 내 아군 와드 ${allyPreWards.length}설치(제어 ${allyCtrlWards.length})·${allyPreClears.length}제거 vs 상대 ${enemyPreWards.length}설치.${
-    supJugNearStr ? ` 당시 거리: ${supJugNearStr}.` : ''
-  }${
+  const visionTimingFact = `${
+    allyPreClears.length > 0
+      ? `교전 직전 적 와드 ${allyPreClears.length}개 제거`
+      : '교전 직전 적 와드 제거 없음'
+  }${supJugNearStr ? ` · 서폿/정글 거리 ${supJugNearStr}` : ''}.${
     beat.objective?.playerDetails?.wardContributors?.length
-      ? ` 기여: ${beat.objective.playerDetails.wardContributors.slice(0, 3).join(', ')}.`
+      ? ` 시야 분담: ${beat.objective.playerDetails.wardContributors.slice(0, 3).join(', ')}.`
       : ''
   }`;
 
-  // 4. Combat Power Fact
+  // 4. Combat Power Fact (strictly excluding unspent gold / Gold Hoard noise)
   const combatPowerFact =
     allyLvl !== null && enemyLvl !== null
-      ? `평균 레벨 아군 Lv.${allyLvl} vs 상대 Lv.${enemyLvl} · 완성 코어템 합계 ${allyCores}개 vs ${enemyCores}개${
-          unspentList.length > 0 ? ` · 미사용 골드 ${unspentList.slice(0, 2).join(', ')}` : ''
-        }`
+      ? `평균 레벨 아군 Lv.${allyLvl} vs 상대 Lv.${enemyLvl} · 완성 코어템 합계 ${allyCores}개 vs ${enemyCores}개`
       : `완성 코어템 아군 ${allyCores}개 vs 상대 ${enemyCores}개 (실제 좌표 동기화 시 10명 레벨/코어템 정밀 표시)`;
 
   return {
@@ -600,9 +592,8 @@ export function formatBeatForAiPrompt(
     .map((s) => {
       const d = (distOf(s) / 1000).toFixed(1);
       const lvl = s.level != null ? `Lv.${s.level}` : 'Lv.?';
-      const gold = s.currentGold != null ? `미사용 ${s.currentGold}G` : '';
       const cores = s.completedItemIds?.length ? `코어 ${s.completedItemIds.length}개` : '코어 0';
-      return `${ROLE_LABELS[s.role]} ${s.displayName}(${s.championName}): 거리 ${d}k, ${lvl}, ${cores}${gold ? `, ${gold}` : ''}`;
+      return `${ROLE_LABELS[s.role]} ${s.displayName}(${s.championName}): 거리 ${d}k, ${lvl}, ${cores}`;
     })
     .join(' | ');
 

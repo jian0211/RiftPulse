@@ -91,6 +91,9 @@ function gradeBadgeLightClass(grade: string): string {
     return 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]';
   }
   if (grade.startsWith('B')) {
+    return 'bg-[#E0F2FE] text-[#0369A1] border-[#BAE6FD]';
+  }
+  if (grade.startsWith('C')) {
     return 'bg-[#FEF9C3] text-[#854D0E] border-[#FDE047]';
   }
   return 'bg-[#FFE4E6] text-[#BE123C] border-[#FDA4AF]';
@@ -104,6 +107,9 @@ function gradeBadgeAnchorClass(grade: string): string {
     return 'bg-[#ECFCCB] text-[#3F6212] border-[#84CC16]';
   }
   if (grade.startsWith('B')) {
+    return 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC]';
+  }
+  if (grade.startsWith('C')) {
     return 'bg-[#FEF9C3] text-[#854D0E] border-[#FDE047]';
   }
   return 'bg-[#FFE4E6] text-[#BE123C] border-[#FDA4AF]';
@@ -353,7 +359,10 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
     );
   }
 
-  const displayedGrade = aiPrescription?.grade || deepDive?.overallGrade || '-';
+  const displayedGrade =
+    memberKpiPreview?.individualThreeLayer?.grade ||
+    deepDive?.overallGrade ||
+    (aiPrescription?.grade ? aiPrescription.grade.replace('+', '') : '-');
   const displayedChampions = deepDive
     ? showAllChamps
       ? deepDive.championPool
@@ -448,7 +457,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                 )}
                 {player.games > 0 && (
                   <span
-                    title={`누적 역할 수행 평균 ${deepDive?.avgRoleScore ?? '-'}점`}
+                    title={`개인 토탈 KPI (3계층) ${deepDive?.avgRoleScore ?? '-'}점 · S~D 5단계`}
                     className={`absolute -bottom-2 -right-2 px-2 py-0.5 text-[11px] font-mono font-extrabold rounded-full border shadow-md ${gradeBadgeAnchorClass(displayedGrade)}`}
                   >
                     {displayedGrade}
@@ -651,7 +660,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
             </div>
             <div className="p-4 sm:px-6">
               <p className="text-[11px] font-semibold text-[#5A665C]">
-                역할 수행 점수 · 킬 직결 유효 딜
+                개인 토탈 KPI (3계층) · 유효 딜
               </p>
               <p className="font-mono text-lg font-extrabold tabular-nums mt-1 text-[#121A14]">
                 {deepDive.avgRoleScore}점{' '}

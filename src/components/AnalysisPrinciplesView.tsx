@@ -28,6 +28,7 @@ import {
 } from '../lib/championArchetypes';
 import { EXCLUDED_NOISE_METRICS } from '../lib/winPillars';
 import {
+  classifyDualAxis70,
   COMPETENCY_BLUEPRINTS,
   computeTeamKpiWinEvidence,
   DUAL_AXIS_PATTERNS_SPEC,
@@ -117,28 +118,15 @@ export const AnalysisPrinciplesView: React.FC<AnalysisPrinciplesViewProps> = ({
     if (first) setSelectedArchetypeId(first.id);
   };
 
-  // Dual-axis simulator verdict
+  // Dual-axis simulator verdict (strict 70-pt 4-quadrant constitution)
   const simVerdict = useMemo(() => {
     const indBand = scoreToBand(simIndScore);
     const contribBand = scoreToBand(simContribScore);
     const gap = simIndScore - simContribScore;
-
-    let patternId: DualAxisPatternId;
-    if (simIndScore >= 70 && simContribScore >= 70 && Math.abs(gap) < 15) {
-      patternId = 'ideal_sync';
-    } else if (
-      (simIndScore >= 70 && simContribScore < 70) ||
-      (simIndScore >= 65 && gap >= 12)
-    ) {
-      patternId = 'solo_play';
-    } else if (
-      (simIndScore < 70 && simContribScore >= 70) ||
-      (simContribScore >= 65 && gap <= -12)
-    ) {
-      patternId = 'over_sacrifice';
-    } else {
-      patternId = 'both_low';
-    }
+    const patternId: DualAxisPatternId = classifyDualAxis70(
+      simIndScore,
+      simContribScore
+    );
 
     const pattern =
       DUAL_AXIS_PATTERNS_SPEC.find((p) => p.id === patternId) ||
@@ -683,7 +671,7 @@ export const AnalysisPrinciplesView: React.FC<AnalysisPrinciplesViewProps> = ({
             <div className="p-3.5 rounded-2xl bg-[#ECFCCB]/45 border border-[#BEF264] text-xs text-[#2B372E] leading-relaxed">
               <strong className="text-[#3F6212]">왜 중복이 생기지 않나요?</strong>{' '}
               01장(개인 토탈)은 <strong>내 체급·라인전·챔프 본분</strong>만 재고, 위 5종은{' '}
-              <strong>오브젝트 직전 생존·교전 합류·제어와드 분담·포탑/오브젝트 전환·한타 생존</strong>만 재므로 지표가 단 1개도 겹치지 않습니다.
+              <strong>오브젝트 직전 생존·교전 합류·팀 시야 제거·분담·포탑/오브젝트 전환·한타 생존</strong>만 재므로 지표가 단 1개도 겹치지 않습니다.
             </div>
           </div>
         </div>

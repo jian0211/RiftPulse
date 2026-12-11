@@ -1151,7 +1151,7 @@ export interface PlayerRoleScorecard {
   totalScore: number; // 0..100
   coreScore?: number; // 0..60
   archetypeScore?: number; // 0..40
-  grade: string; // S, A+, A, B+, B, C+, C, D
+  grade: string; // S, A, B, C, D (5-tier canonical scale)
   gradeCapped?: boolean;
   gradeCapReason?: string | null;
   passCount: number;

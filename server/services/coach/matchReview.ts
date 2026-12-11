@@ -7,6 +7,12 @@ import {
   formatRoleScorecardForPrompt,
 } from '../../../src/lib/roleBenchmarks.ts';
 import {
+  classifyDualAxis70,
+  computeKpiCrossDiagnosis,
+  evaluateMemberContributionForMatches,
+  evaluateMemberThreeLayerForMatches,
+} from '../../../src/lib/kpiCrossDiagnosis.ts';
+import {
   ANALYSIS_PRINCIPLES_AGENT_RULES,
   evaluateDiagnosticQuadrant,
   evaluateMatchFourPillars,
@@ -53,7 +59,7 @@ export async function generateMatchCompEarlyAnalysis(params: {
     const allyArch = ally ? resolveChampionArchetype(ally.championName, role).label : '';
     const enemyArch = enemy ? resolveChampionArchetype(enemy.championName, role).label : '';
     const allyDesc = ally
-      ? `${ally.displayName} [${ally.championName} · ${allyArch}] (${ally.kills}/${ally.deaths}/${ally.assists}, 10분 골드 ${formatSigned(ally.goldDiff10)}G / CS ${formatSigned(ally.csDiff10)}, 15분 골드 ${formatSigned(ally.goldDiff15)}G / CS ${formatSigned(ally.csDiff15)}, 방패 ${ally.turretPlates}개, 솔킬 ${ally.soloKills ?? 0}, 고립사 ${ally.isolatedDeaths}, 오브젝트전 데스 ${ally.preObjectiveDeaths})`
+      ? `${ally.displayName} [${ally.championName} · ${allyArch}] (${ally.kills}/${ally.deaths}/${ally.assists}, 10분 골드 ${formatSigned(ally.goldDiff10)}G / CS ${formatSigned(ally.csDiff10)}, 15분 골드 ${formatSigned(ally.goldDiff15)}G / CS ${formatSigned(ally.csDiff15)}, 포탑딜 ${((ally.damageDealtToTurrets ?? 0) / 1000).toFixed(1)}k, 솔킬 ${ally.soloKills ?? 0}, 고립사 ${ally.isolatedDeaths}, 오브젝트전 데스 ${ally.preObjectiveDeaths})`
       : '정보 없음';
     const enemyDesc = enemy
       ? `[${enemy.championName} · ${enemyArch}] (${enemy.kills}/${enemy.deaths}/${enemy.assists})`
@@ -603,7 +609,7 @@ export async function generateMatchDeepReview(params: {
       return [
         `- [${p.role}] ${p.displayName} (${p.championName} vs 상대 ${opp ? `${opp.championName} ${opp.kills}/${opp.deaths}/${opp.assists}` : '미상'}):`,
         `  KDA ${p.kills}/${p.deaths}/${p.assists} | KP ${p.killParticipation}% | 한타생존 ${p.teamfightSurvivalRate ?? '-'}% | 유효딜 ${p.effectiveDamageRatio ?? '-'}% | 딜효율 ${p.damagePerGoldRatio}x | 포탑딜 ${(p.damageDealtToTurrets ?? 0).toLocaleString()} | 오브젝트딜 ${(p.damageDealtToObjectives ?? 0).toLocaleString()} | CC ${p.timeCCingOthers ?? 0}초`,
-        `  라인전: 10분 ${formatSigned(p.goldDiff10)}G(CS ${formatSigned(p.csDiff10)}) / 15분 ${formatSigned(p.goldDiff15)}G(CS ${formatSigned(p.csDiff15)}, XP ${formatSigned(p.xpDiff15)}) | 포탑방패 ${p.turretPlates}개 | 솔로킬 ${p.soloKills ?? 0} | CSPM ${p.cspm ?? '-'} | 1코어 ${firstCoreStr}`,
+        `  라인전: 10분 ${formatSigned(p.goldDiff10)}G(CS ${formatSigned(p.csDiff10)}) / 15분 ${formatSigned(p.goldDiff15)}G(CS ${formatSigned(p.csDiff15)}, XP ${formatSigned(p.xpDiff15)}) | 솔로킬 ${p.soloKills ?? 0} | CSPM ${p.cspm ?? '-'} | 1코어 ${firstCoreStr}`,
         `  시야·리스크: VSPM ${p.vspm} | 와드설치 ${p.wardsPlaced} / 제거 ${p.wardsKilled} | 고립사 ${p.isolatedDeaths}회 | 오브젝트전데스 ${p.preObjectiveDeaths}회`,
         `  데스 타임라인: ${deathLines}`,
       ].join('\n');
@@ -644,25 +650,63 @@ export async function generateMatchDeepReview(params: {
     .map((mo) => `- ${fmtClock(mo.timestampSec)} [${mo.typeLabel}] ${mo.situationEvidence}`)
     .join('\n');
 
+  const matchKpi = computeKpiCrossDiagnosis([match], [], {
+    targetScope: 'TEAM',
+    horizon: 'single',
+    selectedMatchId: match.matchId,
+  });
+  const teamKpiSummaryBlock = [
+    `[단판 팀 운영 KPI 5종 (100점 · S~D): ${matchKpi.teamScore100.totalScore}점 (${matchKpi.teamScore100.grade} · ${matchKpi.teamScore100.statusLabel}) | 교차 판정: ${matchKpi.crossDiagnosis.patternTitle}]`,
+    ...matchKpi.teamKpis.map(
+      (r) =>
+        `- ${r.shortLabel}: ${r.actualDisplay} (${Math.round(matchKpi.teamScore100.itemPoints[r.id] ?? 0)}/20점 · ${r.statusLabel})`
+    ),
+  ].join('\n');
+
+  const dualAxisPatternLabels: Record<string, string> = {
+    ideal_sync: '이상적 싱크(≥70×≥70)',
+    solo_play: '체급 우수·연계 부족(≥70×<70)',
+    over_sacrifice: '헌신형·체급 저하(<70×≥70)',
+    both_low: '동시 보강(<70×<70)',
+  };
+
   const roleScorecardBlocks = scorecards
     .map((sc) => {
-      const q = evaluateDiagnosticQuadrant(fourPillars, sc);
-      return `${formatRoleScorecardForPrompt(sc)}\n  → [2×2 진단: ${q.title} (${q.badge})] ${q.nextAction}`;
+      const player = match.players.find((pl) => pl.role === sc.role);
+      const tl = player
+        ? evaluateMemberThreeLayerForMatches([match], player.memberKey || null, player.role)
+        : null;
+      const contrib =
+        player && player.memberKey
+          ? evaluateMemberContributionForMatches([match], player.memberKey, player.role)
+          : null;
+      const dualTag =
+        tl && contrib
+          ? ` | 개인 토탈 3계층 ${tl.totalScore}점(${tl.grade}${tl.gradeCapped ? ' Guardrail B상한' : ''} · 공통${tl.commonScore}/40+역할${tl.roleScore}/30+성향${tl.archetypeScore}/30) × 본인 팀 기여 ${contrib.totalScore}점(${contrib.grade}) → 70점 4사분면: ${dualAxisPatternLabels[classifyDualAxis70(tl.totalScore, contrib.totalScore)]}`
+          : '';
+      const q = evaluateDiagnosticQuadrant(fourPillars, {
+        ...sc,
+        totalScore: tl?.totalScore ?? sc.totalScore,
+        grade: tl?.grade ?? sc.grade,
+      });
+      return `${formatRoleScorecardForPrompt(sc)}${dualTag}\n  → [진단: ${q.title} (${q.badge})] ${q.nextAction}`;
     })
     .join('\n');
 
   const prompt = [
-    `아래는 우리 팀의 단일 자유랭크 5:5 경기 정밀 타임라인 도시에, 팀 4대 승리 기둥 판정, 그리고 개인 2계층(기본 의무 60 + 아키타입 특화 40) 성적표입니다.`,
-    `LCK 1군 전담 코치로서 추상적인 1줄 일반론과 노이즈 지표를 완전히 배제하고, 4대 승리 기둥·2계층 역할 기준·2×2 진단 사분면과 실제 타임스탬프 팩트에 근거한 구체적 코칭을 작성해 주세요.`,
+    `아래는 우리 팀의 단일 자유랭크 5:5 경기 정밀 타임라인 도시에, 단일 평가 기준서(팀 운영 KPI 5종 100점 + 개인 토탈 3계층 40+30+30 + 본인 팀 기여 5종 100점 + 70점 4사분면) 성적표입니다.`,
+    `LCK 1군 전담 코치로서 추상적인 1줄 일반론과 노이즈 지표(60초 전 와드 단순 개수, 골드 미사용 시간/미사용 골드, 단순 제어와드 구매 수, 퍼블 단독 판정, 시즌 2026 왜곡 포탑 방패)를 완전히 배제하고, 단일 평가 기준서 수치와 실제 타임스탬프 팩트에 근거한 구체적 코칭을 작성해 주세요.`,
     ``,
     `[경기 개요]`,
     `- 날짜: ${formatKstDateTime(match.gameCreation)} | ${sideLabel} | 결과: ${match.win ? '승리' : '패배'} (${durMin}분) | 15분 골드 격차: ${formatSigned(match.goldDiff15)}G`,
     match.throwPoint ? `- 역전 분기점: ${match.throwPoint.summary}` : '',
     missBlocks ? `[놓친 턴/기회]\n${missBlocks}` : '',
     ``,
+    teamKpiSummaryBlock,
+    ``,
     formatFourPillarsForPrompt(fourPillars),
     ``,
-    `[개인 2계층 역할 성적표 & 2×2 진단 사분면 (기본 의무 60점 + 아키타입 특화 40점 · Guardrail B 상한)]`,
+    `[개인 토탈 3계층(40+30+30 · S~D) × 본인 팀 기여(5×20) & 70점 4사분면 성적표]`,
     roleScorecardBlocks,
     ``,
     `[아군 5인 상세 타임라인 기록]`,
@@ -672,11 +716,11 @@ export async function generateMatchDeepReview(params: {
     objectiveBlocks || '오브젝트 기록 없음',
     ``,
     `필수 작성 규칙:`,
-    `1. playerReviews는 아군 5명 전원(TOP, JUG, MID, ADC, SUP 순서)에 대해 작성하세요.`,
-    `2. 각 선수의 didWellPoints는 정확히 2~3개, mustFixPoints는 정확히 2~3개로 세분화하되, 반드시 [개인 2계층 역할 성적표]와 [2×2 진단]을 근거로 연결하세요. 특히 Guardrail(B 상한)이 발동한 선수는 아키타입 특화보다 기본 의무(60점) 미달 항목을 최우선 고칠 점으로 짚고, '고군분투·억울한 패배' 사분면 선수는 개인 탓 대신 팀 4대 기둥 연계를 강조하세요.`,
-    `3. 모든 항목은 반드시 timestamp(예: "16:37 전령 직전", "22:55 바론 강가", "초반 6~10분"), topic(예: "오브젝트 선합류", "웨이브 선푸시", "직전 데스 억제", "사이드 포탑 압박", "한타 생존·포지션", "서폿 VSPM·시야"), observation(2계층 기준·상대 비교 수치와 실제 타임라인 근거 1~2문장), actionRule(다음 판 즉시 실행할 구체적 지침 1문장)을 채우세요.`,
-    `4. "와드 부족", "고립사 주의", "CS 보강" 같은 뻔한 문장 및 노이즈 지표(60초 전 와드 단순 개수, 둥지 와드 0회 감점, 미귀환 골드/귀환 지연 감점, 단순 제어와드 구매 수, 퍼블 관여율)는 절대 금지합니다. 반드시 '내 수치 vs 2계층 목표/상대 수치'와 '몇 분 어떤 상황(합류 인원 열세·웨이브 밀림·오브젝트 직전 선데스·한타 선이탈)'을 함께 짚어 쓰세요.`,
-    `5. objectiveReviews는 위 오브젝트 기록 #0 ~ #${Math.max(0, match.objectiveWindows.length - 1)} 각각에 1:1 대응되게 작성하세요. 성공한 오브젝트는 어떤 사전 준비(웨이브 선푸시·합류 인원 우세·직전 픽·포탑 전환) 덕분에 성공했는지와 재현법을, 실패한 오브젝트는 누가 웨이브 선푸시·합류 인원 우세·직전 데스 방지에서 무엇을 먼저 했어야 했는지를 구체적으로 짚어주세요.`,
+    `1. playerReviews는 아군 5명 전원(TOP, JUG, MID, ADC, SUP 순서)에 대해 작성하세요. 등급은 반드시 S, A, B, C, D 5단계만 사용하세요.`,
+    `2. 각 선수의 didWellPoints는 정확히 2~3개, mustFixPoints는 정확히 2~3개로 세분화하되, 반드시 [개인 토탈 3계층 × 본인 팀 기여 · 70점 4사분면]을 근거로 연결하세요. Guardrail(B 상한)이 발동한 선수는 L1 공통+L2 역할 미달 항목을 최우선 고칠 점으로 짚으세요.`,
+    `3. 모든 항목은 반드시 timestamp(예: "16:37 전령 직전", "22:55 바론 강가", "초반 6~10분"), topic(예: "오브젝트 3인+ 선합류", "웨이브 선푸시", "직전 데스 억제", "킬-오브젝트 전환", "한타 생존·포지션", "팀 시야 분담"), observation(실측 수치·목표 기준과 타임라인 근거 1~2문장), actionRule(다음 판 즉시 실행할 구체적 지침 1문장)을 채우세요.`,
+    `4. "와드 부족", "고립사 주의", "CS 보강" 같은 뻔한 문장 및 노이즈/왜곡 지표(60초 전 와드 단순 개수, 골드 미사용 시간/미사용 골드, 단순 제어와드 구매 수, 퍼블 단독 판정, 포탑 방패 수)는 절대 금지합니다.`,
+    `5. objectiveReviews는 위 오브젝트 기록 #0 ~ #${Math.max(0, match.objectiveWindows.length - 1)} 각각에 1:1 대응되게 작성하세요. 성공한 오브젝트는 어떤 사전 준비(웨이브 선푸시·3인+ 선합류 인원 우세·직전 픽·포탑 전환) 덕분에 성공했는지와 재현법을, 실패한 오브젝트는 누가 웨이브 선푸시·3인+ 선합류·직전 데스 방지에서 무엇을 먼저 했어야 했는지를 구체적으로 짚어주세요.`,
   ]
     .filter(Boolean)
     .join('\n');
