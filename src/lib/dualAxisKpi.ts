@@ -145,14 +145,14 @@ export const ROLE_CORE_LAYER2_SPEC: Record<
     },
     {
       label: '사이드 압박 · 포탑 방패',
-      baseline: '방패 ≥ 1.0칸 또는 솔로킬 ≥ 0.5회',
+      baseline: '방패+솔로킬 지수 ≥ 1.2 (방패 1칸 + 솔킬 1.2점)',
       desc: '1:1 라인전 우세를 포탑 방패 채굴 또는 솔로킬 압박으로 환산',
     },
   ],
   JUG: [
     {
       label: '초반 정글링 · 성장 템포',
-      baseline: '10분 정글CS ≥ 55 또는 15분 XP차 ≥ 0',
+      baseline: '10분 정글CS ≥ 55 (또는 15분 XP차 ≥ 0)',
       desc: '초반 캠프 순환과 레벨 우위로 교전 타이밍 선점',
     },
     {
@@ -164,7 +164,7 @@ export const ROLE_CORE_LAYER2_SPEC: Record<
   MID: [
     {
       label: '골드 대비 화력 (DMG/Gold)',
-      baseline: '≥ 1.15',
+      baseline: '≥ 1.10',
       desc: '미드 핵심 딜러로서 획득 골드 대비 충분한 챔피언 딜량 산출',
     },
     {
@@ -181,7 +181,7 @@ export const ROLE_CORE_LAYER2_SPEC: Record<
     },
     {
       label: '안전 성장 · 1코어 템포',
-      baseline: '1코어 ≤ 13.5분 · 손해 데스 ≤ 1.5회',
+      baseline: '1코어 완성 ≤ 13.5분',
       desc: '초중반 안정적 성장으로 1코어 타이밍과 중반 화력 공백 차단',
     },
   ],
@@ -192,9 +192,9 @@ export const ROLE_CORE_LAYER2_SPEC: Record<
       desc: '시야 작업·교전 설계 중 불필요한 무리 데스를 최소화해 턴 유지',
     },
     {
-      label: '시야 경제 · 장신구 전환',
-      baseline: '10분 이내 렌즈 전환 또는 와드 설치 ≥ 18개',
-      desc: '빠른 장신구 전환과 꾸준한 와드 설치로 아군 동선 안전망 구축',
+      label: '시야 설치량 (와드 경제)',
+      baseline: '와드 설치 ≥ 18개/판',
+      desc: '꾸준한 와드 설치량으로 아군 동선 안전망과 오브젝트 시야 공급',
     },
   ],
 };
@@ -466,9 +466,9 @@ function collectAppearances(
   return out;
 }
 
-function buildLayer2RoleMetrics(
+function evaluateLayer2ForSingleRole(
   apps: AppearanceSample[],
-  primaryRole: Role | null
+  role: Role
 ): IndividualLayerMetricRow[] {
   if (apps.length === 0) return [];
   const winApps = apps.filter((a) => a.match.win);
@@ -485,7 +485,12 @@ function buildLayer2RoleMetrics(
     fmt: (v: number) => string,
     calcPct: (v: number) => number,
     calcStatus: (v: number) => KpiStatus,
-    note: string
+    note: string,
+    customDisplays?: {
+      actual?: string;
+      win?: string | null;
+      loss?: string | null;
+    }
   ): IndividualLayerMetricRow => {
     const cur = avg(values);
     const pct = clamp(Math.round(calcPct(cur)), 0, 130);
@@ -495,26 +500,38 @@ function buildLayer2RoleMetrics(
       layer: 'role',
       label,
       shortLabel,
-      actualDisplay: fmt(cur),
+      actualDisplay: customDisplays?.actual ?? fmt(cur),
       baselineDisplay,
       points: Math.round(baselinePctToPoints(pct, 15) * 10) / 10,
       maxPoints: 15,
       baselinePct: pct,
       status,
       statusLabel: statusToLabel(status),
-      winAvgDisplay: winVals.length > 0 ? fmt(avg(winVals)) : null,
-      lossAvgDisplay: lossVals.length > 0 ? fmt(avg(lossVals)) : null,
+      winAvgDisplay:
+        customDisplays && 'win' in customDisplays
+          ? customDisplays.win ?? null
+          : winVals.length > 0
+            ? fmt(avg(winVals))
+            : null,
+      lossAvgDisplay:
+        customDisplays && 'loss' in customDisplays
+          ? customDisplays.loss ?? null
+          : lossVals.length > 0
+            ? fmt(avg(lossVals))
+            : null,
       note,
     };
   };
-
-  const role: Role = primaryRole || 'MID';
 
   if (role === 'TOP') {
     const costly = (a: AppearanceSample) =>
       a.player.costlyDeaths ?? Math.max(0, a.player.totalDeaths - 2);
     const pressure = (a: AppearanceSample) =>
       (a.player.turretPlates || 0) + (a.player.soloKills || 0) * 1.2;
+    const fmtTopPressure = (slice: AppearanceSample[]) =>
+      `방패 ${avg(slice.map((a) => a.player.turretPlates || 0)).toFixed(1)} · 솔킬 ${avg(
+        slice.map((a) => a.player.soloKills || 0)
+      ).toFixed(1)}`;
 
     return [
       evalMetric(
@@ -538,13 +555,15 @@ function buildLayer2RoleMetrics(
         apps.map(pressure),
         winApps.map(pressure),
         lossApps.map(pressure),
-        (v) =>
-          `방패 ${avg(apps.map((a) => a.player.turretPlates || 0)).toFixed(1)} · 솔킬 ${avg(
-            apps.map((a) => a.player.soloKills || 0)
-          ).toFixed(1)}`,
+        (v) => `지수 ${v.toFixed(2)}`,
         (v) => (v / 1.2) * 100,
         (v) => (v >= 1.2 ? 'pass' : v >= 0.7 ? 'warn' : 'fail'),
-        '탑 라인 주도권을 포탑 방패 채굴 또는 1:1 솔로킬 압박으로 환산한 지표입니다.'
+        '탑 라인 주도권을 포탑 방패 채굴 또는 1:1 솔로킬 압박으로 환산한 지표입니다.',
+        {
+          actual: fmtTopPressure(apps),
+          win: winApps.length > 0 ? fmtTopPressure(winApps) : null,
+          loss: lossApps.length > 0 ? fmtTopPressure(lossApps) : null,
+        }
       ),
     ];
   }
@@ -659,7 +678,7 @@ function buildLayer2RoleMetrics(
     ];
   }
 
-  // Default / MID (and TEAM average fallback)
+  // MID
   const dpg = (a: AppearanceSample) => a.player.damagePerGoldRatio || 0;
   const effDmg = (a: AppearanceSample) => a.player.effectiveDamageRatio ?? 48;
 
@@ -691,6 +710,77 @@ function buildLayer2RoleMetrics(
       '허수 포킹이 아니라 실제 킬·교전 승리로 이어진 유효 딜 비중을 평가합니다.'
     ),
   ];
+}
+
+/**
+ * Computes role-pure Layer 2 metrics & game-weighted role score (0~30) across all played roles.
+ * Never contaminates one role's metrics (e.g. MID DMG/Gold) with another role's games (e.g. SUP).
+ */
+function buildLayer2RoleScoreAndMetrics(
+  apps: AppearanceSample[],
+  primaryRole: Role | null
+): { roleScore: number; roleMetrics: IndividualLayerMetricRow[] } {
+  if (apps.length === 0) return { roleScore: 0, roleMetrics: [] };
+
+  const byRole = new Map<Role, AppearanceSample[]>();
+  for (const app of apps) {
+    const list = byRole.get(app.player.role) || [];
+    list.push(app);
+    byRole.set(app.player.role, list);
+  }
+
+  const roleGroups = Array.from(byRole.entries()).sort(
+    (a, b) => b[1].length - a[1].length
+  );
+
+  // Single-role pure path
+  if (roleGroups.length === 1) {
+    const [singleRole, singleApps] = roleGroups[0];
+    const metrics = evaluateLayer2ForSingleRole(singleApps, singleRole);
+    const score = clamp(
+      Math.round(metrics.reduce((s, m) => s + m.points, 0)),
+      0,
+      30
+    );
+    return { roleScore: score, roleMetrics: metrics };
+  }
+
+  // Multi-role path (TEAM mode or Individual 'ALL' mode with multiple roles):
+  // Score every role group strictly against its OWN role KPIs and compute game-weighted average.
+  let weightedScoreSum = 0;
+  const evaluatedByRole = new Map<
+    Role,
+    { apps: AppearanceSample[]; metrics: IndividualLayerMetricRow[]; score: number }
+  >();
+
+  for (const [r, groupApps] of roleGroups) {
+    const metrics = evaluateLayer2ForSingleRole(groupApps, r);
+    const score = clamp(
+      metrics.reduce((s, m) => s + m.points, 0),
+      0,
+      30
+    );
+    weightedScoreSum += score * groupApps.length;
+    evaluatedByRole.set(r, { apps: groupApps, metrics, score });
+  }
+
+  const weightedRoleScore = clamp(
+    Math.round(weightedScoreSum / apps.length),
+    0,
+    30
+  );
+
+  const displayRole: Role =
+    primaryRole && evaluatedByRole.has(primaryRole)
+      ? primaryRole
+      : roleGroups[0][0];
+  const primaryGroup = evaluatedByRole.get(displayRole)!;
+  const displayMetrics = primaryGroup.metrics.map((m) => ({
+    ...m,
+    note: `[${ROLE_LABELS[displayRole]} ${primaryGroup.apps.length}판 순수 실측] ${m.note} (전체 점수는 출전한 ${roleGroups.length}개 포지션별 기준 가중 합산)`,
+  }));
+
+  return { roleScore: weightedRoleScore, roleMetrics: displayMetrics };
 }
 
 export function buildIndividualThreeLayerScore(
@@ -733,9 +823,11 @@ export function buildIndividualThreeLayerScore(
     commonMetrics.reduce((s, m) => s + m.points, 0)
   );
 
-  // Layer 2: Role-Specific Core KPIs (30 pts = 2 × 15 pts, zero overlap with Layer 1 or Team Contrib)
-  const roleMetrics = buildLayer2RoleMetrics(apps, targetRole);
-  const roleScore = Math.round(roleMetrics.reduce((s, m) => s + m.points, 0));
+  // Layer 2: Role-Specific Core KPIs (30 pts, role-pure per game without cross-role leakage)
+  const { roleScore, roleMetrics } = buildLayer2RoleScoreAndMetrics(
+    apps,
+    targetRole
+  );
 
   // Layer 3: Champion Archetype KPIs (30 pts, derived from real evaluateTwoLayerRoleScorecard archetypeDuties)
   const archGroupMap = new Map<
@@ -868,7 +960,22 @@ export function buildPersonalTeamContributionScore(
 
   const winApps = apps.filter((a) => a.match.win);
   const lossApps = apps.filter((a) => !a.match.win);
-  const role: Role = targetRole || 'MID';
+
+  const distinctRoles = Array.from(new Set(apps.map((a) => a.player.role)));
+  const isMixedRoles = distinctRoles.length > 1;
+  const singleRole: Role =
+    distinctRoles.length === 1 ? distinctRoles[0] : targetRole || 'MID';
+
+  const kpTargetOf = (r: Role) => (r === 'JUG' || r === 'SUP' ? 62 : r === 'TOP' ? 45 : 55);
+  const visShareTargetOf = (r: Role) => (r === 'SUP' || r === 'JUG' ? 8 : 4);
+  const convTargetOf = (r: Role) =>
+    r === 'JUG'
+      ? 14000
+      : r === 'TOP' || r === 'ADC'
+        ? 8000
+        : r === 'MID'
+          ? 6000
+          : 2500;
 
   // 1. Pre-objective deaths (<= 0.7 / game)
   const preObjAvg = avg(apps.map((a) => a.player.preObjectiveDeaths || 0));
@@ -889,60 +996,59 @@ export function buildPersonalTeamContributionScore(
   const preObjStatus: KpiStatus =
     preObjAvg <= 0.7 ? 'pass' : preObjAvg <= 1.3 ? 'warn' : 'fail';
 
-  // 2. Kill Participation (KP) — role flexible
-  const kpTarget =
-    role === 'JUG' || role === 'SUP' ? 62 : role === 'TOP' ? 45 : 55;
+  // 2. Kill Participation (KP) — per-game role-aware
   const kpAvg = avg(apps.map((a) => a.player.killParticipation || 0));
+  const kpRatioAvg = avg(
+    apps.map((a) => (a.player.killParticipation || 0) / kpTargetOf(a.player.role))
+  );
   const kpPassRate = Math.round(
-    (apps.filter((a) => (a.player.killParticipation || 0) >= kpTarget).length /
+    (apps.filter(
+      (a) => (a.player.killParticipation || 0) >= kpTargetOf(a.player.role)
+    ).length /
       apps.length) *
       100
   );
-  const kpPct = clamp(Math.round((kpAvg / kpTarget) * 100), 0, 130);
+  const kpPct = clamp(Math.round(kpRatioAvg * 100), 0, 130);
   const kpStatus: KpiStatus =
-    kpAvg >= kpTarget ? 'pass' : kpAvg >= kpTarget - 10 ? 'warn' : 'fail';
+    kpRatioAvg >= 1.0 ? 'pass' : kpRatioAvg >= 0.82 ? 'warn' : 'fail';
 
-  // 3. Control Wards + Wards Killed Share
-  const visShareTarget = role === 'SUP' || role === 'JUG' ? 8 : 4;
+  // 3. Control Wards + Wards Killed Share — per-game role-aware
   const visShareVal = (a: AppearanceSample) =>
     (a.player.controlWardsBought || 0) + (a.player.wardsKilled || 0);
   const visShareAvg = avg(apps.map(visShareVal));
+  const visShareRatioAvg = avg(
+    apps.map((a) => visShareVal(a) / visShareTargetOf(a.player.role))
+  );
   const visSharePassRate = Math.round(
-    (apps.filter((a) => visShareVal(a) >= visShareTarget).length / apps.length) *
+    (apps.filter((a) => visShareVal(a) >= visShareTargetOf(a.player.role)).length /
+      apps.length) *
       100
   );
-  const visSharePct = clamp(
-    Math.round((visShareAvg / visShareTarget) * 100),
-    0,
-    130
-  );
+  const visSharePct = clamp(Math.round(visShareRatioAvg * 100), 0, 130);
   const visShareStatus: KpiStatus =
-    visShareAvg >= visShareTarget
+    visShareRatioAvg >= 1.0
       ? 'pass'
-      : visShareAvg >= visShareTarget * 0.65
+      : visShareRatioAvg >= 0.65
         ? 'warn'
         : 'fail';
 
-  // 4. Objective + Turret Conversion Damage
-  const convTarget =
-    role === 'JUG'
-      ? 14000
-      : role === 'TOP' || role === 'ADC'
-        ? 8000
-        : role === 'MID'
-          ? 6000
-          : 2500;
+  // 4. Objective + Turret Conversion Damage — per-game role-aware
   const convVal = (a: AppearanceSample) =>
     (a.player.damageDealtToObjectives || 0) + (a.player.damageDealtToTurrets || 0);
   const convAvg = avg(apps.map(convVal));
-  const convPassRate = Math.round(
-    (apps.filter((a) => convVal(a) >= convTarget).length / apps.length) * 100
+  const convRatioAvg = avg(
+    apps.map((a) => convVal(a) / convTargetOf(a.player.role))
   );
-  const convPct = clamp(Math.round((convAvg / convTarget) * 100), 0, 130);
+  const convPassRate = Math.round(
+    (apps.filter((a) => convVal(a) >= convTargetOf(a.player.role)).length /
+      apps.length) *
+      100
+  );
+  const convPct = clamp(Math.round(convRatioAvg * 100), 0, 130);
   const convStatus: KpiStatus =
-    convAvg >= convTarget
+    convRatioAvg >= 1.0
       ? 'pass'
-      : convAvg >= convTarget * 0.7
+      : convRatioAvg >= 0.7
         ? 'warn'
         : 'fail';
 
@@ -1017,8 +1123,10 @@ export function buildPersonalTeamContributionScore(
       'contrib_kp_join',
       '팀 교전 · 킬 관여율 (KP)',
       '교전 관여율(KP)',
-      `${ROLE_LABELS[role]} ≥ ${kpTarget}%`,
-      `${Math.round(kpAvg)}%`,
+      isMixedRoles
+        ? '포지션별 기준 (탑 45% · 미드/원딜 55% · 정글/서폿 62%)'
+        : `${ROLE_LABELS[singleRole]} ≥ ${kpTargetOf(singleRole)}%`,
+      isMixedRoles ? `${Math.round(kpAvg)}% (달성률 ${kpPct}%)` : `${Math.round(kpAvg)}%`,
       winApps.length > 0
         ? `${Math.round(avg(winApps.map((a) => a.player.killParticipation || 0)))}%`
         : null,
@@ -1034,7 +1142,9 @@ export function buildPersonalTeamContributionScore(
       'contrib_vision_share',
       '팀 제어와드 · 와드 제거 분담',
       '제어·제거 분담',
-      `${ROLE_LABELS[role]} ≥ ${visShareTarget}회/판`,
+      isMixedRoles
+        ? '포지션별 기준 (라이너 ≥ 4 · 정글/서폿 ≥ 8)'
+        : `${ROLE_LABELS[singleRole]} ≥ ${visShareTargetOf(singleRole)}회/판`,
       `${visShareAvg.toFixed(1)}회 (제어 ${avg(
         apps.map((a) => a.player.controlWardsBought || 0)
       ).toFixed(1)} · 제거 ${avg(apps.map((a) => a.player.wardsKilled || 0)).toFixed(1)})`,
@@ -1049,8 +1159,10 @@ export function buildPersonalTeamContributionScore(
       'contrib_obj_turret_conv',
       '오브젝트 · 포탑 전환 기여',
       '오브젝트·포탑 전환',
-      `${ROLE_LABELS[role]} ≥ ${fmtK(convTarget)}`,
-      fmtK(convAvg),
+      isMixedRoles
+        ? '포지션별 기준 (정글 14k · 탑/원딜 8k · 미드 6k · 서폿 2.5k)'
+        : `${ROLE_LABELS[singleRole]} ≥ ${fmtK(convTargetOf(singleRole))}`,
+      isMixedRoles ? `${fmtK(convAvg)} (달성률 ${convPct}%)` : fmtK(convAvg),
       winApps.length > 0 ? fmtK(avg(winApps.map(convVal))) : null,
       lossApps.length > 0 ? fmtK(avg(lossApps.map(convVal))) : null,
       convPct,

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -48,6 +48,7 @@ import {
   type AnalyzedMatch,
   type DifficultyLevel,
   type MetricKey,
+  type Role,
   type RosterMember,
 } from '../types/analytics';
 
@@ -162,6 +163,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
   const [localHorizon, setLocalHorizon] = useState<'all' | 'recent10' | 'recent5'>(
     'all'
   );
+  const [roleFilter, setRoleFilter] = useState<Role | 'ALL'>('ALL');
   const [matchFocusScope, setMatchFocusScope] = useState<string>('TEAM');
   const [showDetailTable, setShowDetailTable] = useState(false);
   const [addedActionKeys, setAddedActionKeys] = useState<Record<string, boolean>>(
@@ -169,6 +171,10 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
   );
 
   const isIndividual = mode === 'individual';
+
+  useEffect(() => {
+    setRoleFilter('ALL');
+  }, [memberKey]);
 
   const effectiveTargetScope = isIndividual
     ? memberKey || roster[0]?.memberKey || 'TEAM'
@@ -189,8 +195,23 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
         targetScope: effectiveTargetScope,
         horizon: effectiveHorizon,
         selectedMatchId: mode === 'match' ? matchId || null : null,
+        roleFilter: isIndividual ? roleFilter : 'ALL',
       }),
-    [matches, roster, effectiveTargetScope, effectiveHorizon, mode, matchId]
+    [
+      matches,
+      roster,
+      effectiveTargetScope,
+      effectiveHorizon,
+      mode,
+      matchId,
+      isIndividual,
+      roleFilter,
+    ]
+  );
+
+  const totalMemberGames = useMemo(
+    () => report.availableRoles.reduce((sum, r) => sum + r.games, 0),
+    [report.availableRoles]
   );
 
   const matchParticipants = useMemo(() => {
@@ -216,8 +237,8 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
   const individualLayerRadar = useMemo(() => {
     const tl = report.individualThreeLayer;
     if (!tl) return [];
-    const rolePct = Math.min(130, Math.round((tl.roleScore / 25.5) * 100));
-    const archPct = Math.min(130, Math.round((tl.archetypeScore / 25.5) * 100));
+    const rolePct = Math.min(130, Math.round((tl.roleScore / 24) * 100));
+    const archPct = Math.min(130, Math.round((tl.archetypeScore / 24) * 100));
     return [
       ...tl.commonMetrics.map((m) => ({
         axis: m.shortLabel,
@@ -484,97 +505,148 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
       {/* ================================================================ */}
       {/* HEADER BAR                                                       */}
       {/* ================================================================ */}
-      <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E1E5DC]">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-[#5A665C]">
-            <span className="font-bold text-[#4D7C0F]">
-              {isIndividual ? 'DUAL-AXIS PERSONAL KPI' : 'DUAL-AXIS TEAM DIAGNOSIS'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {report.targetLabel}
-              {report.targetRole ? ` (${ROLE_LABELS[report.targetRole]})` : ''}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {report.horizonLabel} ({report.matchCount}경기 ·{' '}
-              <strong className="text-[#3F6212]">{report.wins}승</strong>{' '}
-              <strong className="text-[#BE123C]">{report.losses}패</strong>)
-            </span>
+      <div className="space-y-3 pb-4 border-b border-[#E1E5DC]">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-[#5A665C]">
+              <span className="font-bold text-[#4D7C0F]">
+                {isIndividual ? 'DUAL-AXIS PERSONAL KPI' : 'DUAL-AXIS TEAM DIAGNOSIS'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {report.targetLabel}
+                {report.targetRole
+                  ? report.roleFilter === 'ALL'
+                    ? report.availableRoles.length > 1
+                      ? ` (전체 포지션 · 주 ${ROLE_LABELS[report.targetRole]})`
+                      : ` (${ROLE_LABELS[report.targetRole]})`
+                    : ` (${ROLE_LABELS[report.roleFilter]} 단독)`
+                  : ''}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {report.horizonLabel} ({report.matchCount}경기 ·{' '}
+                <strong className="text-[#3F6212]">{report.wins}승</strong>{' '}
+                <strong className="text-[#BE123C]">{report.losses}패</strong>)
+              </span>
+            </div>
+            <h3 className="text-base sm:text-lg font-extrabold text-[#121A14] tracking-tight">
+              {sectionHeading}
+            </h3>
           </div>
-          <h3 className="text-base sm:text-lg font-extrabold text-[#121A14] tracking-tight">
-            {sectionHeading}
-          </h3>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {isIndividual && (
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2F4F0] border border-[#E1E5DC]">
-              {(
-                [
-                  { id: 'all', label: '시즌 전체' },
-                  { id: 'recent10', label: '최근 10경기' },
-                  { id: 'recent5', label: '최근 5경기' },
-                ] as const
-              ).map((opt) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {isIndividual && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F2F4F0] border border-[#E1E5DC]">
+                {(
+                  [
+                    { id: 'all', label: '시즌 전체' },
+                    { id: 'recent10', label: '최근 10경기' },
+                    { id: 'recent5', label: '최근 5경기' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLocalHorizon(opt.id)}
+                    className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      localHorizon === opt.id
+                        ? 'bg-[#132118] text-[#84CC16]'
+                        : 'text-[#5A665C] hover:text-[#121A14]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {mode === 'match' && matchParticipants.length > 0 && (
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2F4F0] border border-[#E1E5DC]">
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => setLocalHorizon(opt.id)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    localHorizon === opt.id
+                  onClick={() => setMatchFocusScope('TEAM')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    matchFocusScope === 'TEAM'
                       ? 'bg-[#132118] text-[#84CC16]'
                       : 'text-[#5A665C] hover:text-[#121A14]'
                   }`}
                 >
-                  {opt.label}
+                  <Users className="w-3 h-3" />
+                  <span>팀 전체</span>
                 </button>
-              ))}
-            </div>
-          )}
+                {matchParticipants.map((p) => (
+                  <button
+                    key={p.memberKey}
+                    type="button"
+                    onClick={() => setMatchFocusScope(p.memberKey!)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      matchFocusScope === p.memberKey
+                        ? 'bg-white text-[#121A14] shadow-xs ring-1 ring-[#C8D0BF]'
+                        : 'text-[#5A665C] hover:text-[#121A14]'
+                    }`}
+                  >
+                    {p.displayName} ({ROLE_LABELS[p.role]})
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {mode === 'match' && matchParticipants.length > 0 && (
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2F4F0] border border-[#E1E5DC]">
+            {onGoToPrinciples && (
               <button
                 type="button"
-                onClick={() => setMatchFocusScope('TEAM')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                  matchFocusScope === 'TEAM'
-                    ? 'bg-[#132118] text-[#84CC16]'
-                    : 'text-[#5A665C] hover:text-[#121A14]'
-                }`}
+                onClick={onGoToPrinciples}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] transition-colors whitespace-nowrap cursor-pointer"
               >
-                <Users className="w-3 h-3" />
-                <span>팀 전체</span>
+                <BookOpen className="w-3.5 h-3.5 text-[#4D7C0F]" />
+                <span>KPI 기준서 보기</span>
               </button>
-              {matchParticipants.map((p) => (
+            )}
+          </div>
+        </div>
+
+        {/* Role Filter Bar (Individual mode only when player has played multiple roles) */}
+        {isIndividual && report.availableRoles.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#ECEFE8]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-[#5A665C] mr-1">
+                역할군 필터
+              </span>
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F2F4F0] border border-[#E1E5DC]">
                 <button
-                  key={p.memberKey}
                   type="button"
-                  onClick={() => setMatchFocusScope(p.memberKey!)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    matchFocusScope === p.memberKey
-                      ? 'bg-white text-[#121A14] shadow-xs ring-1 ring-[#C8D0BF]'
+                  onClick={() => setRoleFilter('ALL')}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer font-mono tabular-nums ${
+                    report.roleFilter === 'ALL'
+                      ? 'bg-[#132118] text-[#84CC16]'
                       : 'text-[#5A665C] hover:text-[#121A14]'
                   }`}
                 >
-                  {p.displayName} ({ROLE_LABELS[p.role]})
+                  전체 ({totalMemberGames})
                 </button>
-              ))}
+                {report.availableRoles.map((r) => (
+                  <button
+                    key={r.role}
+                    type="button"
+                    onClick={() => setRoleFilter(r.role)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer font-mono tabular-nums ${
+                      report.roleFilter === r.role
+                        ? 'bg-[#132118] text-[#84CC16]'
+                        : 'text-[#5A665C] hover:text-[#121A14]'
+                    }`}
+                  >
+                    {r.label} ({r.games})
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
-
-          {onGoToPrinciples && (
-            <button
-              type="button"
-              onClick={onGoToPrinciples}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#F7F8F5] hover:bg-[#ECFCCB] border border-[#E1E5DC] text-[#121A14] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-[#4D7C0F]" />
-              <span>KPI 기준서 보기</span>
-            </button>
-          )}
-        </div>
+            <p className="text-[11px] text-[#5A665C]">
+              {report.roleFilter === 'ALL'
+                ? `경기별 실제 포지션 기준 자동 적용 · 역할군 선택 시 해당 포지션 경기만 단독 진단`
+                : `${ROLE_LABELS[report.roleFilter]} 포지션 경기만 필터링해 공통·역할·챔프 성향·팀 기여 KPI 산출`}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* ================================================================ */}

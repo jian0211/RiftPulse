@@ -137,10 +137,20 @@ export interface DataGapSuggestion {
   collectionHint: string;
 }
 
+export interface AvailableRoleSummary {
+  role: Role;
+  label: string;
+  games: number;
+  wins: number;
+  winRate: number;
+}
+
 export interface KpiCrossDiagnosisReport {
   targetScope: string; // 'TEAM' or memberKey
   targetLabel: string;
   targetRole: Role | null;
+  roleFilter: Role | 'ALL';
+  availableRoles: AvailableRoleSummary[];
   horizon: KpiHorizon;
   horizonLabel: string;
   selectedMatchId: string | null;
@@ -520,6 +530,12 @@ function evaluateIndividualKpis(
   const winEntries = matchEntries.filter((e) => e.match.win);
   const lossEntries = matchEntries.filter((e) => !e.match.win);
 
+  const allScopedPlayers = matchEntries.flatMap((e) => e.players);
+  const distinctIndividualRoles = !isTeam
+    ? Array.from(new Set(allScopedPlayers.map((p) => p.role)))
+    : [];
+  const isMixedIndividualRoles = !isTeam && distinctIndividualRoles.length > 1;
+
   // --------------------------------------------------------------------------
   // 1. GD@15 / CSD@15
   // --------------------------------------------------------------------------
@@ -548,15 +564,23 @@ function evaluateIndividualKpis(
   const winGdPlayers = gdCsdPool(winEntries);
   const lossGdPlayers = gdCsdPool(lossEntries);
 
+  const nonSupGdPlayers = allGdPlayers.filter((p) => p.role !== 'SUP');
+  const winNonSupGdPlayers = winGdPlayers.filter((p) => p.role !== 'SUP');
+  const lossNonSupGdPlayers = lossGdPlayers.filter((p) => p.role !== 'SUP');
+
   const avgGd15 = avg(allGdPlayers.map((p) => p.goldDiff15));
-  const avgCsd15 = avg(allGdPlayers.map((p) => p.csDiff15));
+  const avgCsd15 =
+    nonSupGdPlayers.length > 0
+      ? avg(nonSupGdPlayers.map((p) => p.csDiff15))
+      : avg(allGdPlayers.map((p) => p.csDiff15));
+
   const gdPassRate = Math.round(
     (allGdPlayers.filter((p) => evalGdCsdPlayer(p) === 'pass').length /
       Math.max(1, allGdPlayers.length)) *
       100
   );
-  const isSupSingle = !isTeam && targetRole === 'SUP';
-  const gdStatus: KpiStatus = isSupSingle
+  const isSupOnly = !isTeam && nonSupGdPlayers.length === 0;
+  const gdStatus: KpiStatus = isSupOnly
     ? avgGd15 >= 0
       ? 'pass'
       : avgGd15 >= -300
@@ -568,45 +592,53 @@ function evaluateIndividualKpis(
         ? 'warn'
         : 'fail';
 
+  const gdOnlyPct = clampPct(100 + avgGd15 / 15);
+  const csdOnlyPct = clampPct(100 + avgCsd15 * 2.5);
+  let gdBaselinePct = isSupOnly
+    ? gdOnlyPct
+    : Math.min(gdOnlyPct, Math.round((gdOnlyPct + csdOnlyPct) / 2));
+  if (gdStatus === 'fail') {
+    gdBaselinePct = Math.min(gdBaselinePct, 85);
+  } else if (gdStatus === 'warn') {
+    gdBaselinePct = Math.min(gdBaselinePct, 96);
+  }
+
+  const fmtGdCsdSlice = (slice: PlayerMatchMetrics[], nonSupSlice: PlayerMatchMetrics[]) => {
+    const g = avg(slice.map((p) => p.goldDiff15));
+    if (isSupOnly) return fmtSigned(g, 'G');
+    const c = avg((nonSupSlice.length > 0 ? nonSupSlice : slice).map((p) => p.csDiff15));
+    return `${fmtSigned(g, 'G')} / ${fmtSigned(c, 'CS', 1)}`;
+  };
+
   const gdRow: KpiScorecardRow = {
     id: 'ind_gd_csd_15',
     group: 'individual',
     label: '15분 격차 (GD@15 / CSD@15)',
     shortLabel: '15분 격차',
-    baselineDisplay: isSupSingle
+    baselineDisplay: isSupOnly
       ? 'GD ≥ 0G (방어 -300G)'
       : '≥ 0G / 0CS (불리 상성 -300G / -10CS)',
     positionContext: isTeam
       ? '탑·정글·미드·원딜 평균 (서폿 CS 제외)'
-      : isSupSingle
+      : isSupOnly
         ? '서포터 특성상 15분 골드차 중심 탄력 판정'
-        : `${targetRole ? ROLE_LABELS[targetRole] : '개인'} 15분 맞라인 격차`,
-    actualDisplay: isSupSingle
+        : isMixedIndividualRoles
+          ? '포지션별 탄력 적용 (서폿 판 CS 격차 제외)'
+          : `${targetRole ? ROLE_LABELS[targetRole] : '개인'} 15분 맞라인 격차`,
+    actualDisplay: isSupOnly
       ? `${fmtSigned(avgGd15, 'G')} (CS ${fmtSigned(avgCsd15)})`
       : `${fmtSigned(avgGd15, 'G')} / ${fmtSigned(avgCsd15, 'CS', 1)}`,
     winAvgDisplay:
-      winGdPlayers.length > 0
-        ? `${fmtSigned(avg(winGdPlayers.map((p) => p.goldDiff15)), 'G')} / ${fmtSigned(
-            avg(winGdPlayers.map((p) => p.csDiff15)),
-            'CS',
-            1
-          )}`
-        : null,
+      winGdPlayers.length > 0 ? fmtGdCsdSlice(winGdPlayers, winNonSupGdPlayers) : null,
     lossAvgDisplay:
-      lossGdPlayers.length > 0
-        ? `${fmtSigned(avg(lossGdPlayers.map((p) => p.goldDiff15)), 'G')} / ${fmtSigned(
-            avg(lossGdPlayers.map((p) => p.csDiff15)),
-            'CS',
-            1
-          )}`
-        : null,
+      lossGdPlayers.length > 0 ? fmtGdCsdSlice(lossGdPlayers, lossNonSupGdPlayers) : null,
     passRatePct: gdPassRate,
-    baselinePct: clampPct(100 + avgGd15 / 15),
+    baselinePct: gdBaselinePct,
     status: gdStatus,
     statusLabel: statusToLabel(gdStatus),
     severityScore:
       gdStatus === 'fail'
-        ? Math.min(98, 68 + Math.round(Math.max(0, -avgGd15) / 45))
+        ? Math.min(98, 68 + Math.round(Math.max(0, -avgGd15) / 45 + Math.max(0, -avgCsd15)))
         : gdStatus === 'warn'
           ? 48
           : 12,
@@ -618,22 +650,29 @@ function evaluateIndividualKpis(
   };
 
   // --------------------------------------------------------------------------
-  // 2. CS/min
+  // 2. CS/min (per-game role-aware; SUP excluded from mixed-role CS average)
   // --------------------------------------------------------------------------
+  const cspmThreshOf = (role: Role) => (role === 'JUG' ? 5.8 : 6.5);
+
   const cspmPool = (entries: typeof matchEntries) =>
     entries
-      .flatMap((e) =>
-        isTeam ? e.players.filter((p) => LANER_ROLES.includes(p.role)) : e.players
-      )
+      .flatMap((e) => {
+        if (isTeam) return e.players.filter((p) => LANER_ROLES.includes(p.role));
+        if (isMixedIndividualRoles) {
+          return e.players.filter((p) => p.role !== 'SUP');
+        }
+        return e.players;
+      })
       .filter((p) => typeof p.cspm === 'number' && Number.isFinite(p.cspm));
 
   const allCsPlayers = cspmPool(matchEntries);
   const winCsPlayers = cspmPool(winEntries);
   const lossCsPlayers = cspmPool(lossEntries);
 
-  const isNonLanerSingle = !isTeam && targetRole !== null && !LANER_ROLES.includes(targetRole);
-  const cspmPassThresh = isNonLanerSingle ? (targetRole === 'JUG' ? 5.8 : 1.0) : 6.5;
-  const cspmWarnThresh = isNonLanerSingle ? (targetRole === 'JUG' ? 5.2 : 0.7) : 5.8;
+  const isSupOnlyCs = !isTeam && !isMixedIndividualRoles && targetRole === 'SUP';
+  const isJugOnlyCs = !isTeam && !isMixedIndividualRoles && targetRole === 'JUG';
+  const cspmPassThresh = isJugOnlyCs ? 5.8 : isSupOnlyCs ? 1.0 : 6.5;
+  const cspmWarnThresh = isJugOnlyCs ? 5.2 : isSupOnlyCs ? 0.7 : 5.8;
 
   let cspmRow: KpiScorecardRow;
   if (allCsPlayers.length === 0) {
@@ -642,32 +681,46 @@ function evaluateIndividualKpis(
       group: 'individual',
       label: '분당 CS (CS/min)',
       shortLabel: '분당 CS',
-      baselineDisplay: '라이너 평균 ≥ 6.5 ~ 7.0',
-      positionContext: '라이너(탑·미드·원딜) 기준',
-      actualDisplay: '누락',
+      baselineDisplay: isSupOnlyCs
+        ? '서포터 면제 (라이너 ≥ 6.5~7.0)'
+        : '라이너 평균 ≥ 6.5 ~ 7.0',
+      positionContext: isSupOnlyCs
+        ? '서포터는 라인 CS 수급 의무 면제'
+        : '라이너(탑·미드·원딜) 기준',
+      actualDisplay: isSupOnlyCs ? '면제' : '누락',
       winAvgDisplay: null,
       lossAvgDisplay: null,
       passRatePct: null,
-      baselinePct: null,
-      status: 'missing',
-      statusLabel: '누락',
-      severityScore: 0,
+      baselinePct: isSupOnlyCs ? 100 : null,
+      status: isSupOnlyCs ? 'pass' : 'missing',
+      statusLabel: isSupOnlyCs ? '충족' : '누락',
+      severityScore: isSupOnlyCs ? 10 : 0,
       competencyId: 'laning_wave',
       pillarId: 'early',
       pillarLabel: PILLAR_SHORT_LABELS.early,
-      dataQuality: 'missing',
-      measurementNote: '표본 내 분당 CS 필드 미포함',
+      dataQuality: isSupOnlyCs ? 'direct' : 'missing',
+      measurementNote: isSupOnlyCs
+        ? '서포터 포지션은 CS 수급 의무 면제'
+        : '표본 내 분당 CS 필드 미포함',
     };
   } else {
     const avgCspm = avg(allCsPlayers.map((p) => p.cspm ?? 0));
+    const avgCsRatio = isMixedIndividualRoles
+      ? avg(allCsPlayers.map((p) => (p.cspm ?? 0) / cspmThreshOf(p.role)))
+      : avgCspm / Math.max(0.1, cspmPassThresh);
     const csPassRate = Math.round(
-      (allCsPlayers.filter((p) => (p.cspm ?? 0) >= cspmPassThresh).length /
+      (allCsPlayers.filter((p) => (p.cspm ?? 0) >= cspmThreshOf(p.role)).length /
         allCsPlayers.length) *
         100
     );
-    const csStatus: KpiStatus =
-      targetRole === 'SUP' && !isTeam
-        ? 'pass'
+    const csStatus: KpiStatus = isSupOnlyCs
+      ? 'pass'
+      : isMixedIndividualRoles
+        ? avgCsRatio >= 1.0
+          ? 'pass'
+          : avgCsRatio >= 0.89
+            ? 'warn'
+            : 'fail'
         : avgCspm >= cspmPassThresh
           ? 'pass'
           : avgCspm >= cspmWarnThresh
@@ -679,19 +732,22 @@ function evaluateIndividualKpis(
       group: 'individual',
       label: '분당 CS (CS/min)',
       shortLabel: '분당 CS',
-      baselineDisplay:
-        !isTeam && targetRole === 'SUP'
-          ? '서포터 면제 (라이너 ≥ 6.5~7.0)'
-          : !isTeam && targetRole === 'JUG'
-            ? '정글 탄력 ≥ 5.8 (라이너 ≥ 6.5~7.0)'
+      baselineDisplay: isSupOnlyCs
+        ? '서포터 면제 (라이너 ≥ 6.5~7.0)'
+        : isJugOnlyCs
+          ? '정글 탄력 ≥ 5.8 (라이너 ≥ 6.5~7.0)'
+          : isMixedIndividualRoles
+            ? '포지션별 탄력 (라이너 ≥ 6.5 · 정글 ≥ 5.8 · 서폿 면제)'
             : '라이너 ≥ 6.5 ~ 7.0',
       positionContext: isTeam
         ? '라이너 3포지션(탑·미드·원딜) 실측 평균'
-        : targetRole === 'SUP'
+        : isSupOnlyCs
           ? '서포터는 라인 CS 수급 의무 면제 (참고 표기)'
-          : targetRole === 'JUG'
+          : isJugOnlyCs
             ? '정글 캠프 수급 특성 반영 탄력 기준'
-            : `${targetRole ? ROLE_LABELS[targetRole] : '라이너'} 수급 효율`,
+            : isMixedIndividualRoles
+              ? `비서폿 ${allCsPlayers.length}판 포지션별 기준 적용`
+              : `${targetRole ? ROLE_LABELS[targetRole] : '라이너'} 수급 효율`,
       actualDisplay: `${round2(avgCspm).toFixed(2)}/분`,
       winAvgDisplay:
         winCsPlayers.length > 0
@@ -701,16 +757,13 @@ function evaluateIndividualKpis(
         lossCsPlayers.length > 0
           ? `${round2(avg(lossCsPlayers.map((p) => p.cspm ?? 0))).toFixed(2)}/분`
           : null,
-      passRatePct: targetRole === 'SUP' && !isTeam ? null : csPassRate,
-      baselinePct:
-        targetRole === 'SUP' && !isTeam
-          ? 100
-          : clampPct((avgCspm / Math.max(0.1, cspmPassThresh)) * 100),
+      passRatePct: isSupOnlyCs ? null : csPassRate,
+      baselinePct: isSupOnlyCs ? 100 : clampPct(avgCsRatio * 100),
       status: csStatus,
       statusLabel: statusToLabel(csStatus),
       severityScore:
         csStatus === 'fail'
-          ? Math.min(92, 62 + Math.round((cspmPassThresh - avgCspm) * 18))
+          ? Math.min(92, 62 + Math.round(Math.max(0, 1 - avgCsRatio) * 100))
           : csStatus === 'warn'
             ? 44
             : 10,
@@ -746,7 +799,9 @@ function evaluateIndividualKpis(
     baselineDisplay: '게임당 ≤ 1.0회',
     positionContext: isTeam
       ? '팀원 1인당 경기 평균 고립 데스'
-      : `${targetRole ? ROLE_LABELS[targetRole] : '개인'} 경기당 아군 미근접 고립사`,
+      : isMixedIndividualRoles
+        ? '전체 경기 아군 미근접 고립사 평균'
+        : `${targetRole ? ROLE_LABELS[targetRole] : '개인'} 경기당 아군 미근접 고립사`,
     actualDisplay: `${round2(avgIsoDeaths).toFixed(2)}회/판`,
     winAvgDisplay:
       winSoloPlayers.length > 0
@@ -775,8 +830,11 @@ function evaluateIndividualKpis(
   };
 
   // --------------------------------------------------------------------------
-  // 4. 골드 대비 딜량 (DMG/Gold)
+  // 4. 골드 대비 딜량 (DMG/Gold) — per-game role-aware
   // --------------------------------------------------------------------------
+  const dmgThreshOf = (role: Role) =>
+    role === 'SUP' ? 0.65 : role === 'JUG' ? 0.85 : 1.0;
+
   const dmgPool = (entries: typeof matchEntries) =>
     entries.flatMap((e) =>
       isTeam ? e.players.filter((p) => DEALER_ROLES.includes(p.role)) : e.players
@@ -786,50 +844,41 @@ function evaluateIndividualKpis(
   const winDmgPlayers = dmgPool(winEntries);
   const lossDmgPlayers = dmgPool(lossEntries);
 
-  const dmgPassThresh =
-    !isTeam && targetRole === 'SUP'
-      ? 0.65
-      : !isTeam && targetRole === 'JUG'
-        ? 0.85
-        : 1.0;
-  const dmgWarnThresh =
-    !isTeam && targetRole === 'SUP'
-      ? 0.5
-      : !isTeam && targetRole === 'JUG'
-        ? 0.72
-        : 0.85;
-
   const avgDmgPerGold = avg(allDmgPlayers.map((p) => p.damagePerGoldRatio ?? 0));
+  const avgDmgRatio = avg(
+    allDmgPlayers.map((p) => (p.damagePerGoldRatio ?? 0) / dmgThreshOf(p.role))
+  );
   const dmgPassRate = Math.round(
-    (allDmgPlayers.filter((p) => (p.damagePerGoldRatio ?? 0) >= dmgPassThresh).length /
+    (allDmgPlayers.filter(
+      (p) => (p.damagePerGoldRatio ?? 0) >= dmgThreshOf(p.role)
+    ).length /
       Math.max(1, allDmgPlayers.length)) *
       100
   );
   const dmgStatus: KpiStatus =
-    avgDmgPerGold >= dmgPassThresh
-      ? 'pass'
-      : avgDmgPerGold >= dmgWarnThresh
-        ? 'warn'
-        : 'fail';
+    avgDmgRatio >= 1.0 ? 'pass' : avgDmgRatio >= 0.85 ? 'warn' : 'fail';
 
   const dmgRow: KpiScorecardRow = {
     id: 'ind_dmg_per_gold',
     group: 'individual',
     label: '골드 대비 딜량 (DMG/Gold)',
     shortLabel: 'DMG/Gold',
-    baselineDisplay:
-      !isTeam && targetRole === 'SUP'
+    baselineDisplay: isMixedIndividualRoles
+      ? '포지션별 탄력 (딜러 ≥ 1.0 · 정글 ≥ 0.85 · 서폿 ≥ 0.65)'
+      : !isTeam && targetRole === 'SUP'
         ? '서폿 탄력 ≥ 0.65 (딜러 ≥ 1.0)'
         : !isTeam && targetRole === 'JUG'
           ? '정글 탄력 ≥ 0.85 (딜러 ≥ 1.0)'
           : '딜러 포지션 ≥ 1.00',
     positionContext: isTeam
       ? '딜러 라이너(탑·미드·원딜) 기준 평균'
-      : targetRole === 'SUP'
-        ? '유틸/탱커 서포터 특성 반영 탄력 기준'
-        : targetRole === 'JUG'
-          ? '정글 역할군 특성 반영 탄력 기준'
-          : '딜러 포지션 표준 화력 효율 기준',
+      : isMixedIndividualRoles
+        ? '경기별 포지션 기준 대비 화력 효율'
+        : targetRole === 'SUP'
+          ? '유틸/탱커 서포터 특성 반영 탄력 기준'
+          : targetRole === 'JUG'
+            ? '정글 역할군 특성 반영 탄력 기준'
+            : '딜러 포지션 표준 화력 효율 기준',
     actualDisplay: `${round2(avgDmgPerGold).toFixed(2)}`,
     winAvgDisplay:
       winDmgPlayers.length > 0
@@ -840,12 +889,12 @@ function evaluateIndividualKpis(
         ? `${round2(avg(lossDmgPlayers.map((p) => p.damagePerGoldRatio ?? 0))).toFixed(2)}`
         : null,
     passRatePct: dmgPassRate,
-    baselinePct: clampPct((avgDmgPerGold / Math.max(0.1, dmgPassThresh)) * 100),
+    baselinePct: clampPct(avgDmgRatio * 100),
     status: dmgStatus,
     statusLabel: statusToLabel(dmgStatus),
     severityScore:
       dmgStatus === 'fail'
-        ? Math.min(90, 60 + Math.round((dmgPassThresh - avgDmgPerGold) * 80))
+        ? Math.min(90, 60 + Math.round(Math.max(0, 1.0 - avgDmgRatio) * 80))
         : dmgStatus === 'warn'
           ? 42
           : 10,
@@ -857,7 +906,7 @@ function evaluateIndividualKpis(
   };
 
   // --------------------------------------------------------------------------
-  // 5. 분당 시야 점수 (개인 VSPM)
+  // 5. 분당 시야 점수 (개인 VSPM) — per-game role-aware
   // --------------------------------------------------------------------------
   const vspmThreshOf = (role: Role) => (VISION_CORE_ROLES.includes(role) ? 2.0 : 1.0);
 
@@ -894,15 +943,18 @@ function evaluateIndividualKpis(
     group: 'individual',
     label: '분당 시야 점수 (개인 VSPM)',
     shortLabel: '개인 시야/분',
-    baselineDisplay: isTeam
-      ? '라이너 ≥ 1.0 / 정글·서폿 ≥ 2.0'
-      : `${targetRole ? ROLE_LABELS[targetRole] : '개인'} ≥ ${singleVspmTarget.toFixed(1)}점/분`,
-    positionContext: isTeam
-      ? `라이너 ${lanerVspm.toFixed(2)} · 정글/서폿 ${coreVspm.toFixed(2)}`
-      : `${targetRole && VISION_CORE_ROLES.includes(targetRole) ? '시야 핵심 포지션(2.0)' : '라이너 포지션(1.0)'} 기준`,
-    actualDisplay: isTeam
-      ? `달성률 ${Math.round(avgVspmRatio * 100)}% (평균 ${avgVspmVal.toFixed(2)})`
-      : `${avgVspmVal.toFixed(2)}점/분`,
+    baselineDisplay:
+      isTeam || isMixedIndividualRoles
+        ? '라이너 ≥ 1.0 / 정글·서폿 ≥ 2.0'
+        : `${targetRole ? ROLE_LABELS[targetRole] : '개인'} ≥ ${singleVspmTarget.toFixed(1)}점/분`,
+    positionContext:
+      isTeam || isMixedIndividualRoles
+        ? `라이너 ${lanerVspm.toFixed(2)} · 정글/서폿 ${coreVspm.toFixed(2)}`
+        : `${targetRole && VISION_CORE_ROLES.includes(targetRole) ? '시야 핵심 포지션(2.0)' : '라이너 포지션(1.0)'} 기준`,
+    actualDisplay:
+      isTeam || isMixedIndividualRoles
+        ? `${avgVspmVal.toFixed(2)}점/분 (달성률 ${Math.round(avgVspmRatio * 100)}%)`
+        : `${avgVspmVal.toFixed(2)}점/분`,
     winAvgDisplay:
       winVspmPlayers.length > 0
         ? `${avg(winVspmPlayers.map((p) => p.vspm ?? 0)).toFixed(2)}/분`
@@ -2021,16 +2073,56 @@ export function computeKpiCrossDiagnosis(
     targetScope?: string; // 'TEAM' or memberKey
     horizon?: KpiHorizon;
     selectedMatchId?: string | null;
+    roleFilter?: Role | 'ALL';
   } = {}
 ): KpiCrossDiagnosisReport {
   const targetScope = options.targetScope || 'TEAM';
   const horizon: KpiHorizon = options.horizon || 'all';
+  const requestedRoleFilter: Role | 'ALL' = options.roleFilter || 'ALL';
   const isTeam = targetScope === 'TEAM';
 
   const sortedMatches = [...allMatches].sort((a, b) => b.gameCreation - a.gameCreation);
-  const availableMatches = isTeam
+  const memberAllMatches = isTeam
     ? sortedMatches
     : sortedMatches.filter((m) => m.players.some((p) => p.memberKey === targetScope));
+
+  // Build available role counts from all of this member's matches (before role filtering)
+  const roleCountMap = new Map<Role, { games: number; wins: number }>();
+  if (!isTeam) {
+    for (const m of memberAllMatches) {
+      const p = m.players.find((pl) => pl.memberKey === targetScope);
+      if (!p) continue;
+      const cur = roleCountMap.get(p.role) || { games: 0, wins: 0 };
+      cur.games += 1;
+      if (m.win) cur.wins += 1;
+      roleCountMap.set(p.role, cur);
+    }
+  }
+  const availableRoles: AvailableRoleSummary[] = Array.from(roleCountMap.entries())
+    .map(([role, stats]) => ({
+      role,
+      label: ROLE_LABELS[role],
+      games: stats.games,
+      wins: stats.wins,
+      winRate: stats.games > 0 ? Math.round((stats.wins / stats.games) * 100) : 0,
+    }))
+    .sort((a, b) => b.games - a.games);
+
+  const effectiveRoleFilter: Role | 'ALL' =
+    !isTeam &&
+    requestedRoleFilter !== 'ALL' &&
+    availableRoles.some((r) => r.role === requestedRoleFilter)
+      ? requestedRoleFilter
+      : 'ALL';
+
+  const availableMatches =
+    !isTeam && effectiveRoleFilter !== 'ALL'
+      ? memberAllMatches.filter((m) =>
+          m.players.some(
+            (p) => p.memberKey === targetScope && p.role === effectiveRoleFilter
+          )
+        )
+      : memberAllMatches;
 
   let scopedMatches: AnalyzedMatch[];
   let resolvedMatchId: string | null = null;
@@ -2060,7 +2152,11 @@ export function computeKpiCrossDiagnosis(
         .map((m) => m.players.find((p) => p.memberKey === targetScope))
         .filter((p): p is PlayerMatchMetrics => Boolean(p));
 
-  const targetRole = isTeam ? null : getPrimaryRoleFromPlayers(targetPlayers);
+  const targetRole = isTeam
+    ? null
+    : effectiveRoleFilter !== 'ALL'
+      ? effectiveRoleFilter
+      : getPrimaryRoleFromPlayers(targetPlayers);
   const targetLabel = isTeam
     ? '팀 전체'
     : matchedMember?.displayName || targetPlayers[0]?.displayName || targetScope;
@@ -2232,6 +2328,8 @@ export function computeKpiCrossDiagnosis(
     targetScope,
     targetLabel,
     targetRole,
+    roleFilter: effectiveRoleFilter,
+    availableRoles,
     horizon,
     horizonLabel: HORIZON_LABELS[horizon],
     selectedMatchId: resolvedMatchId,

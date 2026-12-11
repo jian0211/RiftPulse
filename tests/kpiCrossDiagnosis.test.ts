@@ -448,4 +448,161 @@ describe('KPI Cross-Diagnosis Engine', () => {
     expect(earlyPlates?.missWinRate).toBe(0);
     expect(earlyPlates?.winRateGap).toBe(100);
   });
+
+  it('filters individual KPI strictly by selected roleFilter and prevents SUP games from dragging down mixed-role CS/CSD', () => {
+    const flexMember = FIXED_SQUAD_ROSTER[2]; // normally MID
+    // 2 older SUP games + 2 newer MID games for flexMember
+    const makeFlexMatch = (
+      matchId: string,
+      gameCreation: number,
+      playedRole: Role,
+      overrides: Partial<PlayerMatchMetrics>
+    ) =>
+      makeMatch({
+        matchId,
+        gameCreation,
+        players: ROLE_ORDER.map((r) => {
+          if (r === playedRole) {
+            return makePlayer(playedRole, {
+              memberKey: flexMember.memberKey,
+              displayName: flexMember.displayName,
+              ...overrides,
+            });
+          }
+          // Avoid duplicate memberKey when flexMember plays off-role
+          const p = makePlayer(r);
+          if (p.memberKey === flexMember.memberKey) {
+            return { ...p, memberKey: null, isSquadMember: false, displayName: 'Random' };
+          }
+          return p;
+        }),
+      });
+
+    const matches: AnalyzedMatch[] = [
+      makeFlexMatch('KR_FLEX_SUP_1', 1000, 'SUP', {
+        championName: 'Thresh',
+        cspm: 1.0,
+        csDiff15: -18,
+        goldDiff15: 250,
+        vspm: 2.3,
+        wardsPlaced: 22,
+        costlyDeaths: 0,
+      }),
+      makeFlexMatch('KR_FLEX_MID_1', 2000, 'MID', {
+        championName: 'Ahri',
+        cspm: 7.6,
+        csDiff15: 14,
+        goldDiff15: 600,
+        vspm: 1.2,
+        damagePerGoldRatio: 1.3,
+        effectiveDamageRatio: 60,
+      }),
+      makeFlexMatch('KR_FLEX_MID_2', 3000, 'MID', {
+        championName: 'Orianna',
+        cspm: 7.8,
+        csDiff15: 16,
+        goldDiff15: 700,
+        vspm: 1.15,
+        damagePerGoldRatio: 1.25,
+        effectiveDamageRatio: 58,
+      }),
+    ];
+
+    // ALL mode: lists both MID (2) and SUP (1), excludes SUP from CS/min & CSD@15 averages
+    const allReport = computeKpiCrossDiagnosis(matches, FIXED_SQUAD_ROSTER, {
+      targetScope: flexMember.memberKey,
+      roleFilter: 'ALL',
+    });
+    expect(allReport.matchCount).toBe(3);
+    expect(allReport.roleFilter).toBe('ALL');
+    expect(allReport.availableRoles.map((r) => [r.role, r.games])).toEqual([
+      ['MID', 2],
+      ['SUP', 1],
+    ]);
+    const allCspm = allReport.individualKpis.find((k) => k.id === 'ind_cspm');
+    expect(allCspm?.status).toBe('pass');
+    expect(allCspm?.actualDisplay).toContain('7.7'); // Not dragged down to ~5.5 by SUP 1.0 CS/m
+
+    // MID filter: 2 matches only, MID Layer 2 metrics
+    const midReport = computeKpiCrossDiagnosis(matches, FIXED_SQUAD_ROSTER, {
+      targetScope: flexMember.memberKey,
+      roleFilter: 'MID',
+    });
+    expect(midReport.matchCount).toBe(2);
+    expect(midReport.targetRole).toBe('MID');
+    expect(midReport.roleFilter).toBe('MID');
+    expect(midReport.individualThreeLayer?.roleMetrics.map((m) => m.id)).toEqual([
+      'role_mid_dpg',
+      'role_mid_effdmg',
+    ]);
+
+    // SUP filter: 1 match only, SUP CS exemption + SUP Layer 2 metrics
+    const supReport = computeKpiCrossDiagnosis(matches, FIXED_SQUAD_ROSTER, {
+      targetScope: flexMember.memberKey,
+      roleFilter: 'SUP',
+    });
+    expect(supReport.matchCount).toBe(1);
+    expect(supReport.targetRole).toBe('SUP');
+    expect(supReport.roleFilter).toBe('SUP');
+    const supCspm = supReport.individualKpis.find((k) => k.id === 'ind_cspm');
+    expect(supCspm?.status).toBe('pass');
+    expect(supCspm?.baselineDisplay).toContain('서포터 면제');
+    expect(supReport.individualThreeLayer?.roleMetrics.map((m) => m.id)).toEqual([
+      'role_sup_costly',
+      'role_sup_wards',
+    ]);
+  });
+
+  it('computes separate win/loss displays for TOP role_top_pressure and keeps ind_gd_csd_15 baselinePct consistent with fail status', () => {
+    const topMember = FIXED_SQUAD_ROSTER[0];
+    const winMatch = makeMatch({
+      matchId: 'KR_TOP_WIN',
+      win: true,
+      players: ROLE_ORDER.map((role) =>
+        role === 'TOP'
+          ? makePlayer('TOP', {
+              memberKey: topMember.memberKey,
+              win: true,
+              turretPlates: 3,
+              soloKills: 2,
+              goldDiff15: 150,
+              csDiff15: -15,
+            })
+          : makePlayer(role, { win: true })
+      ),
+    });
+    const lossMatch = makeMatch({
+      matchId: 'KR_TOP_LOSS',
+      win: false,
+      players: ROLE_ORDER.map((role) =>
+        role === 'TOP'
+          ? makePlayer('TOP', {
+              memberKey: topMember.memberKey,
+              win: false,
+              turretPlates: 0,
+              soloKills: 0,
+              goldDiff15: 150,
+              csDiff15: -15,
+            })
+          : makePlayer(role, { win: false })
+      ),
+    });
+
+    const report = computeKpiCrossDiagnosis([winMatch, lossMatch], FIXED_SQUAD_ROSTER, {
+      targetScope: topMember.memberKey,
+    });
+
+    // Bug #1 regression check: winAvgDisplay and lossAvgDisplay must differ
+    const topPressure = report.individualThreeLayer?.roleMetrics.find(
+      (m) => m.id === 'role_top_pressure'
+    );
+    expect(topPressure?.winAvgDisplay).toBe('방패 3.0 · 솔킬 2.0');
+    expect(topPressure?.lossAvgDisplay).toBe('방패 0.0 · 솔킬 0.0');
+
+    // Bug #5 regression check: +150G / -15CS is fail and baselinePct must NOT exceed 85%
+    const gdCsd = report.individualKpis.find((k) => k.id === 'ind_gd_csd_15');
+    expect(gdCsd?.status).toBe('fail');
+    expect(gdCsd?.baselinePct).toBeLessThanOrEqual(85);
+  });
 });
+
