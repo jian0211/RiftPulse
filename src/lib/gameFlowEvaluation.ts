@@ -87,6 +87,12 @@ function statusLabelOf(status: GameFlowStatus): string {
   return '보완 필요';
 }
 
+function alignStageScore(rawScore: number, status: GameFlowStatus): number {
+  if (status === 'good') return clamp(rawScore, 70, 98);
+  if (status === 'warn') return clamp(rawScore, 50, 69);
+  return clamp(rawScore, 10, 49);
+}
+
 interface MatchFlowRaw {
   win: boolean;
   gd15: number;
@@ -248,10 +254,9 @@ export function computeTeamGameFlowDiagnosis(
       : avgGd15 >= -900 && avgEarlyDeaths <= 12
         ? 'warn'
         : 'weak';
-  const s1Score = clamp(
+  const s1Score = alignStageScore(
     Math.round(55 + avgGd15 / 70 - Math.max(0, avgEarlyDeaths - 8) * 5),
-    10,
-    98
+    s1Status
   );
   const s1Split = calcWinRateSplit(benchmarkPool, (r) => r.gd15 >= 0 && r.earlyDeaths14m <= 10);
   const winGd15 = winsPool.length > 0 ? Math.round(avg(winsPool.map((r) => r.gd15))) : null;
@@ -350,14 +355,13 @@ export function computeTeamGameFlowDiagnosis(
       : avgTeamVspmSum >= 5.5 && blindRate <= 40
         ? 'warn'
         : 'weak';
-  const s2Score = clamp(
+  const s2Score = alignStageScore(
     Math.round(
       Math.min(100, (avgTeamVspmSum / 6.5) * 75) +
         (visionShareRate / 100) * 15 +
         (100 - blindRate) * 0.12
     ),
-    10,
-    98
+    s2Status
   );
   const s2Split = calcWinRateSplit(benchmarkPool, (r) => r.teamVspmSum >= 6.5 && r.visionShare4Plus);
   const winVspmSum =
@@ -445,10 +449,9 @@ export function computeTeamGameFlowDiagnosis(
       : objSecureRate >= 48 || gather3PlusRate >= 45 || avgNumAdv >= 0
         ? 'warn'
         : 'weak';
-  const s3Score = clamp(
+  const s3Score = alignStageScore(
     Math.round(objSecureRate * 0.6 + gather3PlusRate * 0.25 + (avgNumAdv + 1.5) * 10),
-    10,
-    98
+    s3Status
   );
   const s3Split = calcWinRateSplit(benchmarkPool, (r) =>
     r.objTotal > 0
@@ -549,12 +552,11 @@ export function computeTeamGameFlowDiagnosis(
       : avgPreObjDeaths <= 6 && avgIsoDeaths <= 7.5
         ? 'warn'
         : 'weak';
-  const s4Score = clamp(
+  const s4Score = alignStageScore(
     Math.round(
       92 - avgPreObjDeaths * 6.5 - Math.max(0, avgIsoDeaths - 5.5) * 3.5 - throwRate * 40
     ),
-    10,
-    98
+    s4Status
   );
   const s4Split = calcWinRateSplit(benchmarkPool, (r) => r.preObjDeaths <= 4);
   const winPreObj =
@@ -634,10 +636,9 @@ export function computeTeamGameFlowDiagnosis(
       : avgTfSurvival >= 50 || avgEffDmg >= 46
         ? 'warn'
         : 'weak';
-  const s5Score = clamp(
+  const s5Score = alignStageScore(
     Math.round(avgTfSurvival * 0.65 + avgEffDmg * 0.75 - avgMissedOpp * 4),
-    10,
-    98
+    s5Status
   );
   const s5Split = calcWinRateSplit(benchmarkPool, (r) => r.tfSurvival >= 58);
   const winTfSurv =
@@ -708,7 +709,20 @@ export function computeTeamGameFlowDiagnosis(
   const warnCount = stages.filter((s) => s.status === 'warn').length;
   const weakCount = stages.filter((s) => s.status === 'weak').length;
 
-  const sortedByStrength = [...stages].sort((a, b) => b.score - a.score);
+  const statusWeight: Record<GameFlowStatus, number> = {
+    weak: 0,
+    warn: 1,
+    good: 2,
+  };
+
+  // Strongest stage strictly prioritizes status tier (good > warn > weak) before numeric score,
+  // so a 'weak' (보완 필요) stage can NEVER beat a 'good' or 'warn' stage.
+  const sortedByStrength = [...stages].sort((a, b) => {
+    if (statusWeight[b.status] !== statusWeight[a.status]) {
+      return statusWeight[b.status] - statusWeight[a.status];
+    }
+    return b.score - a.score;
+  });
   const strongestStage = sortedByStrength[0] || null;
   const weakestStage = sortedByStrength[sortedByStrength.length - 1] || null;
 
@@ -723,15 +737,13 @@ export function computeTeamGameFlowDiagnosis(
       .join(' · ');
     headline = `${weakNames} 단계에서 흐름이 자주 끊기고 있습니다. 아래 추천 가이드를 다음 판 1순위로 적용해 보세요.`;
   } else if (weakestStage) {
-    headline = `${strongestStage?.title ?? ''}은 강점이고, ${weakestStage.title} 단계가 현재 승률을 끌어올릴 핵심 레버입니다.`;
+    headline =
+      strongestStage?.status === 'good'
+        ? `${strongestStage.title}은 강점이고, ${weakestStage.title} 단계가 현재 승률을 끌어올릴 핵심 레버입니다.`
+        : `현재 5단계 모두 양호 기준에 못 미칩니다. 상대적으로 버티는 ${strongestStage?.title ?? ''} 외에 ${weakestStage.title} 단계부터 보완해 보세요.`;
   }
 
   // Prioritize recommendations from weakest/lowest-score stages first (top 3)
-  const statusWeight: Record<GameFlowStatus, number> = {
-    weak: 0,
-    warn: 1,
-    good: 2,
-  };
   const priorityStages = [...stages]
     .sort((a, b) => {
       if (statusWeight[a.status] !== statusWeight[b.status]) {

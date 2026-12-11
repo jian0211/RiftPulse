@@ -330,13 +330,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               >
                 <div className="space-y-1.5">
                   <p className="text-xs font-medium text-[#5A665C]">
-                    <span className="font-mono text-[11px] text-[#4D7C0F] mr-1.5">02</span>
-                    가장 잘하는 단계
+                    <span
+                      className={`font-mono text-[11px] mr-1.5 ${flowStatusAccentColor(
+                        flowDiagnosis.strongestStage.status
+                      )}`}
+                    >
+                      02
+                    </span>
+                    {flowDiagnosis.strongestStage.status === 'good'
+                      ? '가장 잘하는 단계'
+                      : flowDiagnosis.strongestStage.status === 'warn'
+                        ? '상대적 안정 단계'
+                        : '상대적 양호 단계 (전반 보완)'}
                   </p>
                   <p className="text-lg font-extrabold text-[#121A14] leading-tight">
                     {flowDiagnosis.strongestStage.title}
                   </p>
-                  <p className="text-xs font-mono tabular-nums text-[#3F6212] font-bold">
+                  <p
+                    className={`text-xs font-mono tabular-nums font-bold ${flowStatusAccentColor(
+                      flowDiagnosis.strongestStage.status
+                    )}`}
+                  >
                     {flowDiagnosis.strongestStage.primaryLabel}{' '}
                     {flowDiagnosis.strongestStage.primaryValue}
                   </p>
@@ -365,8 +379,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               >
                 <div className="space-y-1.5">
                   <p className="text-xs font-medium text-[#5A665C]">
-                    <span className="font-mono text-[11px] text-[#BE123C] mr-1.5">03</span>
-                    가장 보완이 필요한 단계
+                    <span
+                      className={`font-mono text-[11px] mr-1.5 ${flowStatusAccentColor(
+                        flowDiagnosis.weakestStage.status
+                      )}`}
+                    >
+                      03
+                    </span>
+                    {flowDiagnosis.weakestStage.status === 'good'
+                      ? '다음으로 다듬을 단계'
+                      : '가장 보완이 필요한 단계'}
                   </p>
                   <p className="text-lg font-extrabold text-[#121A14] leading-tight">
                     {flowDiagnosis.weakestStage.title}

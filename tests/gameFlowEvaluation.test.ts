@@ -364,4 +364,38 @@ describe('computeTeamGameFlowDiagnosis', () => {
     expect(smallRisk?.score).toBe(largeRisk?.score);
     expect(largeRisk?.score).toBeGreaterThan(50);
   });
+
+  it('never picks a weak (보완 필요) stage as strongestStage when a good or warn stage exists', () => {
+    const match = makeMatch({
+      win: false,
+      goldDiff15: 300, // Stage 1 good
+      objectiveWindows: [
+        {
+          timestampSec: 900,
+          objectiveType: 'DRAGON',
+          securedByUs: true,
+          allyWardsPlaced60s: 0,
+          allyWardsCleared60s: 0,
+          enemyWardsPlaced60s: 3,
+          allyNearCount: 4,
+          enemyNearCount: 3,
+          setupPhase: { status: 'blind', label: '블라인드', summary: '블라인드 진입' },
+          aftermathRating: 'clean_reset',
+        },
+      ],
+    });
+    // Set team VSPM sum to ~5.65 while blindRate is 100% -> Stage 2 must be 'weak'
+    match.players[0].vspm = 0.9;
+    match.players[1].vspm = 1.4;
+    match.players[2].vspm = 0.95;
+    match.players[3].vspm = 0.8;
+    match.players[4].vspm = 1.6;
+
+    const res = computeTeamGameFlowDiagnosis([match]);
+    const visionStage = res.stages.find((s) => s.id === 'vision_control');
+    expect(visionStage?.status).toBe('weak');
+    expect(visionStage?.score).toBeLessThan(50);
+    expect(res.strongestStage?.id).not.toBe('vision_control');
+    expect(res.strongestStage?.status).toBe('good');
+  });
 });
