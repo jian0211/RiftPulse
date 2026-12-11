@@ -237,8 +237,8 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
   const individualLayerRadar = useMemo(() => {
     const tl = report.individualThreeLayer;
     if (!tl) return [];
-    const rolePct = Math.min(130, Math.round((tl.roleScore / 24) * 100));
-    const archPct = Math.min(130, Math.round((tl.archetypeScore / 24) * 100));
+    const rolePct = Math.min(140, Math.round((tl.roleScore / 22.5) * 100));
+    const archPct = Math.min(140, Math.round((tl.archetypeScore / 22.5) * 100));
     return [
       ...tl.commonMetrics.map((m) => ({
         axis: m.shortLabel,
@@ -255,8 +255,9 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
         actual: rolePct,
         baseline: 100,
         actualDisplay: `${tl.roleScore} / 30점`,
-        baselineDisplay: '≥ 24 / 30점',
-        statusLabel: tl.roleScore >= 24 ? '충족' : tl.roleScore >= 18 ? '주의' : '미달',
+        baselineDisplay: '≥ 22.5 / 30점',
+        statusLabel:
+          tl.roleScore >= 22.5 ? '충족' : tl.roleScore >= 16.5 ? '주의' : '미달',
       },
       {
         axis: '챔프 성향',
@@ -264,9 +265,13 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
         actual: archPct,
         baseline: 100,
         actualDisplay: `${tl.archetypeScore} / 30점`,
-        baselineDisplay: '≥ 24 / 30점',
+        baselineDisplay: '≥ 22.5 / 30점',
         statusLabel:
-          tl.archetypeScore >= 24 ? '충족' : tl.archetypeScore >= 18 ? '주의' : '미달',
+          tl.archetypeScore >= 22.5
+            ? '충족'
+            : tl.archetypeScore >= 16.5
+              ? '주의'
+              : '미달',
       },
     ];
   }, [report.individualThreeLayer]);
@@ -405,8 +410,8 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
             />
             <XAxis
               type="number"
-              domain={[0, 130]}
-              ticks={[0, 50, 100, 130]}
+              domain={[0, 140]}
+              ticks={[0, 50, 100, 140]}
               tickFormatter={(v) => (v === 100 ? '기준' : `${v}%`)}
               tick={{ fill: '#5A665C', fontSize: 10, fontFamily: 'monospace' }}
               axisLine={{ stroke: '#E1E5DC' }}
@@ -871,7 +876,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                       tick={{ fill: '#121A14', fontSize: 11, fontWeight: 700 }}
                     />
                     <PolarRadiusAxis
-                      domain={[0, 130]}
+                      domain={[0, 140]}
                       tick={false}
                       axisLine={false}
                     />

@@ -553,7 +553,7 @@ describe('KPI Cross-Diagnosis Engine', () => {
     ]);
   });
 
-  it('computes separate win/loss displays for TOP role_top_pressure and keeps ind_gd_csd_15 baselinePct consistent with fail status', () => {
+  it('computes separate win/loss displays for TOP role_top_pressure, avoids turret damage double-counting, and keeps ind_gd_csd_15 baselinePct consistent with fail status', () => {
     const topMember = FIXED_SQUAD_ROSTER[0];
     const winMatch = makeMatch({
       matchId: 'KR_TOP_WIN',
@@ -563,7 +563,8 @@ describe('KPI Cross-Diagnosis Engine', () => {
           ? makePlayer('TOP', {
               memberKey: topMember.memberKey,
               win: true,
-              turretPlates: 3,
+              damageDealtToObjectives: 10000,
+              damageDealtToTurrets: 9000,
               soloKills: 2,
               goldDiff15: 150,
               csDiff15: -15,
@@ -579,7 +580,8 @@ describe('KPI Cross-Diagnosis Engine', () => {
           ? makePlayer('TOP', {
               memberKey: topMember.memberKey,
               win: false,
-              turretPlates: 0,
+              damageDealtToObjectives: 2000,
+              damageDealtToTurrets: 0,
               soloKills: 0,
               goldDiff15: 150,
               csDiff15: -15,
@@ -596,8 +598,14 @@ describe('KPI Cross-Diagnosis Engine', () => {
     const topPressure = report.individualThreeLayer?.roleMetrics.find(
       (m) => m.id === 'role_top_pressure'
     );
-    expect(topPressure?.winAvgDisplay).toBe('방패 3.0 · 솔킬 2.0');
-    expect(topPressure?.lossAvgDisplay).toBe('방패 0.0 · 솔킬 0.0');
+    expect(topPressure?.winAvgDisplay).toBe('포탑 9.0k · 솔킬 2.0');
+    expect(topPressure?.lossAvgDisplay).toBe('포탑 0 · 솔킬 0.0');
+
+    // Objective/turret double-counting regression check: avg of 10k & 2k = 6.0k (NOT 10.5k)
+    const objConv = report.personalTeamContribution?.rows.find(
+      (r) => r.id === 'contrib_obj_turret_conv'
+    );
+    expect(objConv?.actualDisplay).toBe('6.0k');
 
     // Bug #5 regression check: +150G / -15CS is fail and baselinePct must NOT exceed 85%
     const gdCsd = report.individualKpis.find((k) => k.id === 'ind_gd_csd_15');

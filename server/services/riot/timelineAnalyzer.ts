@@ -1869,7 +1869,7 @@ export function parseRiotMatchAndTimeline(
         if (
           firstCoreSec === null &&
           !NON_CORE_ITEMS.has(itemId) &&
-          (LEGENDARY_ITEM_NAMES[itemId] || (itemId >= 3000 && Number(ie.timestamp) >= 360000))
+          (LEGENDARY_ITEM_NAMES[itemId] || (itemId >= 2500 && Number(ie.timestamp) >= 540000))
         ) {
           firstCoreSec = Math.round(Number(ie.timestamp || 0) / 1000);
           firstCoreItemName = LEGENDARY_ITEM_NAMES[itemId] || `코어 #${itemId}`;

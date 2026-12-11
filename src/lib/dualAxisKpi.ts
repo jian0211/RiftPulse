@@ -144,9 +144,9 @@ export const ROLE_CORE_LAYER2_SPEC: Record<
       desc: '교환 이득 없이 무리하게 내준 손해 데스를 억제해 사이드 주도권 유지',
     },
     {
-      label: '사이드 압박 · 포탑 방패',
-      baseline: '방패+솔로킬 지수 ≥ 1.2 (방패 1칸 + 솔킬 1.2점)',
-      desc: '1:1 라인전 우세를 포탑 방패 채굴 또는 솔로킬 압박으로 환산',
+      label: '사이드 압박 (포탑 철거 · 솔로킬)',
+      baseline: '포탑 딜 ≥ 7k · 솔킬 ≥ 1.5 (압박 지수 ≥ 1.0)',
+      desc: '1:1 라인전 주도권을 실제 사이드 포탑 철거 화력과 솔로킬 압박으로 환산',
     },
   ],
   JUG: [
@@ -180,9 +180,9 @@ export const ROLE_CORE_LAYER2_SPEC: Record<
       desc: '팀 자원을 투자받는 주력 캐리로서 최고 수준의 골드당 딜 효율 달성',
     },
     {
-      label: '안전 성장 · 1코어 템포',
-      baseline: '1코어 완성 ≤ 13.5분',
-      desc: '초중반 안정적 성장으로 1코어 타이밍과 중반 화력 공백 차단',
+      label: '손해 데스 억제 (원딜 생존)',
+      baseline: '≤ 1.5회/판',
+      desc: '교환 이득 없는 무리한 데스를 억제해 팀 주력 화력 공백 차단',
     },
   ],
   SUP: [
@@ -220,19 +220,19 @@ export const PERSONAL_CONTRIB_BASELINE_SPEC: Array<{
   {
     id: 'contrib_vision_share',
     name: '제어와드 · 시야 제거 분담',
-    baseline: '정글·서폿 ≥ 8회 / 라이너 ≥ 4회 (제어와드+와드 제거)',
+    baseline: '서폿 ≥ 16회 / 정글 ≥ 13회 / 미드·원딜 ≥ 7회 / 탑 ≥ 5회',
     whyTeamContrib: '서포터 단독 부담을 덜어주고 팀 전체 시야 싸움에 분담한 기여',
   },
   {
     id: 'contrib_obj_turret_conv',
     name: '오브젝트 · 포탑 전환 기여',
-    baseline: '정글 ≥ 14k / 탑·원딜 ≥ 8k / 미드 ≥ 6k / 서폿 ≥ 2.5k',
-    whyTeamContrib: '개인 성장을 드래곤·바론·포탑 철거 등 팀 승리 목표로 환원한 화력',
+    baseline: '정글 ≥ 22k / 원딜 ≥ 12k / 탑 ≥ 9k / 미드 ≥ 8k / 서폿 ≥ 2k',
+    whyTeamContrib: '개인 성장을 드래곤·바론·포탑 철거 등 팀 승리 목표로 환원한 순수 오브젝트·포탑 화력',
   },
   {
     id: 'contrib_tf_survival',
     name: '한타 생존 · 지속 기여',
-    baseline: '12분+ 다수 교전 생존율 ≥ 58%',
+    baseline: '12분+ 다수 교전 생존율 ≥ 58% (민감 구간 38~68%)',
     whyTeamContrib: '팀 한타에서 끝까지 살아남아 후속 오브젝트·포탑 턴까지 이어간 지속력',
   },
 ];
@@ -324,11 +324,14 @@ export function scoreToBand(score: number, cappedAtB = false): ScoreBandResult {
 
 function baselinePctToPoints(baselinePct: number | null, maxPoints: number): number {
   if (baselinePct === null) return 0;
-  // 100% Baseline = 85% of maxPoints (e.g. 17/20), 120%+ = 100% of maxPoints
+  // Sharpened discrimination curve:
+  // - 0% ~ 100%: linear from 0 to 75% of maxPoints (no artificial 15% free floor)
+  // - 100% Baseline = 75% of maxPoints (B-grade / 양호)
+  // - 100% ~ 140%: scales smoothly from 75% to 100% of maxPoints (A/S requires exceeding baseline)
   const ratio =
     baselinePct >= 100
-      ? 0.85 + Math.min(1, (baselinePct - 100) / 22) * 0.15
-      : Math.max(0.15, (baselinePct / 100) * 0.85);
+      ? 0.75 + Math.min(1, (baselinePct - 100) / 40) * 0.25
+      : Math.max(0, (baselinePct / 100) * 0.75);
   return Math.round(clamp(ratio * maxPoints, 0, maxPoints) * 10) / 10;
 }
 
@@ -493,7 +496,7 @@ function evaluateLayer2ForSingleRole(
     }
   ): IndividualLayerMetricRow => {
     const cur = avg(values);
-    const pct = clamp(Math.round(calcPct(cur)), 0, 130);
+    const pct = clamp(Math.round(calcPct(cur)), 0, 140);
     const status = calcStatus(cur);
     return {
       id,
@@ -527,9 +530,10 @@ function evaluateLayer2ForSingleRole(
     const costly = (a: AppearanceSample) =>
       a.player.costlyDeaths ?? Math.max(0, a.player.totalDeaths - 2);
     const pressure = (a: AppearanceSample) =>
-      (a.player.turretPlates || 0) + (a.player.soloKills || 0) * 1.2;
+      ((a.player.damageDealtToTurrets || 0) / 7000) * 0.6 +
+      ((a.player.soloKills || 0) / 1.5) * 0.4;
     const fmtTopPressure = (slice: AppearanceSample[]) =>
-      `방패 ${avg(slice.map((a) => a.player.turretPlates || 0)).toFixed(1)} · 솔킬 ${avg(
+      `포탑 ${fmtK(avg(slice.map((a) => a.player.damageDealtToTurrets || 0)))} · 솔킬 ${avg(
         slice.map((a) => a.player.soloKills || 0)
       ).toFixed(1)}`;
 
@@ -543,22 +547,22 @@ function evaluateLayer2ForSingleRole(
         winApps.map(costly),
         lossApps.map(costly),
         (v) => `${v.toFixed(1)}회`,
-        (v) => (v <= 1.5 ? 100 + (1.5 - v) * 18 : Math.max(15, 100 - (v - 1.5) * 32)),
+        (v) => (v <= 1.5 ? 100 + (1.5 - v) * 25 : Math.max(0, 100 - (v - 1.5) * 35)),
         (v) => (v <= 1.5 ? 'pass' : v <= 2.4 ? 'warn' : 'fail'),
         '사이드 라인전 중 교환 이득 없는 손해 데스를 줄여 스노우볼을 차단합니다.'
       ),
       evalMetric(
         'role_top_pressure',
-        '사이드 압박 (포탑 방패 · 솔로킬)',
+        '사이드 압박 (포탑 철거 · 솔로킬)',
         '사이드 압박',
-        '방패+솔로킬 지수 ≥ 1.2',
+        '포탑 ≥ 7k · 솔킬 ≥ 1.5',
         apps.map(pressure),
         winApps.map(pressure),
         lossApps.map(pressure),
         (v) => `지수 ${v.toFixed(2)}`,
-        (v) => (v / 1.2) * 100,
-        (v) => (v >= 1.2 ? 'pass' : v >= 0.7 ? 'warn' : 'fail'),
-        '탑 라인 주도권을 포탑 방패 채굴 또는 1:1 솔로킬 압박으로 환산한 지표입니다.',
+        (v) => v * 100,
+        (v) => (v >= 1.0 ? 'pass' : v >= 0.7 ? 'warn' : 'fail'),
+        '탑 라인 주도권을 실제 사이드 포탑 철거 화력(60%)과 1:1 솔로킬 압박(40%)으로 환산한 지표입니다.',
         {
           actual: fmtTopPressure(apps),
           win: winApps.length > 0 ? fmtTopPressure(winApps) : null,
@@ -608,10 +612,8 @@ function evaluateLayer2ForSingleRole(
 
   if (role === 'ADC') {
     const dpg = (a: AppearanceSample) => a.player.damagePerGoldRatio || 0;
-    const coreMin = (a: AppearanceSample) =>
-      typeof a.player.firstCoreSec === 'number' && a.player.firstCoreSec > 0
-        ? a.player.firstCoreSec / 60
-        : 13.5;
+    const costly = (a: AppearanceSample) =>
+      a.player.costlyDeaths ?? Math.max(0, a.player.totalDeaths - 2);
 
     return [
       evalMetric(
@@ -628,17 +630,17 @@ function evaluateLayer2ForSingleRole(
         '원딜 핵심 임무인 골드당 챔피언 딜량 효율을 기준(1.25)과 비교합니다.'
       ),
       evalMetric(
-        'role_adc_core',
-        '1코어 완성 템포',
-        '1코어 템포',
-        '≤ 13.5분',
-        apps.map(coreMin),
-        winApps.map(coreMin),
-        lossApps.map(coreMin),
-        (v) => `${v.toFixed(1)}분`,
-        (v) => (v <= 13.5 ? 100 + (13.5 - v) * 12 : Math.max(20, 100 - (v - 13.5) * 18)),
-        (v) => (v <= 13.5 ? 'pass' : v <= 15.2 ? 'warn' : 'fail'),
-        '초반 안전 성장을 통해 첫 코어 아이템 타이밍을 제때 맞췄는지 점검합니다.'
+        'role_adc_costly',
+        '손해 데스 억제 (원딜 생존)',
+        '손해 데스 억제',
+        '≤ 1.5회/판',
+        apps.map(costly),
+        winApps.map(costly),
+        lossApps.map(costly),
+        (v) => `${v.toFixed(1)}회`,
+        (v) => (v <= 1.5 ? 100 + (1.5 - v) * 25 : Math.max(0, 100 - (v - 1.5) * 35)),
+        (v) => (v <= 1.5 ? 'pass' : v <= 2.4 ? 'warn' : 'fail'),
+        '교환 이득 없이 무리하게 내준 손해 데스를 억제해 팀 주력 딜러 공백을 차단합니다.'
       ),
     ];
   }
@@ -658,7 +660,7 @@ function evaluateLayer2ForSingleRole(
         winApps.map(costly),
         lossApps.map(costly),
         (v) => `${v.toFixed(1)}회`,
-        (v) => (v <= 1.5 ? 100 + (1.5 - v) * 18 : Math.max(15, 100 - (v - 1.5) * 32)),
+        (v) => (v <= 1.5 ? 100 + (1.5 - v) * 25 : Math.max(0, 100 - (v - 1.5) * 35)),
         (v) => (v <= 1.5 ? 'pass' : v <= 2.5 ? 'warn' : 'fail'),
         '시야 장악과 로밍 과정에서 불필요한 데스로 팀 턴을 잃지 않았는지 봅니다.'
       ),
@@ -897,7 +899,7 @@ export function buildIndividualThreeLayerScore(
   const perDutyMax = topDuties.length > 0 ? Math.round((30 / topDuties.length) * 10) / 10 : 15;
   const archetypeMetrics: IndividualLayerMetricRow[] = topDuties.map((d, idx) => {
     const avgScore20 = avg(d.scores);
-    const pct = clamp(Math.round((avgScore20 / 16) * 100), 0, 130);
+    const pct = clamp(Math.round((avgScore20 / 15) * 100), 0, 140);
     const pts = Math.round(clamp((avgScore20 / 20) * perDutyMax, 0, perDutyMax) * 10) / 10;
     const status: KpiStatus =
       avgScore20 >= 15 ? 'pass' : avgScore20 >= 11 ? 'warn' : 'fail';
@@ -967,15 +969,18 @@ export function buildPersonalTeamContributionScore(
     distinctRoles.length === 1 ? distinctRoles[0] : targetRole || 'MID';
 
   const kpTargetOf = (r: Role) => (r === 'JUG' || r === 'SUP' ? 62 : r === 'TOP' ? 45 : 55);
-  const visShareTargetOf = (r: Role) => (r === 'SUP' || r === 'JUG' ? 8 : 4);
+  const visShareTargetOf = (r: Role) =>
+    r === 'SUP' ? 16 : r === 'JUG' ? 13 : r === 'TOP' ? 5 : 7;
   const convTargetOf = (r: Role) =>
     r === 'JUG'
-      ? 14000
-      : r === 'TOP' || r === 'ADC'
-        ? 8000
-        : r === 'MID'
-          ? 6000
-          : 2500;
+      ? 22000
+      : r === 'ADC'
+        ? 12000
+        : r === 'TOP'
+          ? 9000
+          : r === 'MID'
+            ? 8000
+            : 2000;
 
   // 1. Pre-objective deaths (<= 0.7 / game)
   const preObjAvg = avg(apps.map((a) => a.player.preObjectiveDeaths || 0));
@@ -987,11 +992,11 @@ export function buildPersonalTeamContributionScore(
   const preObjPct = clamp(
     Math.round(
       preObjAvg <= 0.7
-        ? 100 + (0.7 - preObjAvg) * 35
-        : Math.max(12, 100 - (preObjAvg - 0.7) * 45)
+        ? 100 + (0.7 - preObjAvg) * 55
+        : Math.max(0, 100 - (preObjAvg - 0.7) * 55)
     ),
     0,
-    130
+    140
   );
   const preObjStatus: KpiStatus =
     preObjAvg <= 0.7 ? 'pass' : preObjAvg <= 1.3 ? 'warn' : 'fail';
@@ -1008,11 +1013,11 @@ export function buildPersonalTeamContributionScore(
       apps.length) *
       100
   );
-  const kpPct = clamp(Math.round(kpRatioAvg * 100), 0, 130);
+  const kpPct = clamp(Math.round(kpRatioAvg * 100), 0, 140);
   const kpStatus: KpiStatus =
     kpRatioAvg >= 1.0 ? 'pass' : kpRatioAvg >= 0.82 ? 'warn' : 'fail';
 
-  // 3. Control Wards + Wards Killed Share — per-game role-aware
+  // 3. Control Wards + Wards Killed Share — per-game role-aware (calibrated for 5-stack)
   const visShareVal = (a: AppearanceSample) =>
     (a.player.controlWardsBought || 0) + (a.player.wardsKilled || 0);
   const visShareAvg = avg(apps.map(visShareVal));
@@ -1024,17 +1029,16 @@ export function buildPersonalTeamContributionScore(
       apps.length) *
       100
   );
-  const visSharePct = clamp(Math.round(visShareRatioAvg * 100), 0, 130);
+  const visSharePct = clamp(Math.round(visShareRatioAvg * 100), 0, 140);
   const visShareStatus: KpiStatus =
     visShareRatioAvg >= 1.0
       ? 'pass'
-      : visShareRatioAvg >= 0.65
+      : visShareRatioAvg >= 0.7
         ? 'warn'
         : 'fail';
 
-  // 4. Objective + Turret Conversion Damage — per-game role-aware
-  const convVal = (a: AppearanceSample) =>
-    (a.player.damageDealtToObjectives || 0) + (a.player.damageDealtToTurrets || 0);
+  // 4. Objective + Turret Conversion Damage — Riot's damageDealtToObjectives already includes turret damage (no double-counting!)
+  const convVal = (a: AppearanceSample) => a.player.damageDealtToObjectives || 0;
   const convAvg = avg(apps.map(convVal));
   const convRatioAvg = avg(
     apps.map((a) => convVal(a) / convTargetOf(a.player.role))
@@ -1044,15 +1048,15 @@ export function buildPersonalTeamContributionScore(
       apps.length) *
       100
   );
-  const convPct = clamp(Math.round(convRatioAvg * 100), 0, 130);
+  const convPct = clamp(Math.round(convRatioAvg * 100), 0, 140);
   const convStatus: KpiStatus =
     convRatioAvg >= 1.0
       ? 'pass'
-      : convRatioAvg >= 0.7
+      : convRatioAvg >= 0.72
         ? 'warn'
         : 'fail';
 
-  // 5. Teamfight Survival Rate (12m+)
+  // 5. Teamfight Survival Rate (12m+) — sharpened sensitivity around 38%~68% band
   const tfTarget = 58;
   const tfAvg = avg(apps.map((a) => a.player.teamfightSurvivalRate ?? 55));
   const tfPassRate = Math.round(
@@ -1061,9 +1065,17 @@ export function buildPersonalTeamContributionScore(
       apps.length) *
       100
   );
-  const tfPct = clamp(Math.round((tfAvg / tfTarget) * 100), 0, 130);
+  const tfPct = clamp(
+    Math.round(
+      tfAvg >= tfTarget
+        ? 100 + ((tfAvg - tfTarget) / 10) * 40
+        : Math.max(0, ((tfAvg - 38) / 20) * 100)
+    ),
+    0,
+    140
+  );
   const tfStatus: KpiStatus =
-    tfAvg >= tfTarget ? 'pass' : tfAvg >= 48 ? 'warn' : 'fail';
+    tfAvg >= tfTarget ? 'pass' : tfAvg >= 50 ? 'warn' : 'fail';
 
   const makeRow = (
     id: PersonalContribKpiId,
@@ -1143,7 +1155,7 @@ export function buildPersonalTeamContributionScore(
       '팀 제어와드 · 와드 제거 분담',
       '제어·제거 분담',
       isMixedRoles
-        ? '포지션별 기준 (라이너 ≥ 4 · 정글/서폿 ≥ 8)'
+        ? '포지션별 기준 (탑 5 · 미드/원딜 7 · 정글 13 · 서폿 16)'
         : `${ROLE_LABELS[singleRole]} ≥ ${visShareTargetOf(singleRole)}회/판`,
       `${visShareAvg.toFixed(1)}회 (제어 ${avg(
         apps.map((a) => a.player.controlWardsBought || 0)
@@ -1153,14 +1165,14 @@ export function buildPersonalTeamContributionScore(
       visSharePct,
       visSharePassRate,
       visShareStatus,
-      '제어와드 구매와 적 와드 제거를 통해 팀 시야 장악 부담을 분담한 기여도입니다.'
+      '제어와드 구매와 적 와드 제거를 통해 5인 큐 팀 시야 장악 부담을 분담한 기여도입니다.'
     ),
     makeRow(
       'contrib_obj_turret_conv',
       '오브젝트 · 포탑 전환 기여',
       '오브젝트·포탑 전환',
       isMixedRoles
-        ? '포지션별 기준 (정글 14k · 탑/원딜 8k · 미드 6k · 서폿 2.5k)'
+        ? '포지션별 기준 (정글 22k · 원딜 12k · 탑 9k · 미드 8k · 서폿 2k)'
         : `${ROLE_LABELS[singleRole]} ≥ ${fmtK(convTargetOf(singleRole))}`,
       isMixedRoles ? `${fmtK(convAvg)} (달성률 ${convPct}%)` : fmtK(convAvg),
       winApps.length > 0 ? fmtK(avg(winApps.map(convVal))) : null,
@@ -1168,7 +1180,7 @@ export function buildPersonalTeamContributionScore(
       convPct,
       convPassRate,
       convStatus,
-      '개인 성장을 드래곤·바론·포탑 철거 등 팀 승리 이득으로 환원한 합산 화력입니다.'
+      '개인 성장을 드래곤·바론·포탑 철거 등 팀 승리 목표로 환원한 순수 오브젝트·포탑 화력입니다(포탑 딜 중복 합산 제거).'
     ),
     makeRow(
       'contrib_tf_survival',

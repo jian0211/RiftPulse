@@ -409,7 +409,7 @@ export const CROSS_DIAGNOSIS_RULES: Array<{
 ];
 
 function clampPct(n: number): number {
-  return Math.max(0, Math.min(130, Math.round(n)));
+  return Math.max(0, Math.min(140, Math.round(n)));
 }
 
 const HORIZON_LABELS: Record<KpiHorizon, string> = {
