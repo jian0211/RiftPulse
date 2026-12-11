@@ -4,10 +4,15 @@ import {
   ArrowUpRight,
   Bot,
   Minus,
+  Target,
   TrendingUp,
 } from 'lucide-react';
 import { CoachAgentView } from './CoachAgentView';
 import { DeathHeatmap } from './DeathHeatmap';
+import {
+  KpiCrossDiagnosisPanel,
+  type KpiActionPayload,
+} from './KpiCrossDiagnosisPanel';
 import { computeTeamAnalytics, formatSigned } from '../lib/analyticsEngine';
 import { computeTeamFourPillarSummary } from '../lib/winPillars';
 import {
@@ -27,14 +32,16 @@ interface TrendsAndCoachViewProps {
   syncing: boolean;
   syncError: string | null;
   externalReport?: AiCoachReport | null;
-  initialSubTab?: SubTab;
+  initialSubTab?: TrendsSubTab;
   onReportUpdated?: (report: AiCoachReport | null) => void;
   onAccumulateMatches: () => Promise<void>;
   onAddCoachAction: (action: AiCoachRecommendedAction) => Promise<void>;
   onSelectMember: (memberKey: string) => void;
+  onGoToPrinciples?: () => void;
+  onAddAction?: (payload: KpiActionPayload) => Promise<void> | void;
 }
 
-type SubTab = 'trends' | 'coach';
+export type TrendsSubTab = 'trends' | 'kpi' | 'coach';
 
 interface TrendDeltaMetric {
   key: string;
@@ -59,8 +66,10 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
   onAccumulateMatches,
   onAddCoachAction,
   onSelectMember,
+  onGoToPrinciples,
+  onAddAction,
 }) => {
-  const [subTab, setSubTab] = useState<SubTab>(initialSubTab);
+  const [subTab, setSubTab] = useState<TrendsSubTab>(initialSubTab);
 
   React.useEffect(() => {
     setSubTab(initialSubTab);
@@ -210,6 +219,18 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('kpi')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
+              subTab === 'kpi'
+                ? 'bg-[#132118] text-[#F7FAF7]'
+                : 'text-[#5A665C] hover:text-[#121A14]'
+            }`}
+          >
+            <Target className={`w-3.5 h-3.5 ${subTab === 'kpi' ? 'text-[#84CC16]' : ''}`} />
+            <span>2축 팀 KPI 교차 진단</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('coach')}
             className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
               subTab === 'coach'
@@ -225,7 +246,9 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
         <p className="text-xs text-[#5A665C]">
           {subTab === 'trends'
             ? '이전 경기 대비 최근 좋아진 부분과 아직 보완할 부분을 한눈에 비교합니다.'
-            : '최대 100경기 누적 데이터 기반 AI 감독 종합 진단 및 1:1 전술 질의응답'}
+            : subTab === 'kpi'
+              ? '팀 운영 KPI 100점과 개인 토탈 평균을 5대 역량 레이더·4사분면·세부 바 차트로 정밀 교차 진단합니다.'
+              : '최대 100경기 누적 데이터 기반 AI 감독 종합 진단 및 1:1 전술 질의응답'}
         </p>
       </div>
 
@@ -241,6 +264,15 @@ export const TrendsAndCoachView: React.FC<TrendsAndCoachViewProps> = ({
           onAccumulateMatches={onAccumulateMatches}
           onAddCoachAction={onAddCoachAction}
           onSelectMember={onSelectMember}
+        />
+      ) : subTab === 'kpi' ? (
+        <KpiCrossDiagnosisPanel
+          mode="overview"
+          matches={sortedMatches}
+          roster={roster}
+          onSelectMember={onSelectMember}
+          onGoToPrinciples={onGoToPrinciples}
+          onAddAction={onAddAction}
         />
       ) : sortedMatches.length === 0 ? (
         <div className="rp-card p-10 text-center text-sm text-[#5A665C]">

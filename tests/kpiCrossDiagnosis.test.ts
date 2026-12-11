@@ -1,0 +1,451 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeKpiCrossDiagnosis,
+  computeTeamKpiWinEvidence,
+} from '../src/lib/kpiCrossDiagnosis.ts';
+import { FIXED_SQUAD_ROSTER } from '../server/config/roster.ts';
+import type {
+  AnalyzedMatch,
+  PlayerMatchMetrics,
+  Role,
+} from '../src/types/analytics.ts';
+
+const ROLE_ORDER: Role[] = ['TOP', 'JUG', 'MID', 'ADC', 'SUP'];
+
+function makePlayer(
+  role: Role,
+  overrides: Partial<PlayerMatchMetrics> = {}
+): PlayerMatchMetrics {
+  const idx = ROLE_ORDER.indexOf(role);
+  const member = FIXED_SQUAD_ROSTER[idx] ?? FIXED_SQUAD_ROSTER[0];
+  return {
+    memberKey: member.memberKey,
+    isSquadMember: true,
+    role,
+    displayName: member.displayName,
+    gameName: member.gameName,
+    tagLine: member.tagLine,
+    championName: 'Ahri',
+    kills: 6,
+    deaths: 2,
+    assists: 8,
+    win: true,
+    csDiff10: 5,
+    csDiff15: 12,
+    goldDiff10: 300,
+    goldDiff15: 550,
+    xpDiff10: 150,
+    xpDiff15: 320,
+    turretPlates: 1,
+    controlWardsBought: 2,
+    wardsPlaced: 14,
+    wardsKilled: 5,
+    visionScore: 36,
+    vspm: role === 'JUG' || role === 'SUP' ? 2.2 : 1.15,
+    trinketSwapSec: 540,
+    isolatedDeaths: 0,
+    preObjectiveDeaths: 0,
+    totalDeaths: 2,
+    firstCoreItemName: 'Malignance',
+    firstCoreSec: 720,
+    goldHoardMinutes: 3,
+    goldShare: 20,
+    damageShare: 22,
+    tankShare: 18,
+    damagePerGoldRatio: 1.35,
+    killParticipation: 68,
+    valueDeaths: 1,
+    costlyDeaths: 0,
+    effectiveDamage: 14000,
+    totalChampionDamage: 24000,
+    effectiveDamageRatio: 58,
+    damageDealtToObjectives: 12000,
+    damageDealtToTurrets: 5000,
+    timeCCingOthers: 22,
+    damageSelfMitigated: 14000,
+    teamfightSurvivalRate: 76,
+    cspm: role === 'SUP' ? 1.1 : role === 'JUG' ? 6.2 : 7.4,
+    gpm: 440,
+    soloKills: 1,
+    firstBloodInvolved: false,
+    ...overrides,
+  };
+}
+
+function makeMatch(overrides: Partial<AnalyzedMatch> = {}): AnalyzedMatch {
+  const players =
+    overrides.players ?? ROLE_ORDER.map((role) => makePlayer(role));
+
+  return {
+    matchId: 'KR_KPI_001',
+    queueId: 440,
+    queueLabel: '자유랭크',
+    gameCreation: Date.now(),
+    gameDurationSec: 1800,
+    gameVersion: '15.10.1',
+    win: true,
+    ourTeamId: 100,
+    matchedRosterCount: 5,
+    compTag: '한타 조합',
+    earlySkirmishes: [],
+    missedOpportunities: [],
+    note: '',
+    source: 'riot',
+    players,
+    goldDiff15: 1800,
+    goldTimeline: [
+      { minute: 0, teamGoldDiff: 0 },
+      { minute: 15, teamGoldDiff: 1800 },
+      { minute: 25, teamGoldDiff: 5200 },
+    ],
+    objectiveWindows: [
+      {
+        objectiveType: 'DRAGON',
+        timestampSec: 600,
+        securedByUs: true,
+        allyWardsPlaced60s: 2,
+        allyWardsCleared60s: 1,
+        enemyWardsPlaced60s: 1,
+        allyNearCount: 4,
+        enemyNearCount: 3,
+        afterTurretsTaken: 1,
+        aftermathRating: 'snowball',
+      },
+      {
+        objectiveType: 'BARON_NASHOR',
+        timestampSec: 1440,
+        securedByUs: true,
+        allyWardsPlaced60s: 3,
+        allyWardsCleared60s: 2,
+        enemyWardsPlaced60s: 1,
+        allyNearCount: 5,
+        enemyNearCount: 2,
+        afterTurretsTaken: 2,
+        aftermathRating: 'snowball',
+      },
+    ],
+    deathEvents: [],
+    throwPoint: null,
+    ...overrides,
+  };
+}
+
+describe('KPI Cross-Diagnosis Engine', () => {
+  it('handles empty match list gracefully with missing status', () => {
+    const report = computeKpiCrossDiagnosis([], FIXED_SQUAD_ROSTER);
+    expect(report.matchCount).toBe(0);
+    expect(report.individualKpis).toHaveLength(5);
+    expect(report.teamKpis).toHaveLength(5);
+    expect(report.individualKpis.every((k) => k.status === 'missing')).toBe(true);
+    expect(report.teamKpis.every((k) => k.status === 'missing')).toBe(true);
+    expect(report.topActions).toHaveLength(0);
+    expect(report.individualTopActions).toHaveLength(0);
+  });
+
+  it('classifies ideal_sync when both individual and team KPIs meet baseline', () => {
+    const m1 = makeMatch({ matchId: 'KR_SYNC_1', gameCreation: 1000 });
+    const m2 = makeMatch({ matchId: 'KR_SYNC_2', gameCreation: 2000 });
+
+    const report = computeKpiCrossDiagnosis([m1, m2], FIXED_SQUAD_ROSTER);
+
+    expect(report.matchCount).toBe(2);
+    expect(report.individualSummary.pass).toBe(5);
+    expect(report.teamSummary.pass).toBe(5);
+    expect(report.individualKpis.every((k) => typeof k.baselinePct === 'number' && k.baselinePct >= 100)).toBe(true);
+    expect(report.teamKpis.every((k) => typeof k.baselinePct === 'number' && k.baselinePct >= 100)).toBe(true);
+    expect(report.crossDiagnosis.patternId).toBe('ideal_sync');
+    expect(report.competencies).toHaveLength(5);
+    expect(report.topActions).toHaveLength(3);
+    expect(report.dataGapSuggestions.length).toBeGreaterThanOrEqual(1);
+    expect(report.dataGapSuggestions.length).toBeLessThanOrEqual(2);
+  });
+
+  it('detects ind_high_team_low gap when individual KPIs pass but team KPIs collapse', () => {
+    const teamCollapseMatch = makeMatch({
+      matchId: 'KR_GAP_IND_HIGH',
+      win: false,
+      goldDiff15: 900,
+      players: ROLE_ORDER.map((role) =>
+        makePlayer(role, {
+          win: false,
+          turretPlates: 0,
+          controlWardsBought: 0,
+          vspm: role === 'JUG' || role === 'SUP' ? 2.1 : 1.05,
+          goldDiff15: 350,
+          csDiff15: 8,
+          cspm: role === 'SUP' ? 1.0 : 7.3,
+          isolatedDeaths: 0,
+          damagePerGoldRatio: 1.25,
+        })
+      ),
+      objectiveWindows: [
+        {
+          objectiveType: 'DRAGON',
+          timestampSec: 600,
+          securedByUs: false,
+          allyWardsPlaced60s: 0,
+          allyWardsCleared60s: 0,
+          enemyWardsPlaced60s: 2,
+          allyNearCount: 1,
+          enemyNearCount: 4,
+        },
+        {
+          objectiveType: 'BARON_NASHOR',
+          timestampSec: 1400,
+          securedByUs: false,
+          allyWardsPlaced60s: 0,
+          allyWardsCleared60s: 0,
+          enemyWardsPlaced60s: 3,
+          allyNearCount: 2,
+          enemyNearCount: 5,
+        },
+      ],
+      missedOpportunities: [
+        {
+          id: 'miss_1',
+          timestampSec: 900,
+          type: 'POST_FIGHT_OBJ_MISS',
+          typeLabel: '교전 후 오브젝트 미전환',
+          targetLabel: '드래곤',
+          situationEvidence: '교전 승 후 귀환',
+          recommendedVoiceCall: '용 직행',
+          severity: 'high',
+        },
+        {
+          id: 'miss_2',
+          timestampSec: 1200,
+          type: 'POST_KILL_TURRET_WASTE',
+          typeLabel: '킬 후 포탑 미철거',
+          targetLabel: '미드 1차',
+          situationEvidence: '킬 후 추격',
+          recommendedVoiceCall: '포탑 철거',
+          severity: 'high',
+        },
+      ],
+      throwPoint: {
+        minute: 22,
+        peakLeadGold: 3200,
+        dropGold: 3800,
+        summary: '무리한 바론 트라이 패배',
+      },
+    });
+
+    const report = computeKpiCrossDiagnosis(
+      [teamCollapseMatch],
+      FIXED_SQUAD_ROSTER
+    );
+
+    expect(report.crossDiagnosis.patternId).toBe('ind_high_team_low');
+    expect(report.individualSummary.scorePct).toBeGreaterThan(
+      report.teamSummary.scorePct
+    );
+    expect(report.crossDiagnosis.detailParagraphs[0]).toContain('개인 우수 / 팀 부진');
+    expect(report.topActions[0].situation.length).toBeGreaterThan(5);
+    expect(report.topActions[0].problem.length).toBeGreaterThan(5);
+    expect(report.topActions[0].action.length).toBeGreaterThan(5);
+  });
+
+  it('detects team_high_ind_low for a member who falls behind individually while team wins', () => {
+    const midMember = FIXED_SQUAD_ROSTER[2];
+    const busRideMatch = makeMatch({
+      matchId: 'KR_GAP_TEAM_HIGH',
+      win: true,
+      players: ROLE_ORDER.map((role) =>
+        role === 'MID'
+          ? makePlayer('MID', {
+              memberKey: midMember.memberKey,
+              goldDiff15: -750,
+              csDiff15: -22,
+              cspm: 5.1,
+              isolatedDeaths: 3,
+              damagePerGoldRatio: 0.72,
+              vspm: 0.55,
+            })
+          : makePlayer(role)
+      ),
+    });
+
+    const report = computeKpiCrossDiagnosis([busRideMatch], FIXED_SQUAD_ROSTER, {
+      targetScope: midMember.memberKey,
+      horizon: 'single',
+      selectedMatchId: 'KR_GAP_TEAM_HIGH',
+    });
+
+    expect(report.targetScope).toBe(midMember.memberKey);
+    expect(report.targetRole).toBe('MID');
+    expect(report.crossDiagnosis.patternId).toBe('team_high_ind_low');
+    expect(report.teamSummary.scorePct).toBeGreaterThan(
+      report.individualSummary.scorePct
+    );
+    expect(report.individualTopActions).toHaveLength(3);
+    expect(
+      report.individualTopActions.every((a) => a.kpiId.startsWith('ind_'))
+    ).toBe(true);
+    expect(
+      report.individualTopActions.every((a) => !a.problem.includes('팀 운영'))
+    ).toBe(true);
+  });
+
+  it('supports horizon slicing and flexible baseline rules for SUP role', () => {
+    const supMember = FIXED_SQUAD_ROSTER[4];
+    const matches = Array.from({ length: 7 }, (_, i) =>
+      makeMatch({
+        matchId: `KR_SUP_${i + 1}`,
+        gameCreation: (i + 1) * 10000,
+      })
+    );
+
+    const recent5 = computeKpiCrossDiagnosis(matches, FIXED_SQUAD_ROSTER, {
+      targetScope: supMember.memberKey,
+      horizon: 'recent5',
+    });
+
+    expect(recent5.matchCount).toBe(5);
+    expect(recent5.targetRole).toBe('SUP');
+    const cspmRow = recent5.individualKpis.find((r) => r.id === 'ind_cspm');
+    expect(cspmRow?.status).toBe('pass');
+    expect(cspmRow?.baselineDisplay).toContain('서포터 면제');
+
+    const single = computeKpiCrossDiagnosis(matches, FIXED_SQUAD_ROSTER, {
+      targetScope: 'TEAM',
+      horizon: 'single',
+      selectedMatchId: 'KR_SUP_3',
+    });
+    expect(single.matchCount).toBe(1);
+    expect(single.selectedMatchId).toBe('KR_SUP_3');
+  });
+
+  it('computes 3-layer individual total KPI (40+30+30) and enforces Guardrail cap at B when >=2 core metrics fail', () => {
+    const midMember = FIXED_SQUAD_ROSTER[2];
+    const guardrailMatch = makeMatch({
+      matchId: 'KR_GUARDRAIL_01',
+      win: true,
+      players: ROLE_ORDER.map((role) =>
+        role === 'MID'
+          ? makePlayer('MID', {
+              memberKey: midMember.memberKey,
+              championName: 'Ahri',
+              goldDiff15: -900,
+              csDiff15: -25,
+              cspm: 4.5,
+              isolatedDeaths: 3,
+              vspm: 0.45,
+              damagePerGoldRatio: 1.5,
+              effectiveDamageRatio: 72,
+              killParticipation: 78,
+            })
+          : makePlayer(role)
+      ),
+    });
+
+    const report = computeKpiCrossDiagnosis([guardrailMatch], FIXED_SQUAD_ROSTER, {
+      targetScope: midMember.memberKey,
+    });
+
+    expect(report.individualThreeLayer).not.toBeNull();
+    const three = report.individualThreeLayer!;
+    expect(three.commonScore).toBeLessThanOrEqual(40);
+    expect(three.roleScore).toBeLessThanOrEqual(30);
+    expect(three.archetypeScore).toBeLessThanOrEqual(30);
+    expect(three.totalScore).toBeLessThanOrEqual(100);
+    expect(three.gradeCapped).toBe(true);
+    expect(['B', 'C', 'D']).toContain(three.grade);
+  });
+
+  it('detects solo_play pattern when 3-layer individual KPI is high but personal team contribution KPI is low', () => {
+    const topMember = FIXED_SQUAD_ROSTER[0];
+    const soloPlayMatch = makeMatch({
+      matchId: 'KR_SOLO_PLAY_01',
+      win: false,
+      players: ROLE_ORDER.map((role) =>
+        role === 'TOP'
+          ? makePlayer('TOP', {
+              memberKey: topMember.memberKey,
+              championName: 'Garen',
+              win: false,
+              goldDiff15: 1100,
+              csDiff15: 22,
+              cspm: 8.4,
+              isolatedDeaths: 0,
+              vspm: 1.25,
+              costlyDeaths: 0,
+              turretPlates: 3,
+              soloKills: 2,
+              damagePerGoldRatio: 1.35,
+              effectiveDamageRatio: 65,
+              // Low personal team contribution across all 5 non-overlapping metrics
+              preObjectiveDeaths: 3,
+              killParticipation: 18,
+              controlWardsBought: 0,
+              wardsKilled: 0,
+              damageDealtToObjectives: 800,
+              damageDealtToTurrets: 500,
+              teamfightSurvivalRate: 22,
+            })
+          : makePlayer(role, { win: false })
+      ),
+    });
+
+    const report = computeKpiCrossDiagnosis([soloPlayMatch], FIXED_SQUAD_ROSTER, {
+      targetScope: topMember.memberKey,
+    });
+
+    expect(report.individualThreeLayer).not.toBeNull();
+    expect(report.personalTeamContribution).not.toBeNull();
+    expect(report.dualAxisVerdict).not.toBeNull();
+    expect(report.individualThreeLayer!.totalScore).toBeGreaterThanOrEqual(70);
+    expect(report.personalTeamContribution!.totalScore).toBeLessThan(65);
+    expect(report.dualAxisVerdict!.patternId).toBe('solo_play');
+    expect(report.personalDualTopActions).toHaveLength(3);
+    expect(report.personalDualTopActions[0].competencyLabel).toContain(
+      '팀 기여'
+    );
+  });
+
+  it('computes DB met-vs-miss win-rate evidence for team KPIs', () => {
+    const winMatch = makeMatch({ matchId: 'KR_EV_WIN', win: true });
+    const lossMatch = makeMatch({
+      matchId: 'KR_EV_LOSS',
+      win: false,
+      players: ROLE_ORDER.map((role) =>
+        makePlayer(role, {
+          win: false,
+          turretPlates: 0,
+          controlWardsBought: 0,
+          vspm: 0.4,
+        })
+      ),
+      objectiveWindows: [
+        {
+          objectiveType: 'DRAGON',
+          timestampSec: 600,
+          securedByUs: false,
+          allyWardsPlaced60s: 0,
+          allyWardsCleared60s: 0,
+          enemyWardsPlaced60s: 2,
+          allyNearCount: 1,
+          enemyNearCount: 4,
+        },
+      ],
+      throwPoint: {
+        minute: 24,
+        peakLeadGold: 3000,
+        dropGold: 3500,
+        summary: '바론 교전 패배',
+      },
+    });
+
+    const report = computeKpiCrossDiagnosis(
+      [winMatch, lossMatch],
+      FIXED_SQUAD_ROSTER
+    );
+    expect(report.teamScore100.totalScore).toBeGreaterThanOrEqual(0);
+    expect(report.teamScore100.totalScore).toBeLessThanOrEqual(100);
+    const evidence = computeTeamKpiWinEvidence([winMatch, lossMatch]);
+    expect(evidence).toHaveLength(5);
+    const earlyPlates = evidence.find((e) => e.kpiId === 'team_early_plates');
+    expect(earlyPlates?.metWinRate).toBe(100);
+    expect(earlyPlates?.missWinRate).toBe(0);
+    expect(earlyPlates?.winRateGap).toBe(100);
+  });
+});

@@ -95,7 +95,7 @@ const VIEW_DESCRIPTIONS: Record<NavView, string> = {
   trends:
     '누적 경기의 4대 기둥 성장 추이와 조합·듀오 시너지를 살피고 AI 감독과 1:1 전술 코칭을 진행합니다.',
   principles:
-    '4대 승리 기둥, 포지션·아키타입 2계층 채점 기준, 노이즈 필터, 2×2 진단 사분면 등 팀 분석 원칙을 안내합니다.',
+    'RiftPulse 전 페이지(홈 대시보드·개인 성장·경기 리플레이)의 기준이 되는 핵심 5대 역량, 개인/팀 KPI Baseline, 교차 진단 원칙, 4대 승리 기둥, 2계층 역할 평가 기준서입니다.',
   individual:
     '선택한 멤버의 2계층 누적 숙련도, 2×2 진단 사분면 분포, 5대 능력치 레이더와 개인 미션을 확인합니다.',
   roster:
@@ -133,7 +133,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<NavView>('overview');
-  const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'coach'>('trends');
+  const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'kpi' | 'coach'>('trends');
   const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('flow');
   const [replaySeekSec, setReplaySeekSec] = useState<number | null>(null);
   const [selectedMemberKey, setSelectedMemberKey] = useState<string>('');
@@ -914,6 +914,10 @@ export default function App() {
                   setTrendsSubTab('trends');
                   navigateToTeamView('trends');
                 }}
+                onGoToKpiDiagnosis={() => {
+                  setTrendsSubTab('kpi');
+                  navigateToTeamView('trends');
+                }}
                 onGoToPrinciples={() => navigateToTeamView('principles')}
               />
             )}
@@ -946,6 +950,7 @@ export default function App() {
                   });
                 }}
                 onGoToSync={() => navigateToTeamView('roster')}
+                onGoToPrinciples={() => navigateToTeamView('principles')}
               />
             )}
 
@@ -963,6 +968,8 @@ export default function App() {
                 onAccumulateMatches={handleAccumulateMatches}
                 onAddCoachAction={handleAddCoachAction}
                 onSelectMember={(mk) => navigateToMember(mk)}
+                onGoToPrinciples={() => navigateToTeamView('principles')}
+                onAddAction={IS_STATIC_MODE ? undefined : handleAddPersonalMission}
               />
             )}
 
@@ -970,6 +977,7 @@ export default function App() {
               <AnalysisPrinciplesView
                 matches={filteredMatches}
                 onGoToLatestMatch={() => navigateToTeamView('replay')}
+                onGoToOverview={() => navigateToTeamView('overview')}
               />
             )}
 
@@ -993,6 +1001,7 @@ export default function App() {
                   setSelectedMatchId(matchId);
                   navigateToTeamView('replay');
                 }}
+                onGoToPrinciples={() => navigateToTeamView('principles')}
               />
             )}
 

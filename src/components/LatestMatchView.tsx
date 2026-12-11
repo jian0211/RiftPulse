@@ -10,9 +10,11 @@ import {
   Plus,
   ShieldCheck,
   Swords,
+  Target,
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
 import { DraftStoryBoard } from './DraftStoryBoard';
+import { KpiCrossDiagnosisPanel } from './KpiCrossDiagnosisPanel';
 import { MatchStorytellingStage } from './MatchStorytellingStage';
 import { RoleMatchupCard } from './RoleMatchupCard';
 import {
@@ -59,9 +61,10 @@ interface LatestMatchViewProps {
   onSaveNote?: (matchId: string, note: string) => Promise<void>;
   onMatchUpgraded?: (match: AnalyzedMatch) => void;
   onGoToSync: () => void;
+  onGoToPrinciples?: () => void;
 }
 
-export type MatchTab = 'draft' | 'flow' | 'roles';
+export type MatchTab = 'draft' | 'flow' | 'roles' | 'kpi';
 
 function pillarStatusStyle(status: PillarStatus): {
   badge: string;
@@ -103,6 +106,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   onSaveNote,
   onMatchUpgraded,
   onGoToSync,
+  onGoToPrinciples,
 }) => {
   const [activeTab, setActiveTab] = useState<MatchTab>(initialTab);
   const tabAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -224,6 +228,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     { id: 'draft', step: '01', label: '밴픽 · 조합', icon: Swords },
     { id: 'flow', step: '02', label: '시간순 스토리 · 시야 타임라인', icon: Clock },
     { id: 'roles', step: '03', label: '포지션 성적표 · 통계', icon: ShieldCheck },
+    { id: 'kpi', step: '04', label: 'KPI 교차 진단', icon: Target },
   ];
 
   return (
@@ -780,6 +785,27 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         </div>
       )}
 
+      {/* TAB 4: SINGLE-MATCH KPI CROSS-DIAGNOSIS CHARTS */}
+      {activeTab === 'kpi' && (
+        <KpiCrossDiagnosisPanel
+          mode="match"
+          matches={matches}
+          roster={roster}
+          matchId={match.matchId}
+          onSelectMember={onSelectMember}
+          onGoToPrinciples={onGoToPrinciples}
+          onAddAction={async (payload) => {
+            await onAddTeamPromise({
+              metricKey: payload.metricKey,
+              difficulty: payload.difficulty,
+              title: payload.title,
+              currentValue: payload.currentValue,
+              goalValue: payload.goalValue,
+              howToExecute: payload.howToExecute,
+            });
+          }}
+        />
+      )}
     </div>
   );
 };

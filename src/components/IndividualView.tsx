@@ -1,14 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  PolarAngleAxis,
-  PolarGrid,
-  PolarRadiusAxis,
-  Radar,
-  RadarChart,
-  ResponsiveContainer,
-  Tooltip,
-} from 'recharts';
-import {
   Activity,
   AlertTriangle,
   Award,
@@ -31,8 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import { ChampionAvatar } from './ChampionAvatar';
-import { DeathHeatmap } from './DeathHeatmap';
-import { CumulativeRoleMasteryCard } from './RoleScorecardTable';
+import { KpiCrossDiagnosisPanel } from './KpiCrossDiagnosisPanel';
 import {
   computeMemberGrowthProfile,
   computeTeamAnalytics,
@@ -41,9 +31,8 @@ import {
   formatSigned,
 } from '../lib/analyticsEngine';
 import { formatKstDateTime } from '../lib/dateFormat';
+import { computeKpiCrossDiagnosis } from '../lib/kpiCrossDiagnosis';
 import { computeMemberProfileDeepDive } from '../lib/memberProfileAnalytics';
-import { computeMemberRoleMastery } from '../lib/roleBenchmarks';
-import { DIAGNOSTIC_QUADRANTS_META } from '../lib/winPillars';
 import {
   countMatchesBySeason,
   filterMatchesBySeason,
@@ -89,6 +78,7 @@ interface IndividualViewProps {
   onToggleAction: (actionId: string, nextStatus: 'open' | 'done') => Promise<void>;
   onDeleteAction: (actionId: string) => Promise<void>;
   onInspectMatch: (matchId: string) => void;
+  onGoToPrinciples?: () => void;
 }
 
 type ProfileSubTab = 'profile' | 'coaching' | 'matches';
@@ -149,10 +139,10 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
   onToggleAction,
   onDeleteAction,
   onInspectMatch,
+  onGoToPrinciples,
 }) => {
   const [seasonFilter, setSeasonFilter] = useState<SeasonFilterId>('2026');
   const [activeTab, setActiveTab] = useState<ProfileSubTab>('profile');
-  const [selectedMasteryRole, setSelectedMasteryRole] = useState<Role | undefined>(undefined);
   const [showAllChamps, setShowAllChamps] = useState(false);
 
   // Match Log Filters
@@ -197,7 +187,6 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
   const player = scopedSummary.memberAggregates[effectiveKey];
 
   useEffect(() => {
-    setSelectedMasteryRole(undefined);
     setShowAllChamps(false);
     setLogRoleFilter('ALL');
     setLogChampFilter('ALL');
@@ -209,15 +198,18 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
     return computeMemberGrowthProfile(effectiveKey, scopedSummary, seasonMatches);
   }, [effectiveKey, player, scopedSummary, seasonMatches]);
 
-  const roleMastery = useMemo(() => {
-    if (!effectiveKey || !player || player.games === 0) return null;
-    return computeMemberRoleMastery(seasonMatches, effectiveKey, selectedMasteryRole);
-  }, [effectiveKey, player, seasonMatches, selectedMasteryRole]);
-
   const deepDive = useMemo(() => {
     if (!effectiveKey || !player || player.games === 0) return null;
     return computeMemberProfileDeepDive(effectiveKey, seasonMatches, scopedSummary, roster);
   }, [effectiveKey, player, seasonMatches, scopedSummary, roster]);
+
+  const memberKpiPreview = useMemo(() => {
+    if (!effectiveKey || !player || player.games === 0) return null;
+    return computeKpiCrossDiagnosis(seasonMatches, roster, {
+      targetScope: effectiveKey,
+      horizon: 'all',
+    });
+  }, [effectiveKey, player, seasonMatches, roster]);
 
   const aiPrescription = useMemo(() => {
     if (!aiReport || !player) return null;
@@ -302,13 +294,6 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
     () => new Set(personalActions.map((a) => a.title.trim())),
     [personalActions]
   );
-
-  const memberDeathEvents = useMemo(() => {
-    if (!effectiveKey) return [];
-    return seasonMatches.flatMap((m) =>
-      m.deathEvents.filter((d) => d.victimMemberKey === effectiveKey)
-    );
-  }, [seasonMatches, effectiveKey]);
 
   const filteredLogs = useMemo(() => {
     if (!deepDive) return [];
@@ -770,6 +755,63 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
           {/* TAB 1: PROFILE · CHAMPIONS · MATCHUPS · DUO CHEMISTRY             */}
           {/* ================================================================= */}
           {activeTab === 'profile' && (
+            <div className="space-y-6">
+              {memberKpiPreview &&
+                memberKpiPreview.matchCount > 0 &&
+                memberKpiPreview.individualThreeLayer &&
+                memberKpiPreview.personalTeamContribution && (
+                  <div className="rp-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-[#5A665C]">
+                        <span className="font-bold text-[#4D7C0F]">2축 개인 KPI 요약</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-extrabold text-[#121A14]">
+                          개인 토탈 {memberKpiPreview.individualThreeLayer.totalScore}점 (
+                          {memberKpiPreview.individualThreeLayer.grade})
+                        </span>
+                        <span aria-hidden="true">×</span>
+                        <span className="font-extrabold text-[#121A14]">
+                          본인 팀 기여 {memberKpiPreview.personalTeamContribution.totalScore}점 (
+                          {memberKpiPreview.personalTeamContribution.grade})
+                        </span>
+                        {memberKpiPreview.dualAxisVerdict && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={`font-sans font-bold ${
+                                memberKpiPreview.dualAxisVerdict.patternId === 'ideal_sync'
+                                  ? 'text-[#3F6212]'
+                                  : memberKpiPreview.dualAxisVerdict.patternId === 'both_low'
+                                    ? 'text-[#BE123C]'
+                                    : 'text-[#B45309]'
+                              }`}
+                            >
+                              {memberKpiPreview.dualAxisVerdict.tag}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#2B372E]">
+                        최우선 개선 행동:{' '}
+                        <strong className="text-[#121A14]">
+                          {memberKpiPreview.personalDualTopActions[0]?.title ||
+                            memberKpiPreview.individualTopActions[0]?.title ||
+                            '개인 토탈 · 팀 기여 KPI 기준 충족 유지'}
+                        </strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('coaching')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-[#132118] hover:bg-[#1B2F22] text-[#84CC16] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Target className="w-3.5 h-3.5" />
+                      <span>2축 KPI 진단 · 개선안 보기</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
               {/* LEFT COLUMN (5 cols): Roles + Duo Chemistry + Side/Duration Splits */}
               <div className="xl:col-span-5 space-y-6">
@@ -1465,271 +1507,224 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                 </section>
               </div>
             </div>
+            </div>
           )}
 
           {/* ================================================================= */}
-          {/* TAB 2: DEEP ANALYTICS · COACHING · MISSIONS · HEATMAP             */}
+          {/* TAB 2: DUAL-AXIS PERSONAL KPI · COACHING · MISSIONS · HEATMAP     */}
           {/* ================================================================= */}
           {activeTab === 'coaching' && (
             <div className="space-y-6">
-              {activeBannerSummary && (
-                <div className="rp-card px-5 py-4 text-xs text-[#121A14] leading-relaxed bg-[#ECFCCB]/35 border-[#BEF264]">
-                  <span className="font-extrabold text-[#3F6212] mr-2">코칭 총평</span>
-                  {activeBannerSummary}
-                </div>
-              )}
-
-              {/* Cumulative Role Essential KPI Mastery Card */}
-              {roleMastery && (
-                <CumulativeRoleMasteryCard
-                  mastery={roleMastery}
-                  selectedRole={roleMastery.role}
-                  onSelectRole={(role) => setSelectedMasteryRole(role)}
-                />
-              )}
-
-              {/* 5-Axis Radar (5 cols) + 4 Core Real-Match Metric Cards (7 cols) */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                <section className="xl:col-span-5 rp-card p-5 sm:p-6 space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
-                        5-AXIS PROFILE · 팀 평균 대비
-                      </p>
-                      <h3 className="text-base font-extrabold text-[#121A14]">
-                        {player.displayName} 성장 레이더
-                      </h3>
-                    </div>
-                    <div className="flex items-center gap-3 text-[11px] font-semibold text-[#5A665C]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#84CC16]" />
-                        본인
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#132118]" />
-                        팀 평균
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="h-60 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <RadarChart
-                        cx="50%"
-                        cy="50%"
-                        outerRadius="74%"
-                        data={growthProfile.radarAxes}
+              {/* Unified Conclusion-First Dual-Axis Personal KPI + Personal Missions Side Panel */}
+              <KpiCrossDiagnosisPanel
+                mode="individual"
+                matches={seasonMatches}
+                roster={roster}
+                memberKey={effectiveKey}
+                onSelectMember={onSelectMember}
+                onGoToPrinciples={onGoToPrinciples}
+                onAddAction={onAddPersonalMission}
+                existingActionTitles={personalActionTitles}
+                actionSidePanel={
+                  <section className="rp-card overflow-hidden">
+                    <div className="p-5 sm:px-6 border-b border-[#E1E5DC] flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
+                          PERSONAL MISSIONS
+                        </p>
+                        <h3 className="text-base font-extrabold text-[#121A14]">
+                          {player.displayName}님의 다음 판 성장 미션
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomForm((prev) => !prev)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#F7F8F5] hover:bg-[#ECFCCB] text-[#121A14] border border-[#E1E5DC] whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <PolarGrid stroke="#E1E5DC" />
-                        <PolarAngleAxis
-                          dataKey="axis"
-                          tick={{ fill: '#5A665C', fontSize: 11, fontWeight: 600 }}
-                        />
-                        <PolarRadiusAxis
-                          angle={90}
-                          domain={[0, 100]}
-                          tick={false}
-                          axisLine={false}
-                        />
-                        <Radar
-                          name="팀 평균"
-                          dataKey="teamAvgScore"
-                          stroke="#132118"
-                          fill="#132118"
-                          fillOpacity={0.1}
-                          strokeWidth={1.6}
-                          strokeDasharray="4 3"
-                        />
-                        <Radar
-                          name={player.displayName}
-                          dataKey="playerScore"
-                          stroke="#4D7C0F"
-                          fill="#84CC16"
-                          fillOpacity={0.34}
-                          strokeWidth={2.2}
-                        />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: '#132118',
-                            borderColor: '#2A4534',
-                            fontSize: '12px',
-                            borderRadius: '14px',
-                            color: '#F7FAF7',
-                          }}
-                        />
-                      </RadarChart>
-                    </ResponsiveContainer>
-                  </div>
+                        <Plus className="w-3.5 h-3.5 text-[#4D7C0F]" />
+                        <span>직접 추가</span>
+                      </button>
+                    </div>
 
-                  <div className="divide-y divide-[#E1E5DC] border-t border-[#E1E5DC] text-xs">
-                    {growthProfile.radarAxes.map((ax) => {
-                      const diff = ax.playerScore - ax.teamAvgScore;
-                      return (
-                        <div
-                          key={ax.axis}
-                          className="py-2 flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-[#121A14] font-bold">{ax.axis}</p>
-                            <p className="text-[11px] text-[#5A665C] font-mono tabular-nums truncate">
-                              {ax.rawLabel}
-                            </p>
+                    {showCustomForm && (
+                      <form
+                        onSubmit={handleSubmitCustomMission}
+                        className="p-5 sm:px-6 bg-[#F7F8F5] border-b border-[#E1E5DC] space-y-3"
+                      >
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-bold text-[#121A14]">
+                            성장 미션 제목
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={customTitle}
+                            onChange={(e) => setCustomTitle(e.target.value)}
+                            placeholder="예: 오브젝트 45초 전 라인 선푸시 후 선합류하기"
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-bold text-[#121A14]">
+                              달성 목표 수치
+                            </label>
+                            <input
+                              type="text"
+                              value={customGoal}
+                              onChange={(e) => setCustomGoal(e.target.value)}
+                              placeholder="예: 오브젝트 직전 데스 0~1회"
+                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
+                            />
                           </div>
-                          <div className="text-right font-mono tabular-nums shrink-0">
-                            <span className="text-[#121A14] font-extrabold">
-                              {ax.playerScore}
-                            </span>
-                            <span
-                              className={`block text-[11px] font-bold ${
-                                diff >= 0 ? 'text-[#3F6212]' : 'text-[#B45309]'
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-bold text-[#121A14]">
+                              실행 난이도
+                            </label>
+                            <select
+                              value={customDifficulty}
+                              onChange={(e) =>
+                                setCustomDifficulty(e.target.value as DifficultyLevel)
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] focus:outline-none focus:border-[#4D7C0F]"
+                            >
+                              <option value="easy">1단계 · 바로 실행</option>
+                              <option value="medium">2단계 · 습관 교정</option>
+                              <option value="hard">3단계 · 팀 운영</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-bold text-[#121A14]">
+                            구체적 실행 방법
+                          </label>
+                          <input
+                            type="text"
+                            value={customHow}
+                            onChange={(e) => setCustomHow(e.target.value)}
+                            placeholder="예: 용/전령 45초 전 강가 시야 없는 단독 진입 금지"
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setShowCustomForm(false)}
+                            className="px-3 py-1.5 text-xs font-semibold text-[#5A665C] hover:text-[#121A14] cursor-pointer"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={submittingCustom}
+                            className="px-4 py-1.5 text-xs font-extrabold rounded-xl bg-[#132118] hover:bg-[#1B2F22] text-[#84CC16] cursor-pointer disabled:opacity-60"
+                          >
+                            {submittingCustom ? '저장 중...' : '미션 저장'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {personalActions.length === 0 ? (
+                      <div className="p-6 text-center space-y-2">
+                        <p className="text-xs font-semibold text-[#121A14]">
+                          아직 등록된 개인 성장 미션이 없습니다.
+                        </p>
+                        <p className="text-[11px] text-[#5A665C] leading-relaxed">
+                          좌측 Top 3 개선 행동에서 &apos;내 성장 미션 추가&apos;를 누르거나 직접 목표를 등록해 보세요.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-[#E1E5DC]">
+                        {personalActions.map((act) => {
+                          const isDone = act.status === 'done';
+                          return (
+                            <div
+                              key={act.id}
+                              className={`p-4 sm:px-6 flex items-start justify-between gap-3 ${
+                                isDone ? 'opacity-55' : ''
                               }`}
                             >
-                              팀평균 {diff >= 0 ? `+${diff}` : diff}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {/* 4 Core Real-Match Metric Cards */}
-                <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {growthProfile.coreMetrics.map((card) => {
-                    const verdictStyle =
-                      card.verdict === 'strong'
-                        ? 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]'
-                        : card.verdict === 'weak'
-                          ? 'bg-[#FFE4E6] text-[#BE123C] border-[#FDA4AF]'
-                          : 'bg-[#F7F8F5] text-[#5A665C] border-[#E1E5DC]';
-                    return (
-                      <section
-                        key={card.key}
-                        className="rp-card p-5 flex flex-col justify-between gap-3"
-                      >
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <h4 className="text-xs font-extrabold text-[#121A14]">
-                              {card.title}
-                            </h4>
-                            <span
-                              className={`px-2.5 py-0.5 text-[10px] font-extrabold rounded-full border ${verdictStyle}`}
-                            >
-                              {card.verdictLabel}
-                            </span>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold text-[#5A665C]">
-                              {card.primaryLabel}
-                            </p>
-                            <p className="font-mono text-2xl font-extrabold text-[#121A14] tabular-nums mt-0.5">
-                              {card.primaryValue}
-                            </p>
-                          </div>
-                          <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-[#E1E5DC]">
-                            {card.subMetrics.map((sm) => (
-                              <div key={sm.label}>
-                                <p className="text-[10px] text-[#5A665C]">{sm.label}</p>
-                                <p className="font-mono text-xs font-bold text-[#121A14] tabular-nums mt-0.5">
-                                  {sm.value}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleAction(act.id, isDone ? 'open' : 'done')
+                                }
+                                aria-label={isDone ? '진행 중으로 변경' : '완료 표시'}
+                                className="mt-0.5 text-[#5A665C] hover:text-[#4D7C0F] shrink-0 cursor-pointer"
+                              >
+                                {isDone ? (
+                                  <CheckSquare className="w-4 h-4 text-[#4D7C0F]" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <p
+                                  className={`text-xs font-bold ${
+                                    isDone ? 'line-through text-[#5A665C]' : 'text-[#121A14]'
+                                  }`}
+                                >
+                                  {act.title}
                                 </p>
+                                <p className="text-[11px] font-mono text-[#5A665C] tabular-nums">
+                                  {DIFFICULTY_LABELS[act.difficulty]} · 현재 {act.currentValue} → 목표{' '}
+                                  {act.goalValue}
+                                </p>
+                                {act.howToExecute && (
+                                  <p className="text-[11px] text-[#5A665C] leading-relaxed">
+                                    {act.howToExecute}
+                                  </p>
+                                )}
                               </div>
-                            ))}
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-[#5A665C] leading-relaxed pt-2 border-t border-[#E1E5DC]">
-                          {card.commentary}
-                        </p>
-                      </section>
-                    );
-                  })}
-                </div>
-              </div>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteAction(act.id)}
+                                aria-label="미션 삭제"
+                                className="p-1 text-[#8A978C] hover:text-[#E11D48] shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                }
+              />
 
-              {/* 2×2 Diagnostic Quadrant Distribution (Team 4 Pillars × Individual 2-Layer) */}
-              {deepDive && deepDive.quadrantDistribution.totalGames > 0 && (
-                <section className="rp-card p-5 sm:p-6 space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <span className="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFCCB] text-[#3F6212]">
-                        2×2 DIAGNOSTIC QUADRANT · {deepDive.quadrantDistribution.totalGames}경기
-                      </span>
-                      <h3 className="text-base font-extrabold text-[#121A14]">
-                        {player.displayName}님의 2×2 복기 진단 분포 (팀 4대 기둥 × 개인 2계층)
-                      </h3>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
-                      <span
-                        className={`px-2.5 py-1 rounded-full font-bold border ${deepDive.quadrantDistribution.dominantQuadrant.pillClass}`}
-                      >
-                        주된 패턴: {deepDive.quadrantDistribution.dominantQuadrant.shortLabel}
-                      </span>
-                      {deepDive.quadrantDistribution.guardrailCapCount > 0 && (
-                        <span className="px-2.5 py-1 rounded-full font-bold bg-[#FEF9C3] border border-[#FDE047] text-[#A16207]">
-                          ⚠ Guardrail(B 상한) {deepDive.quadrantDistribution.guardrailCapCount}회
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    {DIAGNOSTIC_QUADRANTS_META.map((meta) => {
-                      const count = deepDive.quadrantDistribution.counts[meta.id] ?? 0;
-                      const rate = deepDive.quadrantDistribution.rates[meta.id] ?? 0;
-                      const isDominant =
-                        deepDive.quadrantDistribution.dominantQuadrant.id === meta.id && count > 0;
-                      return (
-                        <div
-                          key={meta.id}
-                          className={`rounded-2xl p-3.5 border transition-colors space-y-1.5 ${
-                            isDominant
-                              ? meta.activeClass
-                              : 'bg-[#F7F8F5] border-[#E1E5DC]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`text-xs font-extrabold ${meta.toneClass}`}>
-                              {meta.shortLabel}
-                            </span>
-                            <span className="font-mono text-sm font-extrabold text-[#121A14] tabular-nums">
-                              {count}판 ({rate}%)
-                            </span>
-                          </div>
-                          <p className="text-[10px] font-mono text-[#5A665C]">{meta.badge}</p>
-                          <p className="text-[11px] text-[#5A665C] leading-relaxed">
-                            {meta.summary}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <p className="text-xs text-[#5A665C] bg-[#F7F8F5] border border-[#E1E5DC] rounded-xl px-3.5 py-2.5 leading-relaxed">
-                    <strong className={deepDive.quadrantDistribution.dominantQuadrant.toneClass}>
-                      {deepDive.quadrantDistribution.dominantQuadrant.title}:
-                    </strong>{' '}
-                    {deepDive.quadrantDistribution.dominantQuadrant.nextAction}
-                  </p>
-                </section>
-              )}
-
-              {/* Strengths & Improvements (7 cols) + Personal Missions (5 cols) */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                <div className="xl:col-span-7 space-y-6">
-                  {/* Strengths */}
-                  <section className="rp-card overflow-hidden">
-                    <div className="p-5 sm:px-6 border-b border-[#E1E5DC] space-y-1 bg-[#ECFCCB]/35">
-                      <p className="text-xs text-[#3F6212] font-bold">
-                        {isAiBacked ? 'AI 감독 진단 · 이미 빛나는 강점' : '이미 빛나는 강점 · 장점'}
+              {/* AI Coach Narrative Deep-Dive (Shown ONLY when an AI Coach Report exists) */}
+              {isAiBacked && (
+                <section className="rp-card overflow-hidden">
+                  <div className="px-5 py-4 sm:px-6 border-b border-[#E1E5DC] bg-[#F7F8F5] flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p className="font-mono text-[11px] font-bold text-[#4D7C0F] inline-flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>AI COACH DEEP-DIVE · 정성 리포트</span>
                       </p>
-                      <h3 className="text-base font-extrabold text-[#121A14]">
-                        {player.displayName}님이 팀에 만들어주는 핵심 무기
+                      <h3 className="text-sm font-extrabold text-[#121A14]">
+                        {player.displayName}님 AI 감독 강점 및 맞춤 처방
                       </h3>
                     </div>
+                    {activeBannerSummary && (
+                      <p className="text-xs text-[#2B372E] leading-relaxed w-full pt-1">
+                        {activeBannerSummary}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-[#E1E5DC]">
+                    {/* AI Strengths */}
                     <div className="divide-y divide-[#E1E5DC]">
+                      <div className="px-5 py-3 bg-[#ECFCCB]/35">
+                        <p className="text-xs font-extrabold text-[#3F6212]">
+                          이미 빛나는 개인 무기
+                        </p>
+                      </div>
                       {resolvedStrengths.map((item, idx) => (
-                        <div key={item.key} className="p-5 sm:px-6 space-y-2">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <div key={item.key} className="p-5 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
                             <span className="font-mono font-bold text-[#8A978C] tabular-nums">
                               0{idx + 1}
                             </span>
@@ -1740,58 +1735,36 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                               {item.evidence}
                             </span>
                           </div>
-                          <p className="text-sm font-extrabold text-[#121A14]">{item.title}</p>
+                          <p className="text-xs font-extrabold text-[#121A14]">{item.title}</p>
                           <p className="text-xs text-[#5A665C] leading-relaxed">
                             {item.potentialMessage}
                           </p>
                           {item.matchExamples && item.matchExamples.length > 0 && (
                             <p className="text-[11px] font-mono tabular-nums text-[#5A665C]">
-                              <span className="font-sans font-semibold text-[#121A14] mr-1.5">
-                                실제 사례:
-                              </span>
-                              {item.matchExamples.join(' · ')}
+                              실제 사례: {item.matchExamples.join(' · ')}
                             </p>
-                          )}
-                          {item.actionSteps && item.actionSteps.length > 0 && (
-                            <ul className="pt-2 border-t border-[#E1E5DC] space-y-1 text-xs text-[#121A14]">
-                              {item.actionSteps.map((step, sIdx) => (
-                                <li key={sIdx} className="flex items-start gap-2 leading-relaxed">
-                                  <span className="font-mono tabular-nums text-[11px] font-bold text-[#4D7C0F] shrink-0 mt-0.5">
-                                    0{sIdx + 1}
-                                  </span>
-                                  <span>{step}</span>
-                                </li>
-                              ))}
-                            </ul>
                           )}
                         </div>
                       ))}
                     </div>
-                  </section>
 
-                  {/* Improvements */}
-                  <section className="rp-card overflow-hidden">
-                    <div className="p-5 sm:px-6 border-b border-[#E1E5DC] space-y-1 bg-[#FFE4E6]/30">
-                      <p className="text-xs text-[#E11D48] font-bold">
-                        {isAiBacked
-                          ? 'AI 감독 직설 처방 · 개인 맞춤 개선 과제'
-                          : '개인 데이터 기반 핵심 개선 과제'}
-                      </p>
-                      <h3 className="text-base font-extrabold text-[#121A14]">
-                        {player.displayName}님 기록에서 가장 먼저 고쳐야 할 점
-                      </h3>
-                    </div>
+                    {/* AI Prescriptions */}
                     <div className="divide-y divide-[#E1E5DC]">
+                      <div className="px-5 py-3 bg-[#FFE4E6]/30">
+                        <p className="text-xs font-extrabold text-[#BE123C]">
+                          AI 감독 직설 처방
+                        </p>
+                      </div>
                       {resolvedImprovements.map((item, idx) => {
                         const alreadyAdded =
                           item.nextStepAction &&
                           personalActionTitles.has(item.nextStepAction.title.trim());
                         return (
-                          <div key={item.key} className="p-5 sm:px-6 space-y-2.5">
+                          <div key={item.key} className="p-5 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
                                 <span className="font-mono text-[#E11D48] font-extrabold tabular-nums">
-                                  개선 0{idx + 1}
+                                  처방 0{idx + 1}
                                 </span>
                                 <span className="text-[#C8D0BF]" aria-hidden="true">·</span>
                                 <span className="text-[#B45309] font-bold">{item.category}</span>
@@ -1805,7 +1778,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                                   onClick={() =>
                                     handleAddRecommendedMission(item.key, item.nextStepAction!)
                                   }
-                                  className={`inline-flex items-center gap-1 px-3 py-1 text-[11px] font-bold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                                     alreadyAdded
                                       ? 'border-[#BEF264] bg-[#ECFCCB] text-[#3F6212] cursor-default'
                                       : 'border-[#132118] bg-[#132118] hover:bg-[#1B2F22] text-[#84CC16] cursor-pointer'
@@ -1814,39 +1787,28 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                                   {alreadyAdded ? (
                                     <>
                                       <Check className="w-3 h-3" />
-                                      <span>내 미션 등록됨</span>
+                                      <span>등록됨</span>
                                     </>
                                   ) : (
                                     <>
                                       <Plus className="w-3 h-3" />
                                       <span>
-                                        {addingMissionKey === item.key
-                                          ? '등록 중...'
-                                          : '내 성장 미션에 추가'}
+                                        {addingMissionKey === item.key ? '등록 중...' : '미션 추가'}
                                       </span>
                                     </>
                                   )}
                                 </button>
                               )}
                             </div>
-
-                            <p className="text-sm font-extrabold text-[#121A14]">{item.title}</p>
-                            <p className="text-xs font-mono text-[#5A665C] tabular-nums">
+                            <p className="text-xs font-extrabold text-[#121A14]">{item.title}</p>
+                            <p className="text-[11px] font-mono text-[#5A665C] tabular-nums">
                               {item.evidence}
                             </p>
                             <p className="text-xs text-[#5A665C] leading-relaxed">
                               {item.potentialMessage}
                             </p>
-                            {item.matchExamples && item.matchExamples.length > 0 && (
-                              <p className="text-[11px] font-mono tabular-nums text-[#B45309]">
-                                <span className="font-sans font-semibold text-[#5A665C] mr-1.5">
-                                  발생 사례:
-                                </span>
-                                {item.matchExamples.join(' · ')}
-                              </p>
-                            )}
                             {item.actionSteps && item.actionSteps.length > 0 && (
-                              <ul className="pt-2 border-t border-[#E1E5DC] space-y-1.5 text-xs text-[#121A14]">
+                              <ul className="pt-1.5 border-t border-[#E1E5DC] space-y-1 text-xs text-[#121A14]">
                                 {item.actionSteps.map((step, sIdx) => (
                                   <li key={sIdx} className="flex items-start gap-2 leading-relaxed">
                                     <span className="font-mono tabular-nums text-[11px] font-bold text-[#E11D48] shrink-0 mt-0.5">
@@ -1861,276 +1823,72 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
                         );
                       })}
                     </div>
-                  </section>
+                  </div>
+                </section>
+              )}
+
+              {/* Personal Win vs Loss Table (Full-Width) */}
+              <section className="rp-card overflow-hidden">
+                <div className="p-5 sm:px-6 border-b border-[#E1E5DC] space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
+                      WIN VS LOSS PATTERN
+                    </p>
+                    <span className="text-xs font-mono font-semibold tabular-nums text-[#5A665C]">
+                      승리 {growthProfile.winCount}경기 · 패배 {growthProfile.lossCount}경기
+                    </span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#121A14]">
+                    {player.displayName}님의 승리 공식 vs 패배 판 반등 포인트
+                  </h3>
                 </div>
 
-                {/* Right: Personal Growth Mission Checklist */}
-                <section className="xl:col-span-5 rp-card overflow-hidden">
-                  <div className="p-5 sm:px-6 border-b border-[#E1E5DC] flex items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
-                        PERSONAL MISSIONS
-                      </p>
-                      <h3 className="text-base font-extrabold text-[#121A14]">
-                        {player.displayName}님의 다음 판 성장 미션
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomForm((prev) => !prev)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-full bg-[#F7F8F5] hover:bg-[#ECFCCB] text-[#121A14] border border-[#E1E5DC] whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-[#4D7C0F]" />
-                      <span>목표 추가</span>
-                    </button>
-                  </div>
-
-                  {showCustomForm && (
-                    <form
-                      onSubmit={handleSubmitCustomMission}
-                      className="p-5 sm:px-6 bg-[#F7F8F5] border-b border-[#E1E5DC] space-y-3"
-                    >
-                      <div className="space-y-1">
-                        <label className="block text-[11px] font-bold text-[#121A14]">
-                          성장 미션 제목
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={customTitle}
-                          onChange={(e) => setCustomTitle(e.target.value)}
-                          placeholder="예: 오브젝트 45초 전 라인 선푸시 후 선합류하기"
-                          className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-[#121A14]">
-                            달성 목표 수치
-                          </label>
-                          <input
-                            type="text"
-                            value={customGoal}
-                            onChange={(e) => setCustomGoal(e.target.value)}
-                            placeholder="예: 오브젝트 직전 데스 0~1회 · 한타 생존 60%+"
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-[#121A14]">
-                            실행 난이도
-                          </label>
-                          <select
-                            value={customDifficulty}
-                            onChange={(e) =>
-                              setCustomDifficulty(e.target.value as DifficultyLevel)
-                            }
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] focus:outline-none focus:border-[#4D7C0F]"
-                          >
-                            <option value="easy">1단계 · 바로 실행</option>
-                            <option value="medium">2단계 · 습관 교정</option>
-                            <option value="hard">3단계 · 팀 운영</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <label className="block text-[11px] font-bold text-[#121A14]">
-                          구체적 실행 방법
-                        </label>
-                        <input
-                          type="text"
-                          value={customHow}
-                          onChange={(e) => setCustomHow(e.target.value)}
-                          placeholder="예: 용/전령 45초 전 강가 시야 없는 단독 진입 금지 · 팀과 함께 합류"
-                          className="w-full px-3 py-1.5 text-xs bg-white border border-[#E1E5DC] rounded-xl text-[#121A14] placeholder:text-[#8A978C] focus:outline-none focus:border-[#4D7C0F]"
-                        />
-                      </div>
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setShowCustomForm(false)}
-                          className="px-3 py-1.5 text-xs font-semibold text-[#5A665C] hover:text-[#121A14] cursor-pointer"
-                        >
-                          취소
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={submittingCustom}
-                          className="px-4 py-1.5 text-xs font-extrabold rounded-full bg-[#132118] hover:bg-[#1B2F22] text-[#84CC16] cursor-pointer disabled:opacity-60"
-                        >
-                          {submittingCustom ? '저장 중...' : '미션 저장'}
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {personalActions.length === 0 ? (
-                    <div className="p-6 text-center space-y-2">
-                      <p className="text-xs font-semibold text-[#121A14]">
-                        아직 등록된 개인 성장 미션이 없습니다.
-                      </p>
-                      <p className="text-[11px] text-[#5A665C] leading-relaxed">
-                        좌측 개선 과제에서 &apos;내 성장 미션에 추가&apos;를 누르거나 직접 목표를 등록해 보세요.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-[#E1E5DC]">
-                      {personalActions.map((act) => {
-                        const isDone = act.status === 'done';
-                        return (
-                          <div
-                            key={act.id}
-                            className={`p-4 sm:px-6 flex items-start justify-between gap-3 ${
-                              isDone ? 'opacity-55' : ''
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onToggleAction(act.id, isDone ? 'open' : 'done')
-                              }
-                              aria-label={isDone ? '진행 중으로 변경' : '완료 표시'}
-                              className="mt-0.5 text-[#5A665C] hover:text-[#4D7C0F] shrink-0 cursor-pointer"
-                            >
-                              {isDone ? (
-                                <CheckSquare className="w-4 h-4 text-[#4D7C0F]" />
-                              ) : (
-                                <Square className="w-4 h-4" />
-                              )}
-                            </button>
-                            <div className="flex-1 min-w-0 space-y-1">
-                              <p
-                                className={`text-xs font-bold ${
-                                  isDone ? 'line-through text-[#5A665C]' : 'text-[#121A14]'
-                                }`}
-                              >
-                                {act.title}
-                              </p>
-                              <p className="text-[11px] font-mono text-[#5A665C] tabular-nums">
-                                {DIFFICULTY_LABELS[act.difficulty]} · 현재 {act.currentValue} → 목표{' '}
-                                {act.goalValue}
-                              </p>
-                              {act.howToExecute && (
-                                <p className="text-[11px] text-[#5A665C] leading-relaxed">
-                                  {act.howToExecute}
-                                </p>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteAction(act.id)}
-                              aria-label="미션 삭제"
-                              className="p-1 text-[#8A978C] hover:text-[#E11D48] shrink-0 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              </div>
-
-              {/* Personal Win vs Loss Table (7 cols) + Personal Death Heatmap (5 cols) */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                <section className="xl:col-span-7 rp-card overflow-hidden">
-                  <div className="p-5 sm:px-6 border-b border-[#E1E5DC] space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
-                        WIN VS LOSS PATTERN
-                      </p>
-                      <span className="text-xs font-mono font-semibold tabular-nums text-[#5A665C]">
-                        승리 {growthProfile.winCount}경기 · 패배 {growthProfile.lossCount}경기
-                      </span>
-                    </div>
-                    <h3 className="text-base font-extrabold text-[#121A14]">
-                      {player.displayName}님의 승리 공식 vs 패배 판 반등 포인트
-                    </h3>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#E1E5DC] bg-[#F7F8F5] border-b border-[#E1E5DC]">
-                    <div className="p-4 sm:px-6 space-y-1">
-                      <p className="text-xs font-extrabold text-[#3F6212]">
-                        내가 이길 때 나오는 승리 공식
-                      </p>
-                      <p className="text-xs text-[#121A14] leading-relaxed">{activeWinFormula}</p>
-                    </div>
-                    <div className="p-4 sm:px-6 space-y-1">
-                      <p className="text-xs font-extrabold text-[#B45309]">
-                        패배 판을 승리로 바꿀 성장 열쇠
-                      </p>
-                      <p className="text-xs text-[#121A14] leading-relaxed">{activeReboundCue}</p>
-                    </div>
-                  </div>
-
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-[#E1E5DC] text-[#5A665C]">
-                          <th className="py-2.5 px-5 font-bold">핵심 지표</th>
-                          <th className="py-2.5 px-3 font-bold text-right">승리 평균</th>
-                          <th className="py-2.5 px-3 font-bold text-right">패배 평균</th>
-                          <th className="py-2.5 px-5 font-bold">성장 해석</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E1E5DC]">
-                        {growthProfile.winLossRows.map((row) => (
-                          <tr key={row.label} className="hover:bg-[#F7F8F5]">
-                            <td className="py-3 px-5 font-bold text-[#121A14] whitespace-nowrap">
-                              {row.label}
-                            </td>
-                            <td className="py-3 px-3 text-right font-mono font-bold tabular-nums text-[#3F6212] whitespace-nowrap">
-                              {row.winValue}
-                            </td>
-                            <td className="py-3 px-3 text-right font-mono tabular-nums text-[#5A665C] whitespace-nowrap">
-                              {row.lossValue}
-                            </td>
-                            <td className="py-3 px-5 text-[#5A665C] leading-snug">
-                              {row.insight}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-
-                {/* Personal Death Heatmap */}
-                <section className="xl:col-span-5 rp-card p-5 sm:p-6 space-y-4">
-                  <div className="space-y-1">
-                    <p className="font-mono text-[11px] font-bold text-[#4D7C0F]">
-                      DEATH HEATMAP
+                <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#E1E5DC] bg-[#F7F8F5] border-b border-[#E1E5DC]">
+                  <div className="p-4 sm:px-6 space-y-1">
+                    <p className="text-xs font-extrabold text-[#3F6212]">
+                      내가 이길 때 나오는 승리 공식
                     </p>
-                    <h3 className="text-base font-extrabold text-[#121A14]">
-                      {player.displayName}님의 포지셔닝 &amp; 생존 개선 지도
-                    </h3>
+                    <p className="text-xs text-[#121A14] leading-relaxed">{activeWinFormula}</p>
                   </div>
+                  <div className="p-4 sm:px-6 space-y-1">
+                    <p className="text-xs font-extrabold text-[#B45309]">
+                      패배 판을 승리로 바꿀 성장 열쇠
+                    </p>
+                    <p className="text-xs text-[#121A14] leading-relaxed">{activeReboundCue}</p>
+                  </div>
+                </div>
 
-                  <DeathHeatmap events={memberDeathEvents} lockedMemberKey={effectiveKey} />
-
-                  {growthProfile.topDeathZones.length > 0 && (
-                    <div className="border-t border-[#E1E5DC] pt-4 space-y-3">
-                      <p className="text-xs font-extrabold text-[#121A14]">
-                        안전 동선만 다듬으면 바로 생존율이 오를 구역
-                      </p>
-                      <div className="space-y-2.5">
-                        {growthProfile.topDeathZones.map((z) => (
-                          <div key={z.zoneLabel} className="space-y-1 text-xs">
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-[#B45309]">{z.zoneLabel}</span>
-                              <span className="font-mono text-[11px] text-[#5A665C] tabular-nums">
-                                최근 {z.count}회 기록
-                              </span>
-                            </div>
-                            <p className="text-[#5A665C] leading-relaxed">{z.tip}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E1E5DC] text-[#5A665C]">
+                        <th className="py-2.5 px-5 font-bold">핵심 지표</th>
+                        <th className="py-2.5 px-3 font-bold text-right">승리 평균</th>
+                        <th className="py-2.5 px-3 font-bold text-right">패배 평균</th>
+                        <th className="py-2.5 px-5 font-bold">성장 해석</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E1E5DC]">
+                      {growthProfile.winLossRows.map((row) => (
+                        <tr key={row.label} className="hover:bg-[#F7F8F5]">
+                          <td className="py-3 px-5 font-bold text-[#121A14] whitespace-nowrap">
+                            {row.label}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono font-bold tabular-nums text-[#3F6212] whitespace-nowrap">
+                            {row.winValue}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#5A665C] whitespace-nowrap">
+                            {row.lossValue}
+                          </td>
+                          <td className="py-3 px-5 text-[#5A665C] leading-snug">
+                            {row.insight}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             </div>
           )}
 
