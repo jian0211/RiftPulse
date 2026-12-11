@@ -477,8 +477,7 @@ export function parseRiotMatchAndTimeline(
       if (wts < startMs || wts > endMs) return;
       const meta = pIdToPart.get(wp.creatorId);
       if (!meta) return;
-      const fIdx = Math.max(0, Math.min(frames.length - 1, Math.floor(wts / 60000)));
-      const pos = wp.position || frames[fIdx]?.participantFrames?.[String(wp.creatorId)]?.position;
+      const pos = wp.position || sampleFramePosition(wp.creatorId, wts);
       if (!pos || (pos.x === 0 && pos.y === 0)) return;
       if (dist(pos.x, pos.y, centerX, centerY) > radius) return;
       const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;
@@ -500,8 +499,7 @@ export function parseRiotMatchAndTimeline(
       if (wts < startMs || wts > endMs) return;
       const meta = pIdToPart.get(wk.killerId);
       if (!meta) return;
-      const fIdx = Math.max(0, Math.min(frames.length - 1, Math.floor(wts / 60000)));
-      const pos = wk.position || frames[fIdx]?.participantFrames?.[String(wk.killerId)]?.position;
+      const pos = wk.position || sampleFramePosition(wk.killerId, wts);
       if (!pos || (pos.x === 0 && pos.y === 0)) return;
       if (dist(pos.x, pos.y, centerX, centerY) > radius) return;
       const rm = meta.isAlly ? rosterByPuuid.get(meta.part.puuid) : undefined;

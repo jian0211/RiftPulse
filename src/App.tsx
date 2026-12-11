@@ -59,7 +59,13 @@ import {
   RosterMember,
 } from './types/analytics';
 
-type NavView = 'overview' | 'replay' | 'trends' | 'principles' | 'individual' | 'roster';
+type NavView =
+  | 'overview'
+  | 'replay'
+  | 'trends'
+  | 'principles'
+  | 'individual'
+  | 'roster';
 
 const TEAM_NAV_ITEMS: Array<{
   id: Exclude<NavView, 'individual' | 'roster'>;
@@ -74,7 +80,7 @@ const TEAM_NAV_ITEMS: Array<{
 
 const VIEW_TITLES: Record<NavView, string> = {
   overview: '홈 대시보드 (5분 브리핑)',
-  replay: '경기 리플레이 (4-Tab 정밀 분석)',
+  replay: '경기 리플레이 · 통합 시야 복기',
   trends: '전체 트렌드 · AI 감독실',
   principles: '우리 팀 승리 기준 · 분석 원칙',
   individual: '개인 성장 페이지',
@@ -85,7 +91,7 @@ const VIEW_DESCRIPTIONS: Record<NavView, string> = {
   overview:
     '4대 승리 기둥 핵심 지표와 AI 감독 5분 브리핑, 다음 판 보이스 콜 약속을 한눈에 확인합니다.',
   replay:
-    '개별 경기의 4대 승리 기둥, 2계층 역할·2×2 진단, 오브젝트 합류 인원 우세, 데스 히트맵을 정밀 복기합니다.',
+    '개별 경기의 밴픽, 00:00→종료 연속 타임라인 스토리, 15분+ 3대 시야 의도·안티패턴·실시간 와드 피드, 포지션 성적표를 한 화면에서 복기합니다.',
   trends:
     '누적 경기의 4대 기둥 성장 추이와 조합·듀오 시너지를 살피고 AI 감독과 1:1 전술 코칭을 진행합니다.',
   principles:
@@ -112,12 +118,10 @@ function findMemberByUrlParam(
 }
 
 function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'> {
-  if (
-    rawView === 'replay' ||
-    rawView === 'trends' ||
-    rawView === 'principles' ||
-    rawView === 'roster'
-  ) {
+  if (rawView === 'vision' || rawView === 'replay') {
+    return 'replay';
+  }
+  if (rawView === 'trends' || rawView === 'principles' || rawView === 'roster') {
     return rawView;
   }
   return 'overview';
@@ -131,6 +135,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<NavView>('overview');
   const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'coach'>('trends');
   const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('flow');
+  const [replaySeekSec, setReplaySeekSec] = useState<number | null>(null);
   const [selectedMemberKey, setSelectedMemberKey] = useState<string>('');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -148,11 +153,18 @@ export default function App() {
   };
 
   const syncUrlToState = useCallback(
-    (target: { view?: NavView; memberKey?: string | null }) => {
+    (target: {
+      view?: NavView;
+      memberKey?: string | null;
+      matchId?: string | null;
+      timeSec?: number | null;
+    }) => {
       try {
         const url = new URL(window.location.href);
         if (target.view === 'individual' && target.memberKey) {
           url.searchParams.delete('view');
+          url.searchParams.delete('matchId');
+          url.searchParams.delete('t');
           url.searchParams.set('member', target.memberKey);
         } else {
           url.searchParams.delete('member');
@@ -160,6 +172,17 @@ export default function App() {
             url.searchParams.set('view', target.view);
           } else {
             url.searchParams.delete('view');
+          }
+          if (target.view === 'replay' && target.matchId) {
+            url.searchParams.set('matchId', target.matchId);
+            if (typeof target.timeSec === 'number' && Number.isFinite(target.timeSec)) {
+              url.searchParams.set('t', String(Math.max(0, Math.round(target.timeSec))));
+            } else {
+              url.searchParams.delete('t');
+            }
+          } else {
+            url.searchParams.delete('matchId');
+            url.searchParams.delete('t');
           }
         }
         window.history.pushState(target, '', url.toString());
@@ -208,14 +231,27 @@ export default function App() {
       const searchParams = new URLSearchParams(window.location.search);
       const urlParam = searchParams.get('member');
       const matchedFromUrl = findMemberByUrlParam(data.team.roster, urlParam);
+      let initialMatchFromUrl: string | null = null;
       if (matchedFromUrl) {
         setSelectedMemberKey(matchedFromUrl.memberKey);
         setActiveView('individual');
       } else {
         setSelectedMemberKey((prev) => prev || data.team.roster[0]?.memberKey || '');
-        setActiveView(parseViewFromUrl(searchParams.get('view')));
+        const parsedView = parseViewFromUrl(searchParams.get('view'));
+        setActiveView(parsedView);
+        const urlMatchId = searchParams.get('matchId');
+        const urlTimeRaw = searchParams.get('t');
+        const urlTime =
+          urlTimeRaw !== null && Number.isFinite(Number(urlTimeRaw))
+            ? Number(urlTimeRaw)
+            : null;
+        if (parsedView === 'replay' && urlMatchId) {
+          initialMatchFromUrl = urlMatchId;
+          setReplayInitialTab('flow');
+          setReplaySeekSec(urlTime);
+        }
       }
-      setSelectedMatchId((prev) => prev || data.matches[0]?.matchId || null);
+      setSelectedMatchId((prev) => initialMatchFromUrl || prev || data.matches[0]?.matchId || null);
 
       // Auto-check Riot API in background if last sync was > 2 minutes ago so freshly finished games show up automatically
       const lastSyncMs = data.team.lastSyncedAt
@@ -890,7 +926,11 @@ export default function App() {
                 ddragonVersion={workspace.team.ddragonVersion}
                 selectedMatchId={selectedMatchId}
                 initialTab={replayInitialTab}
-                onSelectMatch={setSelectedMatchId}
+                initialSeekSec={replaySeekSec}
+                onSelectMatch={(nextMatchId) => {
+                  setReplaySeekSec(null);
+                  setSelectedMatchId(nextMatchId);
+                }}
                 onSelectMember={(mk) => navigateToMember(mk)}
                 onAddTeamPromise={handleAddTeamPromise}
                 onSaveNote={handleSaveMatchNote}

@@ -289,6 +289,27 @@ export const api = {
     });
   },
 
+  getMatchVisionTimeline: async (matchId: string) => {
+    if (IS_STATIC_MODE) {
+      return {
+        matchId,
+        available: false as const,
+        cached: false,
+        timeline: null as unknown,
+        reason: '정적 미리보기 모드에서는 저장된 경기 요약 데이터로 복기합니다.',
+      };
+    }
+    return request<{
+      matchId: string;
+      available: boolean;
+      cached?: boolean;
+      timeline: unknown | null;
+      reason?: string;
+    }>(`/api/matches/${encodeURIComponent(matchId)}/vision-timeline`, {
+      method: 'GET',
+    });
+  },
+
   createAction: async (payload: {
     metricKey: MetricKey;
     difficulty: DifficultyLevel;

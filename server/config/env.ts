@@ -29,7 +29,8 @@ function parseCsvList(raw: string | undefined): string[] {
 }
 
 export function getServerHost(): string {
-  return process.env.HOST?.trim() || '127.0.0.1';
+  if (process.env.HOST?.trim()) return process.env.HOST.trim();
+  return isProductionEnv() || Boolean(process.env.K_SERVICE) ? '0.0.0.0' : '127.0.0.1';
 }
 
 export function getServerPort(): number {

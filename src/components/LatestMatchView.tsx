@@ -45,6 +45,7 @@ interface LatestMatchViewProps {
   ddragonVersion?: string;
   selectedMatchId: string | null;
   initialTab?: MatchTab;
+  initialSeekSec?: number | null;
   onSelectMatch: (matchId: string) => void;
   onSelectMember: (memberKey: string) => void;
   onAddTeamPromise: (promise: {
@@ -95,6 +96,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
   ddragonVersion = DEFAULT_DDRAGON_VERSION,
   selectedMatchId,
   initialTab = 'flow',
+  initialSeekSec = null,
   onSelectMatch,
   onSelectMember,
   onAddTeamPromise,
@@ -220,7 +222,7 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'draft', step: '01', label: '밴픽 · 조합', icon: Swords },
-    { id: 'flow', step: '02', label: '시간순 맵 스토리텔링', icon: Clock },
+    { id: 'flow', step: '02', label: '시간순 스토리 · 시야 타임라인', icon: Clock },
     { id: 'roles', step: '03', label: '포지션 성적표 · 통계', icon: ShieldCheck },
   ];
 
@@ -415,12 +417,15 @@ export const LatestMatchView: React.FC<LatestMatchViewProps> = ({
         <DraftStoryBoard match={match} ddragonVersion={ddragonVersion} />
       )}
 
-      {/* TAB 2: CHRONOLOGICAL MAP STORYTELLING & GAME FLOW */}
+      {/* TAB 2: CHRONOLOGICAL MAP STORYTELLING & INTEGRATED VISION INTELLIGENCE */}
       {activeTab === 'flow' && (
         <MatchStorytellingStage
           match={match}
+          roster={roster}
           ddragonVersion={ddragonVersion}
+          initialSeekSec={initialSeekSec}
           onMatchUpgraded={onMatchUpgraded}
+          onAddTeamPromise={onAddTeamPromise}
         />
       )}
 

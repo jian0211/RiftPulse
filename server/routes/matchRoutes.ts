@@ -1,12 +1,16 @@
 import { Router } from 'express';
+import { getRiotApiKey } from '../config/env.ts';
 import { FIXED_TEAM_ID } from '../config/roster.ts';
 import {
+  ensureFixedSquadTeam,
   getCompAnalysis,
   getDeepReview,
   getMatchRow,
+  getRawMatchTimeline,
   getStoryFeedback,
   saveCompAnalysis,
   saveDeepReview,
+  saveRawMatchTimeline,
   saveStoryFeedback,
   updateMatchNote,
 } from '../db/repositories/index.ts';
@@ -18,7 +22,8 @@ import {
   generateMatchStoryFeedback,
 } from '../services/coach/index.ts';
 import { getLatestDdragonVersion } from '../services/ddragonService.ts';
-import { RiotApiError } from '../services/riot/index.ts';
+import { fetchRawMatchTimeline, RiotApiError, validateMatchId } from '../services/riot/index.ts';
+import type { RegionCode } from '../../src/types/analytics.ts';
 import {
   buildMemberChampionPools,
   enrichStoredMatchForDeepReview,
@@ -262,6 +267,68 @@ export function createMatchRouter(): Router {
         return;
       }
       res.status(500).json({ error: '시간순 맵 스토리텔링 AI 피드백 생성 중 오류가 발생했습니다.' });
+    }
+  });
+
+  router.get('/matches/:matchId/vision-timeline', matchRiotLimiter, async (req, res) => {
+    const rawMatchId = String(req.params.matchId || '').trim();
+    if (!getMatchRow(rawMatchId, FIXED_TEAM_ID)) {
+      res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
+      return;
+    }
+
+    const cached = getRawMatchTimeline(rawMatchId, FIXED_TEAM_ID);
+    if (cached) {
+      res.json({
+        matchId: rawMatchId,
+        available: true,
+        cached: true,
+        timeline: cached,
+      });
+      return;
+    }
+
+    const apiKey = getRiotApiKey();
+    if (!apiKey) {
+      res.json({
+        matchId: rawMatchId,
+        available: false,
+        cached: false,
+        timeline: null,
+        reason:
+          '서버에 RIOT_API_KEY가 설정되어 있지 않아 저장된 경기 요약 데이터로 폴백 복기합니다.',
+      });
+      return;
+    }
+
+    try {
+      const safeMatchId = validateMatchId(rawMatchId);
+      const teamRow = ensureFixedSquadTeam();
+      const region = (teamRow.region as RegionCode) || 'kr';
+      const timeline = await fetchRawMatchTimeline({
+        region,
+        matchId: safeMatchId,
+        apiKey,
+      });
+      saveRawMatchTimeline(safeMatchId, timeline, FIXED_TEAM_ID);
+      res.json({
+        matchId: safeMatchId,
+        available: true,
+        cached: false,
+        timeline,
+      });
+    } catch (err) {
+      const reason =
+        err instanceof RiotApiError
+          ? err.message
+          : 'Riot Timeline 조회에 실패해 저장된 경기 요약 데이터로 폴백 복기합니다.';
+      res.json({
+        matchId: rawMatchId,
+        available: false,
+        cached: false,
+        timeline: null,
+        reason,
+      });
     }
   });
 

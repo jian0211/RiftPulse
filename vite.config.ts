@@ -33,6 +33,21 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+      dedupe: ['react', 'react-dom'],
+    },
+    optimizeDeps: {
+      // Pre-bundle all client dependencies (including those inside React.lazy routes)
+      // upfront so Vite never re-optimizes mid-session with a new browserHash when
+      // HMR is disabled, which otherwise causes duplicate React instances.
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'recharts',
+      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

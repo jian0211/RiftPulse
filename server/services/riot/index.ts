@@ -457,3 +457,18 @@ export async function reanalyzeSingleMatchFromRiot(params: {
   const championIdMap = await getChampionIdMap();
   return parseRiotMatchAndTimeline(detail, timeline, rosterByPuuid, championIdMap);
 }
+
+/**
+ * Fetches the full official Riot Match-V5 timeline JSON for a single match.
+ */
+export async function fetchRawMatchTimeline(params: {
+  region: RegionCode;
+  matchId: string;
+  apiKey: string;
+}): Promise<unknown> {
+  const host = getAllowedRegionHost(params.region);
+  const safeId = validateMatchId(params.matchId);
+  const timelineUrl = `https://${host}/lol/match/v5/matches/${encodeURIComponent(safeId)}/timeline`;
+  return riotFetch<unknown>(timelineUrl, params.apiKey);
+}
+

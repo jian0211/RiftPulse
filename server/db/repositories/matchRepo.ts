@@ -250,3 +250,41 @@ export function findMatchesInTimeWindow(
     )
     .all(teamId, params.minCreation, params.maxCreation, limit) as MatchTimeRow[];
 }
+
+export function getRawMatchTimeline(
+  matchId: string,
+  teamId = FIXED_TEAM_ID,
+  conn: Database.Database = defaultDb
+): unknown | null {
+  const row = conn
+    .prepare(
+      'SELECT timeline_json FROM match_raw_timelines WHERE team_id = ? AND match_id = ?'
+    )
+    .get(teamId, matchId) as { timeline_json: string } | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.timeline_json);
+  } catch {
+    return null;
+  }
+}
+
+export function saveRawMatchTimeline(
+  matchId: string,
+  timeline: unknown,
+  teamId = FIXED_TEAM_ID,
+  conn: Database.Database = defaultDb
+): void {
+  const now = new Date().toISOString();
+  conn
+    .prepare(
+      `INSERT INTO match_raw_timelines (match_id, team_id, timeline_json, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(match_id) DO UPDATE SET
+         team_id = excluded.team_id,
+         timeline_json = excluded.timeline_json,
+         created_at = excluded.created_at`
+    )
+    .run(matchId, teamId, JSON.stringify(timeline), now);
+}
+

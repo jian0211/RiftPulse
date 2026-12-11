@@ -6,6 +6,16 @@ import {
   formatBeatForAiPrompt,
   formatStoryClock,
 } from '../../../src/lib/storyBeats.ts';
+import {
+  buildParticipantsMetaFromMatch,
+  buildStoryChapterBindings,
+  formatChapterVisionContextForAiPrompt,
+} from '../../../src/lib/vision/storyVisionBridge.ts';
+import {
+  buildVisionDatasetFromAnalyzedMatch,
+  parseRiotTimelineToVisionDataset,
+} from '../../../src/lib/vision/visionAnalyzer.ts';
+import type { RiotMatchTimelineRaw, VisionSide } from '../../../src/lib/vision/visionTypes.ts';
 import { ANALYSIS_PRINCIPLES_AGENT_RULES } from '../../../src/lib/winPillars.ts';
 import {
   ROLE_LABELS,
@@ -15,6 +25,7 @@ import {
   type StoryMomentFeedback,
 } from '../../../src/types/analytics.ts';
 import { getStoryFeedbackModels } from '../../config/env.ts';
+import { getRawMatchTimeline } from '../../db/repositories/matchRepo.ts';
 import {
   CoachAgentError,
   generateWithRetryMeta,
@@ -63,14 +74,46 @@ export async function generateMatchStoryFeedback(params: {
     )
     .join(', ');
 
-  const beatBlocks = beats.map((b, i) => formatBeatForAiPrompt(match, b, i)).join('\n\n');
+  const perspectiveSide: VisionSide = match.ourTeamId === 200 ? 'RED' : 'BLUE';
+  let rawTimeline: RiotMatchTimelineRaw | null = null;
+  try {
+    const cached = getRawMatchTimeline(match.matchId);
+    if (cached && typeof cached === 'object') {
+      rawTimeline = cached as RiotMatchTimelineRaw;
+    }
+  } catch {
+    rawTimeline = null;
+  }
+
+  const visionDataset = rawTimeline
+    ? parseRiotTimelineToVisionDataset(rawTimeline, {
+        perspectiveSide,
+        mode: 'synced_full',
+        title: match.matchId,
+        matchId: match.matchId,
+        participantsMeta: buildParticipantsMetaFromMatch(match, rawTimeline),
+      })
+    : buildVisionDatasetFromAnalyzedMatch(match, perspectiveSide);
+
+  const chapterBindings = buildStoryChapterBindings(beats, visionDataset);
+  const beatBlocks = beats
+    .map((b, i) => {
+      const baseBlock = formatBeatForAiPrompt(match, b, i);
+      const chapter = chapterBindings[i];
+      const visionBlock = chapter
+        ? formatChapterVisionContextForAiPrompt(chapter, visionDataset)
+        : '';
+      return visionBlock ? `${baseBlock}\n${visionBlock}` : baseBlock;
+    })
+    .join('\n\n');
 
   const prompt = [
-    `아래는 자유랭크 5:5 단일 경기의 시간순 핵심 전환점 ${beats.length}개 모먼트와 각 순간의 Riot 타임라인 관측 데이터(10명 위치/거리/레벨/코어템/미사용 골드, 직전 60초 와드, 초 단위 킬·와드·오브젝트 로그, 데스 피해 분해)입니다.`,
+    `아래는 자유랭크 5:5 단일 경기의 시간순 핵심 전환점 ${beats.length}개 모먼트와 각 순간의 Riot 타임라인 관측 데이터(10명 위치/거리/레벨/코어템/미사용 골드, 직전 60초 와드, 초 단위 킬·와드·오브젝트 로그, 데스 피해 분해, 그리고 15분 전환점 기준 3대 시야 의도 진단)입니다.`,
     `각 모먼트마다 팀이 지도를 보면서 바로 납득하고 회고할 수 있도록, **추측이 아닌 실제 타임라인 근거에 기반한 상세 전술 피드백**을 작성해 주세요.`,
     ``,
     `[경기 기본 정보]`,
     `- 결과: ${match.win ? '승리' : '패배'} (${durMin}분) | 15분 골드차: ${formatSigned(match.goldDiff15)}G`,
+    `- 15분 전환점(Phase Shift): ${visionDataset.phaseShift.triggerLabel} | 시야 의도 달성률: 국경선 ${visionDataset.intentScores.border.score}% · 어둠 ${visionDataset.intentScores.darkness.score}% · 예고편 ${visionDataset.intentScores.preview.score}%`,
     `- 아군 조합: ${allyComp}`,
     enemyComp ? `- 상대 조합: ${enemyComp}` : '',
     match.throwPoint ? `- 역전 분기점: ${match.throwPoint.summary}` : '',
@@ -84,7 +127,7 @@ export async function generateMatchStoryFeedback(params: {
     `3. 각 모먼트는 다음 3가지 핵심 질문에 반드시 근거 수치·시각·챔피언명을 인용해 답하세요:`,
     `   - [fightTriggerAnalysis] 교전 발발 근거: 왜 이 싸움/데스가 열렸는가? (선픽/선데스 시각·당사자, 또는 선행 킬 없이 오브젝트 버스트/대치로 열렸는지 명시)`,
     `   - [objectiveCallVerdict] 오브젝트/교전 판단: 용·유충·바론을 치거나 싸우는 게 맞았는가? (합류 인원, 평균 레벨·코어템·미사용 골드, 웨이브 주도권, 이탈자 거리 근거로 "칠 만한 근거 충분" vs "무리한 시도·반대편 교환 권장" 판정)`,
-    `   - [visionTimingVerdict] 시야 장악 타이밍: 직전 60초 와드 기록과 서폿·정글의 당시 거리를 근거로, "시야 잡을 타이밍이 있었는데 놓쳤는지" vs "라인/이탈 때문에 선시야 타이밍 자체가 없었는지" vs "선시야를 잘 잡았는지" 구분해 설명`,
+    `   - [visionTimingVerdict] 시야 의도 및 타이밍: 15분 전환점 이전에는 초반 점 시야(갱킹 방어/첫 합류) 관점으로, 15분 전환점 이후에는 반드시 3대 시야 의도(국경선 시야·어둠 시야·예고편 시야)와 3대 안티패턴(뒷북 와딩·턴 없는 단독 작업·둥지 안쪽 와딩) 및 T-30s 스냅샷 근거를 인용해 진단하세요.`,
     `4. [turningPointClock]: 해당 모먼트의 ±30초 범위 안에서 판단이 갈린 가장 결정적인 실제 시각("MM:SS")을 적으세요.`,
     `5. [evidenceList]: 위 판단을 내린 결정적 팩트 근거 2~4개를 타임스탬프("MM:SS")와 함께 짧고 명확하게 인용하세요.`,
     `6. [retroQuestions]: Riot API 데이터만으로는 확인할 수 없는 변수(점멸·텔포·궁 쿨다운, 당시 팀 콜, 진입 사인 등)는 단정 짓지 말고, 팀 회고 때 서로 물어볼 질문 1~2개로 적으세요.`,
