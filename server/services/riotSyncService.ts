@@ -74,7 +74,7 @@ export async function syncSquadMatches(
     throw new RiotApiError(
       503,
       'RIOT_KEY_MISSING',
-      '서버에 RIOT_API_KEY가 아직 설정되지 않았습니다. .env 또는 Secrets에 RIOT_API_KEY를 추가하면 6명 중 3인 이상 함께한 최근 자유랭크 5:5 경기를 자동으로 수집할 수 있습니다.'
+      '서버에 RIOT_API_KEY가 아직 설정되지 않았습니다. .env 또는 Secrets에 RIOT_API_KEY를 추가하면 6명 중 2인 이상 함께한 최근 자유랭크 5:5 경기를 자동으로 수집할 수 있습니다.'
     );
   }
 

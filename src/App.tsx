@@ -99,7 +99,7 @@ const VIEW_DESCRIPTIONS: Record<NavView, string> = {
   individual:
     '선택한 멤버의 개인 토탈 KPI 3계층(100점 · S~D) × 본인 팀 기여 KPI 5종(100점) 2축 교차 진단, 챔프·상성 분석과 개인 미션을 확인합니다.',
   roster:
-    '고정 6인 로스터 계정 정보를 관리하고 Riot Match-V5 API에서 자유랭크 5:5 (3인+) 경기를 동기화합니다.',
+    '고정 6인 로스터 계정 정보를 관리하고 Riot Match-V5 API에서 자유랭크 5:5 (2인+) 경기를 동기화합니다.',
 };
 
 function findMemberByUrlParam(
@@ -567,10 +567,10 @@ export default function App() {
           : '';
       const msg =
         res.syncedCount > 0
-          ? `자유랭크 5:5(3인+) 신규 경기 ${res.syncedCount}판을 분석·저장했습니다.${skipped > 0 ? ` (기존 ${skipped}판 유지)` : ''}${remainNote}`
+          ? `자유랭크 5:5(2인+) 신규 경기 ${res.syncedCount}판을 분석·저장했습니다.${skipped > 0 ? ` (기존 ${skipped}판 유지)` : ''}${remainNote}`
           : skipped > 0
             ? `최근 자유랭크 5:5 ${skipped}판은 이미 최신 상태로 저장되어 있습니다.${remainNote}`
-            : '최근 자유랭크 전적에서 3인 이상 함께한 경기가 발견되지 않았습니다.';
+            : '최근 자유랭크 전적에서 2인 이상 함께한 경기가 발견되지 않았습니다.';
       setSyncSuccessMsg(msg);
       showToast(msg);
     } catch (err) {

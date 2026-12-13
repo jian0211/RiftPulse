@@ -82,7 +82,7 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
               고정 6인 멤버 &amp; Riot ID 관리
             </h2>
             <p className="text-xs text-[#5A665C]">
-              아래 6명의 계정을 기준으로 경기별 포지션을 자동 감지하고, 6명 중 3인 이상 함께한 자유랭크 5:5 경기만 자동으로 수집합니다.
+              아래 6명의 계정을 기준으로 경기별 포지션을 자동 감지하고, 6명 중 2인 이상 함께한 자유랭크 5:5 경기만 자동으로 수집합니다.
             </p>
           </div>
           {savedNotice && (
@@ -210,11 +210,11 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-base font-bold text-[#F7FAF7]">
-              Riot Match-V5 · 자유랭크 5:5 (3인+) 실시간 동기화
+              Riot Match-V5 · 자유랭크 5:5 (2인+) 실시간 동기화
             </h2>
             <p className="text-xs text-[#A3B8A9] leading-relaxed">
               6명 전원의 <strong className="text-[#F7FAF7]">자유랭크 5:5 (queue=440)</strong> 최근 전적에서{' '}
-              <strong className="text-[#F7FAF7]">같은 팀으로 3명 이상 함께 플레이한 경기</strong>만 자동 추출해 타임라인 10대 지표를 SQLite에 누적 저장합니다.
+              <strong className="text-[#F7FAF7]">같은 팀으로 2명 이상 함께 플레이한 경기</strong>만 자동 추출해 타임라인 10대 지표를 SQLite에 누적 저장합니다.
             </p>
           </div>
           <span
@@ -250,7 +250,7 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
             aria-label="동기화할 최대 자유랭크 경기 수"
             className="px-3.5 py-2 text-xs font-mono bg-[#1B2F22] border border-[#2A4534] rounded-full text-[#F7FAF7] focus:outline-none focus:border-[#84CC16]"
           >
-            <option value={20}>최근 자유랭크 3인+ 최대 20판</option>
+            <option value={20}>최근 자유랭크 2인+ 최대 20판</option>
             <option value={50}>장기 누적 수집 · 최대 50판</option>
             <option value={100}>시즌 누적 수집 · 최대 100판</option>
             <option value={200}>시즌 풀 데이터 · 최대 200판</option>
@@ -288,9 +288,9 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
         )}
 
         <div className="border-t border-[#2A4534] pt-4 text-xs text-[#A3B8A9] space-y-1.5 leading-relaxed">
-          <p className="font-bold text-[#F7FAF7]">시즌 단위 자유랭크(3인+) 누적 수집 안내</p>
+          <p className="font-bold text-[#F7FAF7]">시즌 단위 자유랭크(2인+) 누적 수집 안내</p>
           <p>
-            1. <strong className="text-[#F7FAF7]">2026 시즌 전체 / S1~S3</strong>를 선택하면 Riot Match-V5의 <code className="font-mono text-[#84CC16]">queue=440</code> + 기간 필터 + 페이지네이션으로 시즌 중 6인 중 3명 이상이 함께한 자유랭크를 전수 탐색합니다.
+            1. <strong className="text-[#F7FAF7]">2026 시즌 전체 / S1~S3</strong>를 선택하면 Riot Match-V5의 <code className="font-mono text-[#84CC16]">queue=440</code> + 기간 필터 + 페이지네이션으로 시즌 중 6인 중 2명 이상이 함께한 자유랭크를 전수 탐색합니다.
           </p>
           <p>
             2. Riot API 속도 제한을 지키기 위해 1회 실행당 신규 최대 25경기씩 안전하게 분석·저장합니다. 이미 저장된 경기는 자동 스킵되므로, 미수집 경기가 남아 있다면 버튼을 한 번 더 눌러 이어서 수집하세요.

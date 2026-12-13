@@ -28,6 +28,7 @@ import {
   LEGENDARY_ITEM_NAMES,
   mapObjectiveType,
   mapRiotPosition,
+  MIN_FLEX_ROSTER_COUNT,
   NON_CORE_ITEMS,
   QUEUE_LABELS,
 } from './constants.ts';
@@ -71,7 +72,7 @@ export function parseRiotMatchAndTimeline(
   const participants: any[] = info?.participants || [];
   if (participants.length < 10) return null;
 
-  // Identify our teamId via roster match & require >= 3 squad members on the same team
+  // Identify our teamId via roster match & require >= MIN_FLEX_ROSTER_COUNT (2) squad members on the same team
   let team100Matches = 0;
   let team200Matches = 0;
   participants.forEach((p) => {
@@ -82,7 +83,7 @@ export function parseRiotMatchAndTimeline(
   });
   const ourTeamId: 100 | 200 = team200Matches > team100Matches ? 200 : 100;
   const matchedRosterCount = Math.max(team100Matches, team200Matches);
-  if (matchedRosterCount < 3) {
+  if (matchedRosterCount < MIN_FLEX_ROSTER_COUNT) {
     return null;
   }
 

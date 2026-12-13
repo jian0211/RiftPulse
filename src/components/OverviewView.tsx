@@ -190,7 +190,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             저장된 자유랭크 5:5 경기가 아직 없습니다
           </h2>
           <p className="text-sm text-[#5A665C] leading-relaxed">
-            6명 중 3인 이상 함께한 자유랭크 5:5 경기를 동기화하면 핵심 브리핑이 생성됩니다.
+            6명 중 2인 이상 함께한 자유랭크 5:5 경기를 동기화하면 핵심 브리핑이 생성됩니다.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3">

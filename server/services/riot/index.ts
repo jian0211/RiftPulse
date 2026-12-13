@@ -20,6 +20,7 @@ import {
   classifyRiftZone,
   extractMatchNumericId,
   mapRiotPosition,
+  MIN_FLEX_ROSTER_COUNT,
 } from './constants.ts';
 import { extractBansFromDetail, parseRiotMatchAndTimeline } from './timelineAnalyzer.ts';
 
@@ -103,11 +104,11 @@ export async function syncTeamMatchesFromRiot(params: {
   const validRoster = params.roster.filter(
     (m) => m.gameName.trim() && m.tagLine.trim()
   );
-  if (validRoster.length < 3) {
+  if (validRoster.length < MIN_FLEX_ROSTER_COUNT) {
     throw new RiotApiError(
       400,
       'EMPTY_ROSTER',
-      '3인 이상 팀 경기 수집을 위해 최소 3명 이상의 멤버 Riot ID(닉네임#태그)가 필요합니다.'
+      `${MIN_FLEX_ROSTER_COUNT}인 이상 팀 경기 수집을 위해 최소 ${MIN_FLEX_ROSTER_COUNT}명 이상의 멤버 Riot ID(닉네임#태그)가 필요합니다.`
     );
   }
 
@@ -139,11 +140,11 @@ export async function syncTeamMatchesFromRiot(params: {
   }
 
   const resolvedMembers = updatedRoster.filter((r) => Boolean(r.puuid));
-  if (resolvedMembers.length < 3) {
+  if (resolvedMembers.length < MIN_FLEX_ROSTER_COUNT) {
     throw new RiotApiError(
       400,
       'NO_PUUID',
-      'PUUID를 조회할 수 있는 멤버가 3명 미만입니다. Riot ID를 확인해 주세요.'
+      `PUUID를 조회할 수 있는 멤버가 ${MIN_FLEX_ROSTER_COUNT}명 미만입니다. Riot ID를 확인해 주세요.`
     );
   }
 
@@ -193,7 +194,7 @@ export async function syncTeamMatchesFromRiot(params: {
   }
 
   const squadCandidateIds = Array.from(matchFrequency.entries())
-    .filter(([, coCount]) => coCount >= 3)
+    .filter(([, coCount]) => coCount >= MIN_FLEX_ROSTER_COUNT)
     .map(([mid]) => mid)
     .sort((a, b) => {
       const na = extractMatchNumericId(a);

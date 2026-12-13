@@ -7,6 +7,8 @@ export const REGION_HOSTS: Record<RegionCode, string> = {
   sea: 'sea.api.riotgames.com',
 };
 
+export const MIN_FLEX_ROSTER_COUNT = 2;
+
 export const QUEUE_LABELS: Record<number, string> = {
   440: '자유랭크 5:5',
   420: '솔로/듀오 랭크',

@@ -432,7 +432,7 @@ export const IndividualView: React.FC<IndividualViewProps> = ({
         </div>
 
         <span className="text-[11px] text-[#5A665C] font-mono font-semibold tabular-nums">
-          자유랭크 5:5 (3인+) · {seasonDef.periodLabel}
+          자유랭크 5:5 (2인+) · {seasonDef.periodLabel}
         </span>
       </div>
 
