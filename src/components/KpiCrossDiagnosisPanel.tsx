@@ -215,14 +215,39 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
 
   const isIndividual = mode === 'individual';
 
+  const selectedMatch = useMemo(() => {
+    if (mode !== 'match' || matches.length === 0) return null;
+    return (matchId ? matches.find((m) => m.matchId === matchId) : null) || matches[0];
+  }, [mode, matches, matchId]);
+
+  const matchParticipants = useMemo(() => {
+    if (!selectedMatch) return [];
+    return selectedMatch.players.filter((p) => p.memberKey);
+  }, [selectedMatch]);
+
   useEffect(() => {
     setRoleFilter('ALL');
   }, [memberKey]);
 
+  useEffect(() => {
+    if (mode !== 'match') return;
+    setMatchFocusScope((prev) => {
+      if (prev === 'TEAM') return prev;
+      return matchParticipants.some((p) => p.memberKey === prev) ? prev : 'TEAM';
+    });
+  }, [mode, matchId, matchParticipants]);
+
+  const effectiveMatchFocusScope =
+    mode === 'match' &&
+    matchFocusScope !== 'TEAM' &&
+    !matchParticipants.some((p) => p.memberKey === matchFocusScope)
+      ? 'TEAM'
+      : matchFocusScope;
+
   const effectiveTargetScope = isIndividual
     ? memberKey || roster[0]?.memberKey || 'TEAM'
     : mode === 'match'
-      ? matchFocusScope
+      ? effectiveMatchFocusScope
       : 'TEAM';
 
   const effectiveHorizon: KpiHorizon =
@@ -237,7 +262,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
       computeKpiCrossDiagnosis(matches, roster, {
         targetScope: effectiveTargetScope,
         horizon: effectiveHorizon,
-        selectedMatchId: mode === 'match' ? matchId || null : null,
+        selectedMatchId: mode === 'match' ? selectedMatch?.matchId || matchId || null : null,
         roleFilter: isIndividual ? roleFilter : 'ALL',
       }),
     [
@@ -246,6 +271,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
       effectiveTargetScope,
       effectiveHorizon,
       mode,
+      selectedMatch?.matchId,
       matchId,
       isIndividual,
       roleFilter,
@@ -256,12 +282,6 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
     () => report.availableRoles.reduce((sum, r) => sum + r.games, 0),
     [report.availableRoles]
   );
-
-  const matchParticipants = useMemo(() => {
-    if (mode !== 'match' || report.scopedMatches.length === 0) return [];
-    const m = report.scopedMatches[0];
-    return m.players.filter((p) => p.memberKey);
-  }, [mode, report.scopedMatches]);
 
   // Overview/Match 5-Competency Radar
   const radarData = useMemo(
@@ -376,7 +396,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
   }, [report.personalTeamContribution]);
 
   const showPersonalDualAxis =
-    (isIndividual || (mode === 'match' && matchFocusScope !== 'TEAM')) &&
+    (isIndividual || (mode === 'match' && effectiveMatchFocusScope !== 'TEAM')) &&
     Boolean(
       report.individualThreeLayer &&
         report.personalTeamContribution &&
@@ -632,7 +652,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                   type="button"
                   onClick={() => setMatchFocusScope('TEAM')}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    matchFocusScope === 'TEAM'
+                    effectiveMatchFocusScope === 'TEAM'
                       ? 'bg-[#132118] text-[#84CC16]'
                       : 'text-[#5A665C] hover:text-[#121A14]'
                   }`}
@@ -646,7 +666,7 @@ export const KpiCrossDiagnosisPanel: React.FC<KpiCrossDiagnosisPanelProps> = ({
                     type="button"
                     onClick={() => setMatchFocusScope(p.memberKey!)}
                     className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                      matchFocusScope === p.memberKey
+                      effectiveMatchFocusScope === p.memberKey
                         ? 'bg-white text-[#121A14] shadow-xs ring-1 ring-[#C8D0BF]'
                         : 'text-[#5A665C] hover:text-[#121A14]'
                     }`}
