@@ -1,4 +1,23 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  lazy,
+  type SetStateAction,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router';
+import { queryKeys } from '@riftpulse/web/shared/api';
+import {
+  buildShareableHashUrl,
+  buildViewPath,
+  type NavView,
+  parseLocationToViewState,
+  resolveLegacyQueryRedirect,
+} from '@riftpulse/web/shared/config';
 import {
   BookOpen,
   Crosshair,
@@ -35,8 +54,6 @@ const TrendsAndCoachView = lazy(() =>
   import('./components/TrendsAndCoachView').then((m) => ({ default: m.TrendsAndCoachView }))
 );
 
-const GITHUB_REPO = import.meta.env.VITE_GITHUB_REPO || 'jian0211/RiftPulse';
-const GITHUB_SYNC_WORKFLOW_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/sync-riot.yml`;
 import {
   api,
   ApiError,
@@ -52,6 +69,7 @@ import { formatKstDateTime } from './lib/dateFormat';
 import {
   AiCoachRecommendedAction,
   AiCoachReport,
+  type AiCoachState,
   DifficultyLevel,
   MetricKey,
   RegionCode,
@@ -59,13 +77,8 @@ import {
   RosterMember,
 } from './types/analytics';
 
-type NavView =
-  | 'overview'
-  | 'replay'
-  | 'trends'
-  | 'principles'
-  | 'individual'
-  | 'roster';
+const GITHUB_REPO = import.meta.env.VITE_GITHUB_REPO || 'jian0211/RiftPulse';
+const GITHUB_SYNC_WORKFLOW_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/sync-riot.yml`;
 
 const TEAM_NAV_ITEMS: Array<{
   id: Exclude<NavView, 'individual' | 'roster'>;
@@ -117,211 +130,204 @@ function findMemberByUrlParam(
   );
 }
 
-function parseViewFromUrl(rawView: string | null): Exclude<NavView, 'individual'> {
-  if (rawView === 'vision' || rawView === 'replay') {
-    return 'replay';
-  }
-  if (rawView === 'trends' || rawView === 'principles' || rawView === 'roster') {
-    return rawView;
-  }
-  return 'overview';
-}
-
 export default function App() {
-  const [workspace, setWorkspace] = useState<WorkspaceBundle | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const [activeView, setActiveView] = useState<NavView>('overview');
+  const parsedRoute = useMemo(
+    () => parseLocationToViewState(location.pathname, location.search),
+    [location.pathname, location.search]
+  );
+  const activeView = parsedRoute.view;
+
+  const workspaceQuery = useQuery({
+    queryKey: queryKeys.workspace,
+    queryFn: api.getWorkspace,
+  });
+  const coachStateQuery = useQuery({
+    queryKey: queryKeys.coachState,
+    queryFn: async () => api.getCoachState().catch(() => null),
+  });
+
+  const workspace = workspaceQuery.data ?? null;
+  const loading = workspaceQuery.isPending;
+  const loadError = workspaceQuery.error
+    ? workspaceQuery.error instanceof ApiError
+      ? workspaceQuery.error.message
+      : '팀 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+    : null;
+
   const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'kpi' | 'coach'>('trends');
   const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('flow');
   const [replaySeekSec, setReplaySeekSec] = useState<number | null>(null);
-  const [selectedMemberKey, setSelectedMemberKey] = useState<string>('');
-  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [memberKeyState, setMemberKeyState] = useState<string>('');
+  const [matchIdState, setMatchIdState] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncSuccessMsg, setSyncSuccessMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [coachReport, setCoachReport] = useState<AiCoachReport | null>(null);
   const [generatingCoachReport, setGeneratingCoachReport] = useState(false);
+  const coachReport = coachStateQuery.data?.latestReport ?? null;
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
-  };
-
-  const syncUrlToState = useCallback(
-    (target: {
-      view?: NavView;
-      memberKey?: string | null;
-      matchId?: string | null;
-      timeSec?: number | null;
-    }) => {
-      try {
-        const url = new URL(window.location.href);
-        if (target.view === 'individual' && target.memberKey) {
-          url.searchParams.delete('view');
-          url.searchParams.delete('matchId');
-          url.searchParams.delete('t');
-          url.searchParams.set('member', target.memberKey);
-        } else {
-          url.searchParams.delete('member');
-          if (target.view && target.view !== 'overview') {
-            url.searchParams.set('view', target.view);
-          } else {
-            url.searchParams.delete('view');
-          }
-          if (target.view === 'replay' && target.matchId) {
-            url.searchParams.set('matchId', target.matchId);
-            if (typeof target.timeSec === 'number' && Number.isFinite(target.timeSec)) {
-              url.searchParams.set('t', String(Math.max(0, Math.round(target.timeSec))));
-            } else {
-              url.searchParams.delete('t');
-            }
-          } else {
-            url.searchParams.delete('matchId');
-            url.searchParams.delete('t');
-          }
-        }
-        window.history.pushState(target, '', url.toString());
-      } catch {
-        // Ignore history API restrictions in sandboxed environments
-      }
-    },
-    []
-  );
-
-  const navigateToMember = useCallback(
-    (memberKey: string, pushUrl = true) => {
-      setSelectedMemberKey(memberKey);
-      setActiveView('individual');
-      setMobileMenuOpen(false);
-      if (pushUrl) {
-        syncUrlToState({ view: 'individual', memberKey });
-      }
-    },
-    [syncUrlToState]
-  );
-
-  const navigateToTeamView = useCallback(
-    (view: Exclude<NavView, 'individual'>, pushUrl = true) => {
-      setActiveView(view);
-      setMobileMenuOpen(false);
-      if (pushUrl) {
-        syncUrlToState({ view });
-      }
-    },
-    [syncUrlToState]
-  );
-
-  const fetchWorkspace = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const [data, coachState] = await Promise.all([
-        api.getWorkspace(),
-        api.getCoachState().catch(() => null),
-      ]);
-      setWorkspace(data);
-      if (coachState?.latestReport) {
-        setCoachReport(coachState.latestReport);
-      }
-      const searchParams = new URLSearchParams(window.location.search);
-      const urlParam = searchParams.get('member');
-      const matchedFromUrl = findMemberByUrlParam(data.team.roster, urlParam);
-      let initialMatchFromUrl: string | null = null;
-      if (matchedFromUrl) {
-        setSelectedMemberKey(matchedFromUrl.memberKey);
-        setActiveView('individual');
-      } else {
-        setSelectedMemberKey((prev) => prev || data.team.roster[0]?.memberKey || '');
-        const parsedView = parseViewFromUrl(searchParams.get('view'));
-        setActiveView(parsedView);
-        const urlMatchId = searchParams.get('matchId');
-        const urlTimeRaw = searchParams.get('t');
-        const urlTime =
-          urlTimeRaw !== null && Number.isFinite(Number(urlTimeRaw))
-            ? Number(urlTimeRaw)
-            : null;
-        if (parsedView === 'replay' && urlMatchId) {
-          initialMatchFromUrl = urlMatchId;
-          setReplayInitialTab('flow');
-          setReplaySeekSec(urlTime);
-        }
-      }
-      setSelectedMatchId((prev) => initialMatchFromUrl || prev || data.matches[0]?.matchId || null);
-
-      // Auto-check Riot API in background if last sync was > 2 minutes ago so freshly finished games show up automatically
-      const lastSyncMs = data.team.lastSyncedAt
-        ? Date.parse(data.team.lastSyncedAt)
-        : 0;
-      const isStale = !lastSyncMs || Date.now() - lastSyncMs > 2 * 60 * 1000;
-      if (data.team.riotKeyConfigured && isStale) {
-        setSyncing(true);
-        api
-          .syncRiot({
-            roster: data.team.roster,
-            matchCount: 15,
-            batchLimit: 10,
-          })
-          .then((res) => {
-            setWorkspace({
-              team: res.team,
-              matches: res.matches,
-              actions: res.actions,
-            });
-            if (res.syncedCount > 0 && res.matches[0]?.matchId) {
-              setSelectedMatchId(res.matches[0].matchId);
-              showToast(
-                `방금 끝난 최신 경기 ${res.syncedCount}판을 자동으로 반영했습니다.`
-              );
-            }
-          })
-          .catch(() => {
-            // Silent fail on background auto-sync; user can trigger manual Riot 동기화 anytime
-          })
-          .finally(() => {
-            setSyncing(false);
-          });
-      }
-    } catch (err) {
-      setLoadError(
-        err instanceof ApiError
-          ? err.message
-          : '팀 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
-      );
-    } finally {
-      setLoading(false);
-    }
   }, []);
 
-  useEffect(() => {
-    fetchWorkspace();
-  }, [fetchWorkspace]);
+  const setWorkspaceCache = useCallback(
+    (next: WorkspaceBundle) => {
+      queryClient.setQueryData(queryKeys.workspace, next);
+    },
+    [queryClient]
+  );
+
+  const updateCoachReport = useCallback(
+    (next: SetStateAction<AiCoachReport | null>) => {
+      queryClient.setQueryData<AiCoachState | null>(queryKeys.coachState, (prev) => {
+        const prevReport = prev?.latestReport ?? null;
+        const latestReport = typeof next === 'function' ? next(prevReport) : next;
+        if (prev) return { ...prev, latestReport };
+        return { latestReport, messages: [], storedMatchCount: 0, geminiConfigured: false };
+      });
+    },
+    [queryClient]
+  );
+
+  const createActionMutation = useMutation({
+    mutationFn: api.createAction,
+    onSuccess: setWorkspaceCache,
+  });
+  const toggleActionMutation = useMutation({
+    mutationFn: ({ actionId, nextStatus }: { actionId: string; nextStatus: 'open' | 'done' }) =>
+      api.toggleAction(actionId, nextStatus),
+    onSuccess: setWorkspaceCache,
+  });
+  const deleteActionMutation = useMutation({
+    mutationFn: api.deleteAction,
+    onSuccess: setWorkspaceCache,
+  });
+  const saveRosterMutation = useMutation({
+    mutationFn: api.updateRoster,
+    onSuccess: setWorkspaceCache,
+  });
+  const syncRiotMutation = useMutation({
+    mutationFn: api.syncRiot,
+    onSuccess: (res) => {
+      setWorkspaceCache({
+        team: res.team,
+        matches: res.matches,
+        actions: res.actions,
+      });
+    },
+  });
+  const saveMatchNoteMutation = useMutation({
+    mutationFn: ({ matchId, note }: { matchId: string; note: string }) =>
+      api.saveMatchNote(matchId, note),
+    onSuccess: (_res, { matchId, note }) => {
+      queryClient.setQueryData<WorkspaceBundle | undefined>(queryKeys.workspace, (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          matches: prev.matches.map((m) => (m.matchId === matchId ? { ...m, note } : m)),
+        };
+      });
+    },
+  });
 
   useEffect(() => {
-    const onPopState = () => {
-      if (!workspace) return;
-      const searchParams = new URLSearchParams(window.location.search);
-      const urlParam = searchParams.get('member');
-      const matched = findMemberByUrlParam(workspace.team.roster, urlParam);
-      if (matched) {
-        setSelectedMemberKey(matched.memberKey);
-        setActiveView('individual');
-      } else {
-        setActiveView(parseViewFromUrl(searchParams.get('view')));
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [workspace]);
+    const legacyTarget = resolveLegacyQueryRedirect(window.location.search);
+    if (legacyTarget) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+      navigate(legacyTarget, { replace: true });
+    }
+  }, [navigate]);
+
+  useEffect(() => {
+    if (parsedRoute.view === 'replay' && parsedRoute.seekSec !== null) {
+      setReplayInitialTab('flow');
+      setReplaySeekSec(parsedRoute.seekSec);
+      return;
+    }
+    setReplaySeekSec(null);
+  }, [parsedRoute.view, parsedRoute.seekSec]);
+
+  const autoSyncAttemptedRef = useRef(false);
+  const { mutateAsync: syncRiotAsync } = syncRiotMutation;
+  useEffect(() => {
+    if (!workspace || autoSyncAttemptedRef.current) return;
+    autoSyncAttemptedRef.current = true;
+    const lastSyncMs = workspace.team.lastSyncedAt
+      ? Date.parse(workspace.team.lastSyncedAt)
+      : 0;
+    const isStale = !lastSyncMs || Date.now() - lastSyncMs > 2 * 60 * 1000;
+    if (!workspace.team.riotKeyConfigured || !isStale) return;
+
+    setSyncing(true);
+    syncRiotAsync({
+      roster: workspace.team.roster,
+      matchCount: 15,
+      batchLimit: 10,
+    })
+      .then((res) => {
+        if (res.syncedCount > 0 && res.matches[0]?.matchId) {
+          setMatchIdState(res.matches[0].matchId);
+          showToast(`방금 끝난 최신 경기 ${res.syncedCount}판을 자동으로 반영했습니다.`);
+        }
+      })
+      .catch(() => {
+        // Silent fail on background auto-sync; user can trigger manual Riot 동기화 anytime
+      })
+      .finally(() => {
+        setSyncing(false);
+      });
+  }, [workspace, syncRiotAsync, showToast]);
+
+  const selectedMemberKey = useMemo(() => {
+    if (!workspace) return memberKeyState;
+    if (activeView === 'individual' && parsedRoute.memberParam) {
+      const matched = findMemberByUrlParam(workspace.team.roster, parsedRoute.memberParam);
+      if (matched) return matched.memberKey;
+    }
+    return memberKeyState || workspace.team.roster[0]?.memberKey || '';
+  }, [workspace, activeView, parsedRoute.memberParam, memberKeyState]);
 
   const filteredMatches = useMemo(() => {
     if (!workspace) return [];
     return filterMatchesByQueue(workspace.matches, 'flex').slice(0, 100);
   }, [workspace]);
+
+  const selectedMatchId = useMemo(() => {
+    if (!workspace) return matchIdState;
+    if (activeView === 'replay' && parsedRoute.matchId) {
+      return parsedRoute.matchId;
+    }
+    return matchIdState || filteredMatches[0]?.matchId || null;
+  }, [workspace, activeView, parsedRoute.matchId, matchIdState, filteredMatches]);
+
+  const navigateToMember = useCallback(
+    (memberKey: string) => {
+      setMemberKeyState(memberKey);
+      setMobileMenuOpen(false);
+      navigate(buildViewPath({ view: 'individual', memberKey }));
+    },
+    [navigate]
+  );
+
+  const navigateToTeamView = useCallback(
+    (view: Exclude<NavView, 'individual'>, matchIdOverride?: string | null) => {
+      setMobileMenuOpen(false);
+      navigate(
+        buildViewPath({
+          view,
+          matchId: view === 'replay' ? (matchIdOverride ?? selectedMatchId) : undefined,
+        })
+      );
+    },
+    [navigate, selectedMatchId]
+  );
 
   const summary = useMemo(() => {
     if (!workspace) {
@@ -350,7 +356,7 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={fetchWorkspace}
+            onClick={() => workspaceQuery.refetch()}
             className="px-5 py-2.5 text-xs font-bold rounded-full bg-[#132118] text-[#F7FAF7] hover:bg-[#1B2F22] transition-colors cursor-pointer"
           >
             다시 시도
@@ -369,7 +375,7 @@ export default function App() {
     howToExecute: string;
   }) => {
     try {
-      const updated = await api.createAction({
+      await createActionMutation.mutateAsync({
         metricKey: promise.metricKey,
         difficulty: promise.difficulty,
         targetScope: 'TEAM',
@@ -379,7 +385,6 @@ export default function App() {
         goalValue: promise.goalValue,
         howToExecute: promise.howToExecute,
       });
-      setWorkspace(updated);
       showToast('팀 공유 체크리스트에 보이스 콜 약속을 추가했습니다.');
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : '약속 추가에 실패했습니다.');
@@ -394,7 +399,7 @@ export default function App() {
     goalValue: string;
     howToExecute: string;
   }) => {
-    const updated = await api.createAction({
+    await createActionMutation.mutateAsync({
       metricKey: 'vision_habits',
       difficulty: payload.difficulty,
       targetScope: payload.targetScope,
@@ -404,7 +409,6 @@ export default function App() {
       goalValue: payload.goalValue,
       howToExecute: payload.howToExecute,
     });
-    setWorkspace(updated);
     showToast('새 개선 과제를 등록했습니다.');
   };
 
@@ -419,8 +423,7 @@ export default function App() {
     howToExecute: string;
   }) => {
     try {
-      const updated = await api.createAction(payload);
-      setWorkspace(updated);
+      await createActionMutation.mutateAsync(payload);
       showToast(`${payload.targetName}님의 개인 성장 미션을 등록했습니다.`);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : '미션 등록에 실패했습니다.');
@@ -429,7 +432,12 @@ export default function App() {
 
   const handleCopyMemberLink = (memberKey: string) => {
     const member = workspace.team.roster.find((m) => m.memberKey === memberKey);
-    const shareUrl = `${window.location.origin}${window.location.pathname}?member=${encodeURIComponent(memberKey)}`;
+    const hashPath = buildViewPath({ view: 'individual', memberKey });
+    const shareUrl = buildShareableHashUrl(
+      window.location.origin,
+      window.location.pathname,
+      hashPath
+    );
     const finish = () =>
       showToast(
         `${member?.displayName || memberKey}님의 개인 페이지 링크를 복사했습니다.`
@@ -473,13 +481,11 @@ export default function App() {
     actionId: string,
     nextStatus: 'open' | 'done'
   ) => {
-    const updated = await api.toggleAction(actionId, nextStatus);
-    setWorkspace(updated);
+    await toggleActionMutation.mutateAsync({ actionId, nextStatus });
   };
 
   const handleDeleteAction = async (actionId: string) => {
-    const updated = await api.deleteAction(actionId);
-    setWorkspace(updated);
+    await deleteActionMutation.mutateAsync(actionId);
   };
 
   const handleSaveRoster = async (payload: {
@@ -487,8 +493,7 @@ export default function App() {
     region: RegionCode;
     roster: RosterMember[];
   }) => {
-    const updated = await api.updateRoster(payload);
-    setWorkspace(updated);
+    await saveRosterMutation.mutateAsync(payload);
     showToast('6인 멤버 설정을 저장했습니다.');
   };
 
@@ -497,7 +502,7 @@ export default function App() {
     setGeneratingCoachReport(true);
     try {
       const res = await api.generateCoachReport();
-      setCoachReport(res.report);
+      updateCoachReport(res.report);
       showToast(`AI 수석 감독 코칭(${res.report.matchCount}경기 기준)을 최신화했습니다.`);
     } catch (err) {
       showToast(
@@ -518,7 +523,7 @@ export default function App() {
           m.displayName === act.targetName ||
           m.gameName === act.targetName
       );
-      const updated = await api.createAction({
+      await createActionMutation.mutateAsync({
         metricKey: 'early_skirmish_join',
         difficulty: act.difficulty,
         targetScope: matchedMember ? matchedMember.memberKey : 'TEAM',
@@ -528,7 +533,6 @@ export default function App() {
         goalValue: act.goalValue,
         howToExecute: act.howToExecute,
       });
-      setWorkspace(updated);
       showToast('AI 감독 처방 과제를 체크리스트에 등록했습니다.');
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : '과제 등록에 실패했습니다.');
@@ -541,23 +545,19 @@ export default function App() {
     batchLimit = 25,
     seasonId?: string
   ) => {
+    if (syncing) return;
     setSyncing(true);
     setSyncError(null);
     setSyncSuccessMsg(null);
     try {
-      const res = await api.syncRiot({
+      const res = await syncRiotMutation.mutateAsync({
         roster: roster || workspace.team.roster,
         matchCount,
         batchLimit,
         seasonId,
       });
-      setWorkspace({
-        team: res.team,
-        matches: res.matches,
-        actions: res.actions,
-      });
       if (res.syncedCount > 0 && res.matches[0]?.matchId) {
-        setSelectedMatchId(res.matches[0].matchId);
+        setMatchIdState(res.matches[0].matchId);
       }
       const skipped = res.skippedExistingCount || 0;
       const remaining = res.remainingCandidates || 0;
@@ -580,7 +580,7 @@ export default function App() {
           : 'Riot API 동기화 중 오류가 발생했습니다.';
       setSyncError(message);
       if (activeView !== 'roster' && activeView !== 'trends') {
-        setActiveView('roster');
+        navigateToTeamView('roster');
       }
     } finally {
       setSyncing(false);
@@ -592,16 +592,7 @@ export default function App() {
   };
 
   const handleSaveMatchNote = async (matchId: string, note: string) => {
-    await api.saveMatchNote(matchId, note);
-    setWorkspace((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        matches: prev.matches.map((m) =>
-          m.matchId === matchId ? { ...m, note } : m
-        ),
-      };
-    });
+    await saveMatchNoteMutation.mutateAsync({ matchId, note });
     showToast('경기 회고 메모를 저장했습니다.');
   };
 
@@ -742,10 +733,8 @@ export default function App() {
                   setSyncing(true);
                   try {
                     const snap = await reloadStaticSnapshot();
-                    setWorkspace(snap.workspace);
-                    if (snap.coachState?.latestReport) {
-                      setCoachReport(snap.coachState.latestReport);
-                    }
+                    setWorkspaceCache(snap.workspace);
+                    queryClient.setQueryData(queryKeys.coachState, snap.coachState ?? null);
                     showToast('최신 스냅샷 데이터를 다시 불러왔습니다.');
                   } catch {
                     showToast('스냅샷을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
@@ -900,9 +889,10 @@ export default function App() {
                 generatingAiReport={generatingCoachReport}
                 onRefreshAiReport={handleRefreshCoachReport}
                 onInspectMatch={(matchId, tab = 'flow') => {
-                  setSelectedMatchId(matchId);
+                  setMatchIdState(matchId);
                   setReplayInitialTab(tab);
-                  navigateToTeamView('replay');
+                  setReplaySeekSec(null);
+                  navigateToTeamView('replay', matchId);
                 }}
                 onSelectMember={(mk) => navigateToMember(mk)}
                 onGoToSync={() => navigateToTeamView('roster')}
@@ -933,21 +923,27 @@ export default function App() {
                 initialSeekSec={replaySeekSec}
                 onSelectMatch={(nextMatchId) => {
                   setReplaySeekSec(null);
-                  setSelectedMatchId(nextMatchId);
+                  setMatchIdState(nextMatchId);
+                  navigate(buildViewPath({ view: 'replay', matchId: nextMatchId }), {
+                    replace: true,
+                  });
                 }}
                 onSelectMember={(mk) => navigateToMember(mk)}
                 onAddTeamPromise={handleAddTeamPromise}
                 onSaveNote={handleSaveMatchNote}
                 onMatchUpgraded={(upgraded) => {
-                  setWorkspace((prev) => {
-                    if (!prev) return prev;
-                    return {
-                      ...prev,
-                      matches: prev.matches.map((m) =>
-                        m.matchId === upgraded.matchId ? upgraded : m
-                      ),
-                    };
-                  });
+                  queryClient.setQueryData<WorkspaceBundle | undefined>(
+                    queryKeys.workspace,
+                    (prev) => {
+                      if (!prev) return prev;
+                      return {
+                        ...prev,
+                        matches: prev.matches.map((m) =>
+                          m.matchId === upgraded.matchId ? upgraded : m
+                        ),
+                      };
+                    }
+                  );
                 }}
                 onGoToSync={() => navigateToTeamView('roster')}
                 onGoToPrinciples={() => navigateToTeamView('principles')}
@@ -964,7 +960,7 @@ export default function App() {
                 syncError={syncError}
                 externalReport={coachReport}
                 initialSubTab={trendsSubTab}
-                onReportUpdated={setCoachReport}
+                onReportUpdated={updateCoachReport}
                 onAccumulateMatches={handleAccumulateMatches}
                 onAddCoachAction={handleAddCoachAction}
                 onSelectMember={(mk) => navigateToMember(mk)}
@@ -998,8 +994,9 @@ export default function App() {
                 onToggleAction={handleToggleAction}
                 onDeleteAction={handleDeleteAction}
                 onInspectMatch={(matchId) => {
-                  setSelectedMatchId(matchId);
-                  navigateToTeamView('replay');
+                  setMatchIdState(matchId);
+                  setReplaySeekSec(null);
+                  navigateToTeamView('replay', matchId);
                 }}
                 onGoToPrinciples={() => navigateToTeamView('principles')}
               />

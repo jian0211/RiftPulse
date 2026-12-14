@@ -1,4 +1,11 @@
 import {
+  ApiError,
+  createReadOnlyModeError,
+  fetchJson,
+  loadStaticSnapshot,
+  reloadStaticSnapshotCache,
+} from '@riftpulse/web/shared/api';
+import {
   ActionItem,
   AiCoachState,
   AnalyzedMatch,
@@ -21,7 +28,7 @@ export interface WorkspaceBundle {
   actions: ActionItem[];
 }
 
-interface StaticSnapshot {
+export interface StaticSnapshot {
   generatedAt: string;
   ddragonVersion: string;
   workspace: WorkspaceBundle;
@@ -31,71 +38,22 @@ interface StaticSnapshot {
   storyFeedbacks?: Record<string, MatchStoryFeedbackBundle>;
 }
 
-export class ApiError extends Error {
-  status: number;
-  code?: string;
-  constructor(status: number, message: string, code?: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-
-let cachedSnapshotPromise: Promise<StaticSnapshot> | null = null;
+export { ApiError };
 
 function loadSnapshot(bustCache = false): Promise<StaticSnapshot> {
-  if (!cachedSnapshotPromise || bustCache) {
-    const query = bustCache ? `?t=${Date.now()}` : '';
-    const url = `${import.meta.env.BASE_URL}snapshot.json${query}`;
-    cachedSnapshotPromise = fetch(url, { cache: bustCache ? 'no-store' : 'default' }).then(
-      async (res) => {
-        if (!res.ok) {
-          cachedSnapshotPromise = null;
-          throw new ApiError(
-            res.status,
-            '정적 스냅샷 데이터를 불러오지 못했습니다.',
-            'SNAPSHOT_LOAD_FAILED'
-          );
-        }
-        return (await res.json()) as StaticSnapshot;
-      }
-    );
-  }
-  return cachedSnapshotPromise;
+  return loadStaticSnapshot<StaticSnapshot>({ bustCache });
 }
 
 export function reloadStaticSnapshot(): Promise<StaticSnapshot> {
-  return loadSnapshot(true);
+  return reloadStaticSnapshotCache<StaticSnapshot>();
 }
 
 function rejectReadOnly(actionLabel: string): never {
-  throw new ApiError(
-    400,
-    `GitHub Pages 읽기 전용 미리보기에서는 '${actionLabel}' 기능을 사용할 수 없습니다. 로컬 서버에서 실행해 주세요.`,
-    'STATIC_MODE'
-  );
+  throw createReadOnlyModeError(actionLabel);
 }
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) || {}),
-  };
-
-  const res = await fetch(url, {
-    ...options,
-    headers,
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(
-      res.status,
-      data.error || `요청 처리 중 오류가 발생했습니다. (${res.status})`,
-      data.code
-    );
-  }
-  return data as T;
+function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  return fetchJson<T>(url, options);
 }
 
 export const api = {
