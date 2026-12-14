@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "ignore": ["src/**", "server/**", "steiger.config.ts"],
+      "ignoreDependencies": [
+        "@feature-sliced/steiger-plugin",
+        "@swc/core",
+        "autoprefixer",
+        "libsodium-wrappers",
+        "motion"
+      ]
+    },
+    "packages/domain": {
+      "project": ["src/**/*.ts"]
+    },
+    "apps/web": {
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "apps/server": {
+      "project": ["src/**/*.ts"]
+    }
+  }
+}

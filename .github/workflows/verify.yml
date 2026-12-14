@@ -1,0 +1,71 @@
+name: Verify & Risk Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hard-gates:
+    name: Hard Gates (Verify + Build Pages + Legacy Freeze)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full verification suite
+        run: npm run verify
+
+      - name: Verify static GitHub Pages build
+        run: npm run build:pages
+
+      - name: Enforce Strangler Fig Legacy Freeze (no new files in legacy src/ or server/)
+        if: github.event_name == 'pull_request'
+        run: |
+          ADDED_LEGACY=$(git diff --diff-filter=A --name-only origin/${{ github.base_ref }}...HEAD | grep -E '^(src|server)/' || true)
+          if [ -n "$ADDED_LEGACY" ]; then
+            echo "::error::New files are forbidden in legacy src/ or server/. Place new code in packages/* or apps/*."
+            echo "$ADDED_LEGACY"
+            exit 1
+          fi
+
+  auto-merge-gate:
+    name: Auto-Merge Eligibility (Human Gate Check)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Evaluate Human Gate SSOT patterns
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          PATTERNS=$(grep -vE '^\s*(#|$)' .github/human-gate-patterns.txt)
+          HITS=$(echo "$CHANGED" | grep -Ef <(echo "$PATTERNS") || true)
+
+          if [ -n "$HITS" ]; then
+            echo "## ⚠️ Human Gate Required (Auto-Merge Blocked)" >> "$GITHUB_STEP_SUMMARY"
+            echo "High-risk paths defined in \`.github/human-gate-patterns.txt\` were modified. Manual approval via CODEOWNERS is required:" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$HITS" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Human Gate required for modified high-risk paths. Auto-merge is blocked."
+            exit 1
+          else
+            echo "## ✅ Auto-Merge Eligible (Low-Risk Path)" >> "$GITHUB_STEP_SUMMARY"
+            echo "No Human Gate paths were modified." >> "$GITHUB_STEP_SUMMARY"
+          fi

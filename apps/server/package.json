@@ -1,0 +1,19 @@
+{
+  "name": "@riftpulse/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./adapters/coach": "./src/adapters/coach/index.ts",
+    "./adapters/http": "./src/adapters/http/index.ts",
+    "./adapters/riot": "./src/adapters/riot/index.ts",
+    "./adapters/snapshot": "./src/adapters/snapshot/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@riftpulse/domain": "*",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,24 @@
+# Human Gate mandatory review paths (mirrors .github/human-gate-patterns.txt)
+/packages/domain/src/entities/ @jian0211
+/biome.json @jian0211
+/steiger.config.ts @jian0211
+/.dependency-cruiser.cjs @jian0211
+/knip.json @jian0211
+/vitest.config.ts @jian0211
+/tsconfig.base.json @jian0211
+/tsconfig.json @jian0211
+/package.json @jian0211
+/.npmrc @jian0211
+/packages/*/package.json @jian0211
+/apps/*/package.json @jian0211
+/scripts/check-harness.mjs @jian0211
+/scripts/export-snapshot.ts @jian0211
+/.github/ @jian0211
+/.agents/ @jian0211
+/AGENTS.md @jian0211
+/docs/REVIEW.md @jian0211
+/server/middleware/security.ts @jian0211
+/server/db/ @jian0211
+/apps/server/src/adapters/sqlite/ @jian0211
+/apps/server/src/adapters/http/ @jian0211
+/apps/server/src/adapters/snapshot/ @jian0211

@@ -45,6 +45,8 @@ export default defineConfig(() => {
         'react-dom/client',
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
+        '@tanstack/react-query',
+        'react-router',
         'lucide-react',
         'recharts',
       ],

@@ -1,0 +1,23 @@
+# Single Source of Truth (SSOT) for Human Gate high-risk path patterns (grep -E regex, one per line)
+^packages/domain/src/entities/
+^biome\.json$
+^steiger\.config\.ts$
+^\.dependency-cruiser\.cjs$
+^knip\.json$
+^vitest\.config\.ts$
+^tsconfig\.base\.json$
+^tsconfig\.json$
+^package\.json$
+^\.npmrc$
+^(packages|apps)/[^/]+/package\.json$
+^scripts/check-harness\.mjs$
+^scripts/export-snapshot\.ts$
+^\.github/workflows/
+^\.github/CODEOWNERS$
+^\.github/human-gate-patterns\.txt$
+^\.agents/
+^AGENTS\.md$
+^docs/REVIEW\.md$
+^server/middleware/security\.ts$
+^server/db/
+^apps/server/src/adapters/(sqlite|http|snapshot)/
