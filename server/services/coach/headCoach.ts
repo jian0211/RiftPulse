@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { Type } from '@google/genai';
-import { ANALYSIS_PRINCIPLES_AGENT_RULES } from '../../../src/lib/winPillars.ts';
+import { ANALYSIS_PRINCIPLES_AGENT_RULES } from '@riftpulse/server/adapters/coach';
 import type {
   AiCoachChatMessage,
   AiCoachReport,

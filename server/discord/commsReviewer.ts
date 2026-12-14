@@ -3,9 +3,11 @@ import { EmbedBuilder } from 'discord.js';
 import { evaluateMatchRoleScorecards } from '../../src/lib/roleBenchmarks.ts';
 import {
   ANALYSIS_PRINCIPLES_AGENT_RULES,
+  formatFourPillarsForPrompt,
+} from '@riftpulse/server/adapters/coach';
+import {
   evaluateDiagnosticQuadrant,
   evaluateMatchFourPillars,
-  formatFourPillarsForPrompt,
 } from '../../src/lib/winPillars.ts';
 import { ROLE_LABELS } from '../../src/types/analytics.ts';
 import type { AnalyzedMatch } from '../../src/types/analytics.ts';

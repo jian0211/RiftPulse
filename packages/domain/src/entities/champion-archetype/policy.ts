@@ -1,0 +1,61 @@
+import type { ChampionArchetypeId, RoleRadarMap, RoleRadarTuple } from './schema.ts';
+
+export const CHAMPION_ARCHETYPE_POLICY = {
+  scoreClamp: {
+    min: 20,
+    max: 98,
+  },
+  damageWeights: {
+    carry: 1.4,
+    soloOrJungle: 1.0,
+    mageSupport: 0.9,
+    otherSupport: 0.35,
+  },
+  damageSkewMinPct: 78,
+  identityThresholds: {
+    strongEngageMin: 3,
+    solidFrontlineMin: 2,
+    thinFrontlineMax: 1,
+    scalingCarryMin: 2,
+    splitMin: 2,
+    lanePressureMin: 2,
+    earlySnowballGoalGd15: 1500,
+  },
+  goldenWindowDiffMin: 14,
+  difficulty: {
+    earlySnowballDiffMin: 16,
+    highMinScore: 4,
+    mediumMinScore: 2,
+    lowRangePokeMax: 46,
+    lowEngageMax: 56,
+  },
+  clockVerdict: {
+    strongDiffMin: 8,
+    slightDiffMin: 6,
+  },
+  radarBase: {
+    TOP: [65, 45, 40, 60, 45],
+    JUG: [55, 45, 50, 55, 65],
+    MID: [65, 55, 45, 50, 60],
+    ADC: [70, 70, 25, 60, 35],
+    SUP: [25, 25, 50, 60, 75],
+  } as RoleRadarMap,
+  radarBoost: {
+    sup_tank: [5, 5, 40, 35, 15],
+    sup_enchanter: [10, 5, 15, 35, 25],
+    sup_catcher: [5, 15, 45, 10, 25],
+    sup_mage: [30, 55, 15, 5, 10],
+    jug_tank: [5, 5, 40, 40, 15],
+    jug_bruiser: [20, 25, 20, 25, 20],
+    jug_carry: [40, 45, 5, 15, 10],
+    top_tank: [5, 5, 40, 35, 20],
+    top_split: [25, 45, 10, 20, 10],
+    top_ranged: [30, 50, 10, 10, 10],
+    mid_mage: [20, 40, 15, 25, 10],
+    mid_assassin: [20, 35, 30, 15, 20],
+    mid_roam: [10, 20, 40, 10, 35],
+    adc_hyper: [25, 30, 5, 25, 10],
+    adc_utility: [10, 15, 50, 20, 25],
+    adc_lane: [25, 25, 20, 15, 25],
+  } as Readonly<Record<ChampionArchetypeId, RoleRadarTuple>>,
+} as const;

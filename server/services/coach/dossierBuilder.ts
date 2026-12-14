@@ -1,9 +1,6 @@
 import { computeTeamAnalytics, formatSigned } from '../../../src/lib/analyticsEngine.ts';
 import { formatKstDateTime } from '../../../src/lib/dateFormat.ts';
-import {
-  computeMemberRoleMastery,
-  formatMemberMasteryForPrompt,
-} from '../../../src/lib/roleBenchmarks.ts';
+import { computeMemberRoleMastery } from '../../../src/lib/roleBenchmarks.ts';
 import {
   classifyDualAxis70,
   computeKpiCrossDiagnosis,
@@ -12,10 +9,14 @@ import {
   evaluateMemberThreeLayerForMatches,
 } from '../../../src/lib/kpiCrossDiagnosis.ts';
 import {
+  formatMemberMasteryForPrompt,
+  formatTeamPillarEvidenceForPrompt,
+} from '@riftpulse/server/adapters/coach';
+import {
   computeMemberQuadrantDistribution,
   computeTeamFourPillarSummary,
+  computeTeamPillarEvidence,
   evaluateMatchFourPillars,
-  formatTeamPillarEvidenceForPrompt,
 } from '../../../src/lib/winPillars.ts';
 import { ROLE_LABELS } from '../../../src/types/analytics.ts';
 import type { AnalyzedMatch, RosterMember } from '../../../src/types/analytics.ts';
@@ -49,7 +50,10 @@ export function buildTeamCoachingDossier(
   const earlierFourPillars =
     earlierSlice.length >= 3 ? computeTeamFourPillarSummary(earlierSlice) : null;
 
-  const teamPillarEvidenceBlock = formatTeamPillarEvidenceForPrompt(sorted);
+  const teamPillarEvidenceBlock = formatTeamPillarEvidenceForPrompt(
+    computeTeamPillarEvidence(sorted),
+    fullFourPillars
+  );
   const teamKpiReport = computeKpiCrossDiagnosis(sorted, roster, {
     targetScope: 'TEAM',
     horizon: 'all',

@@ -16,7 +16,7 @@ import {
   parseRiotTimelineToVisionDataset,
 } from '../../../src/lib/vision/visionAnalyzer.ts';
 import type { RiotMatchTimelineRaw, VisionSide } from '../../../src/lib/vision/visionTypes.ts';
-import { ANALYSIS_PRINCIPLES_AGENT_RULES } from '../../../src/lib/winPillars.ts';
+import { ANALYSIS_PRINCIPLES_AGENT_RULES } from '@riftpulse/server/adapters/coach';
 import {
   ROLE_LABELS,
   type AnalyzedMatch,

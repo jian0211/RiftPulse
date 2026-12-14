@@ -1,0 +1,40 @@
+export { analyzeCompIdentity } from './analyzeCompIdentity.ts';
+export { analyzeDraftXRay } from './analyzeDraftXray.ts';
+export { CHAMPION_ARCHETYPE_POLICY } from './policy.ts';
+export {
+  computeArchetypeRadarScores,
+  resolveChampionArchetypeId,
+  resolveChampionDamageType,
+} from './resolveArchetype.ts';
+export {
+  type ArchetypeRadarScore,
+  CHAMPION_ARCHETYPE_IDS,
+  type ChampionArchetypeId,
+  CLOCK_VERDICT_IDS,
+  type ClockVerdictId,
+  COMP_BOTTLENECK_IDS,
+  COMP_PRIMARY_STYLE_IDS,
+  COMP_TAG_IDS,
+  type CompBottleneckId,
+  type CompIdentityResult,
+  type CompPrimaryStyleId,
+  type CompSlotInput,
+  type CompTagId,
+  championArchetypeIdSchema,
+  compSlotInputSchema,
+  DAMAGE_PROFILE_TYPES,
+  DAMAGE_SKEW_TYPES,
+  type DamageProfileType,
+  type DamageSkewType,
+  type DraftXRayResult,
+  damageProfileTypeSchema,
+  EXECUTION_DIFFICULTIES,
+  type ExecutionDifficulty,
+  GOLDEN_WINDOW_IDS,
+  type GoldenWindowId,
+  RADAR_AXIS_IDS,
+  type RadarAxisId,
+  type SidePowerCurve,
+  type SideXRayAxes,
+  type SideXRayResult,
+} from './schema.ts';

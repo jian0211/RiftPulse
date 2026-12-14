@@ -9,6 +9,18 @@ import type {
 } from '../types/analytics.ts';
 import type { WinPillarId } from './winPillars.ts';
 import {
+  type CompetencyId,
+  type CrossDiagnosisPatternId,
+  type KpiHorizon,
+  type KpiId,
+  type KpiStatus,
+} from '@riftpulse/domain';
+import {
+  KPI_PILLAR_SHORT_LABELS,
+  type KpiScorecardRow,
+  type TopActionItem as WebTopActionItem,
+} from '@riftpulse/web/entities/kpi-diagnosis';
+import {
   buildDualAxisDiagnosis,
   buildIndividualThreeLayerScore,
   buildPersonalDualTopActions,
@@ -23,34 +35,14 @@ import {
 
 export * from './dualAxisKpi.ts';
 
-export type KpiStatus = 'pass' | 'warn' | 'fail' | 'missing';
-
-export type KpiHorizon = 'all' | 'recent10' | 'recent5' | 'single';
-
-export type CompetencyId =
-  | 'laning_wave'
-  | 'map_vision'
-  | 'objective_side'
-  | 'combat_positioning'
-  | 'death_control';
-
-export type KpiId =
-  | 'ind_gd_csd_15'
-  | 'ind_cspm'
-  | 'ind_solo_deaths'
-  | 'ind_dmg_per_gold'
-  | 'ind_vspm'
-  | 'team_early_plates'
-  | 'team_obj_setup'
-  | 'team_kill_obj_conv'
-  | 'team_vspm'
-  | 'team_lead_closing';
-
-export type CrossDiagnosisPatternId =
-  | 'ideal_sync'
-  | 'ind_high_team_low'
-  | 'team_high_ind_low'
-  | 'both_low';
+export type {
+  CompetencyId,
+  CrossDiagnosisPatternId,
+  KpiHorizon,
+  KpiId,
+  KpiScorecardRow,
+  KpiStatus,
+};
 
 export interface FiveCompetencyItem {
   id: CompetencyId;
@@ -64,29 +56,6 @@ export interface FiveCompetencyItem {
   statusLabel: string;
   scorePct: number;
   evidenceSummary: string;
-}
-
-export interface KpiScorecardRow {
-  id: KpiId;
-  group: 'individual' | 'team';
-  label: string;
-  shortLabel: string;
-  baselineDisplay: string;
-  positionContext: string;
-  actualDisplay: string;
-  winAvgDisplay: string | null;
-  lossAvgDisplay: string | null;
-  passRatePct: number | null;
-  /** Baseline 대비 정규화 달성도 (100 = 기준치 충족, 0~130 범위 클램프) */
-  baselinePct: number | null;
-  status: KpiStatus;
-  statusLabel: '충족' | '주의' | '미달' | '누락';
-  severityScore: number;
-  competencyId: CompetencyId;
-  pillarId: WinPillarId;
-  pillarLabel: string;
-  dataQuality: 'direct' | 'proxy' | 'missing';
-  measurementNote: string;
 }
 
 export interface MemberCrossProfile {
@@ -114,21 +83,7 @@ export interface PhaseTurnDiagnostic {
   diagnosis: string;
 }
 
-export interface TopActionItem {
-  rank: 1 | 2 | 3;
-  kpiId: KpiId;
-  competencyId: CompetencyId;
-  competencyLabel: string;
-  pillarId: WinPillarId;
-  metricKey: MetricKey;
-  difficulty: DifficultyLevel;
-  title: string;
-  situation: string;
-  problem: string;
-  action: string;
-  currentValue: string;
-  goalValue: string;
-}
+export type TopActionItem = WebTopActionItem<MetricKey, DifficultyLevel>;
 
 export interface DataGapSuggestion {
   id: string;
@@ -199,12 +154,7 @@ export interface KpiCrossDiagnosisReport {
   dataGapSuggestions: DataGapSuggestion[];
 }
 
-export const PILLAR_SHORT_LABELS: Record<WinPillarId, string> = {
-  early: '기둥 01 · 초반 기반',
-  objective: '기둥 02 · 오브젝트 설계',
-  risk: '기둥 03 · 리스크 관리',
-  combat: '기둥 04 · 전투 · 마무리',
-};
+export const PILLAR_SHORT_LABELS = KPI_PILLAR_SHORT_LABELS;
 
 export const COMPETENCY_BLUEPRINTS: Array<{
   id: CompetencyId;

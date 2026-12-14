@@ -2,10 +2,7 @@ import { Type } from '@google/genai';
 import { formatSigned } from '../../../src/lib/analyticsEngine.ts';
 import { resolveChampionArchetype } from '../../../src/lib/championArchetypes.ts';
 import { formatKstDateTime } from '../../../src/lib/dateFormat.ts';
-import {
-  evaluateMatchRoleScorecards,
-  formatRoleScorecardForPrompt,
-} from '../../../src/lib/roleBenchmarks.ts';
+import { evaluateMatchRoleScorecards } from '../../../src/lib/roleBenchmarks.ts';
 import {
   classifyDualAxis70,
   computeKpiCrossDiagnosis,
@@ -14,9 +11,12 @@ import {
 } from '../../../src/lib/kpiCrossDiagnosis.ts';
 import {
   ANALYSIS_PRINCIPLES_AGENT_RULES,
+  formatFourPillarsForPrompt,
+  formatRoleScorecardForPrompt,
+} from '@riftpulse/server/adapters/coach';
+import {
   evaluateDiagnosticQuadrant,
   evaluateMatchFourPillars,
-  formatFourPillarsForPrompt,
 } from '../../../src/lib/winPillars.ts';
 import { ROLE_LABELS, ROLES } from '../../../src/types/analytics.ts';
 import type {
