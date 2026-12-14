@@ -1,3 +1,9 @@
+import { isDomainError } from '@riftpulse/domain';
+import {
+  parseRequestPayload,
+  saveRosterBodySchema,
+  toHttpStatusFromError,
+} from '@riftpulse/server/adapters/http';
 import { Router } from 'express';
 import { getRiotApiKey } from '../config/env.ts';
 import { FIXED_SQUAD_ROSTER, FIXED_TEAM_ID } from '../config/roster.ts';
@@ -47,20 +53,29 @@ export function createWorkspaceRouter(): Router {
   });
 
   router.put('/team/roster', (req, res) => {
-    const current = ensureFixedSquadTeam();
-    const prevRoster = parseRosterJson(current.roster_json);
+    try {
+      const body = parseRequestPayload(saveRosterBodySchema, req.body);
+      const current = ensureFixedSquadTeam();
+      const prevRoster = parseRosterJson(current.roster_json);
 
-    const name =
-      String(req.body?.name || current.name).trim().slice(0, 40) || current.name;
-    const region = ['kr', 'na', 'eu', 'sea'].includes(String(req.body?.region))
-      ? String(req.body?.region)
-      : current.region;
-    const roster = sanitizeFixedRoster(req.body?.roster, prevRoster);
+      const name =
+        String(body.name || current.name).trim().slice(0, 40) || current.name;
+      const region = ['kr', 'na', 'eu', 'sea'].includes(String(body.region))
+        ? String(body.region)
+        : current.region;
+      const roster = sanitizeFixedRoster(body.roster, prevRoster);
 
-    updateTeamMetadata({ teamId: FIXED_TEAM_ID, name, region, roster });
-    syncActionTargetNames(roster, FIXED_TEAM_ID);
+      updateTeamMetadata({ teamId: FIXED_TEAM_ID, name, region, roster });
+      syncActionTargetNames(roster, FIXED_TEAM_ID);
 
-    res.json(buildTeamBundle());
+      res.json(buildTeamBundle());
+    } catch (err) {
+      if (isDomainError(err)) {
+        res.status(toHttpStatusFromError(err)).json({ code: err.code, error: err.message });
+        return;
+      }
+      throw err;
+    }
   });
 
   return router;

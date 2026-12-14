@@ -1,3 +1,9 @@
+import { isDomainError } from '@riftpulse/domain';
+import {
+  coachChatBodySchema,
+  parseRequestPayload,
+  toHttpStatusFromError,
+} from '@riftpulse/server/adapters/http';
 import crypto from 'crypto';
 import { Router } from 'express';
 import { getGeminiApiKey } from '../config/env.ts';
@@ -70,10 +76,19 @@ export function createCoachRouter(): Router {
   });
 
   router.post('/coach/chat', coachChatLimiter, async (req, res) => {
-    const question = String(req.body?.question || '').trim().slice(0, 1000);
-    if (question.length < 2) {
-      res.status(400).json({ error: '감독님께 물어볼 질문을 입력해 주세요.' });
-      return;
+    let question: string;
+    try {
+      ({ question } = parseRequestPayload(
+        coachChatBodySchema,
+        req.body,
+        '감독님께 물어볼 질문을 입력해 주세요.'
+      ));
+    } catch (err) {
+      if (isDomainError(err)) {
+        res.status(toHttpStatusFromError(err)).json({ code: err.code, error: err.message });
+        return;
+      }
+      throw err;
     }
 
     const bundle = buildTeamBundle();

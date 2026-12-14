@@ -1,3 +1,4 @@
+import { validateStaticSnapshot } from '@riftpulse/server/adapters/snapshot';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
@@ -77,7 +78,7 @@ export function buildStaticSnapshot(
   const deepReviews = listAllDeepReviews(FIXED_TEAM_ID, conn);
   const storyFeedbacks = listAllStoryFeedbacks(FIXED_TEAM_ID, conn);
 
-  return {
+  return validateStaticSnapshot({
     generatedAt: new Date().toISOString(),
     ddragonVersion: options.ddragonVersion,
     workspace: { team, matches, actions },
@@ -85,7 +86,7 @@ export function buildStaticSnapshot(
     compAnalyses,
     deepReviews,
     storyFeedbacks,
-  };
+  });
 }
 
 async function main() {

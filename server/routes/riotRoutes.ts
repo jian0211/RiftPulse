@@ -1,3 +1,10 @@
+import { isDomainError } from '@riftpulse/domain';
+import {
+  enrichEnemiesBodySchema,
+  parseRequestPayload,
+  syncRiotBodySchema,
+  toHttpStatusFromError,
+} from '@riftpulse/server/adapters/http';
 import { Router } from 'express';
 import { FIXED_TEAM_ID } from '../config/roster.ts';
 import { createRateLimiter } from '../middleware/security.ts';
@@ -20,14 +27,13 @@ export function createRiotRouter(): Router {
 
   router.post('/riot/sync', riotSyncLimiter, async (req, res) => {
     try {
-      const seasonId =
-        typeof req.body?.seasonId === 'string' ? req.body.seasonId.trim() : undefined;
+      const body = parseRequestPayload(syncRiotBodySchema, req.body);
       const result = await syncSquadMatches({
         teamId: FIXED_TEAM_ID,
-        rosterOverride: req.body?.roster,
-        seasonId,
-        matchCount: Number(req.body?.matchCount || 20),
-        batchLimit: Number(req.body?.batchLimit || 25),
+        rosterOverride: body.roster,
+        seasonId: body.seasonId,
+        matchCount: body.matchCount,
+        batchLimit: body.batchLimit,
       });
 
       res.json({
@@ -39,6 +45,10 @@ export function createRiotRouter(): Router {
         ...buildTeamBundle(),
       });
     } catch (err) {
+      if (isDomainError(err)) {
+        res.status(toHttpStatusFromError(err)).json({ code: err.code, error: err.message });
+        return;
+      }
       if (err instanceof RiotApiError) {
         res.status(err.status).json({ code: err.code, error: err.message });
         return;
@@ -51,10 +61,14 @@ export function createRiotRouter(): Router {
 
   router.post('/matches/enrich-enemies', riotSyncLimiter, async (req, res) => {
     try {
-      const rawLimit = Number(req.body?.limit ?? 15);
-      const result = await enrichRecentMatchesEnemies(rawLimit, FIXED_TEAM_ID);
+      const { limit } = parseRequestPayload(enrichEnemiesBodySchema, req.body);
+      const result = await enrichRecentMatchesEnemies(limit, FIXED_TEAM_ID);
       res.json(result);
     } catch (err) {
+      if (isDomainError(err)) {
+        res.status(toHttpStatusFromError(err)).json({ code: err.code, error: err.message });
+        return;
+      }
       if (err instanceof RiotApiError) {
         res.status(err.status).json({ code: err.code, error: err.message });
         return;

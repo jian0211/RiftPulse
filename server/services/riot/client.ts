@@ -1,5 +1,9 @@
-import type { RegionCode } from '../../../src/types/analytics.ts';
-import { REGION_HOSTS } from './constants.ts';
+import { isDomainError } from '@riftpulse/domain';
+import {
+  getAllowedRiotRegionHost,
+  validateRiotIdSegment,
+  validateRiotMatchId,
+} from '@riftpulse/server/adapters/riot';
 
 const RIOT_FETCH_TIMEOUT_MS = 10_000;
 
@@ -18,33 +22,36 @@ export function sleep(ms: number): Promise<void> {
 }
 
 export function getAllowedRegionHost(region: string): string {
-  const key = region as RegionCode;
-  if (!Object.prototype.hasOwnProperty.call(REGION_HOSTS, key)) {
-    throw new RiotApiError(400, 'INVALID_REGION', '지원하지 않는 지역 코드입니다.');
+  try {
+    return getAllowedRiotRegionHost(region);
+  } catch (err) {
+    if (isDomainError(err)) {
+      throw new RiotApiError(400, 'INVALID_REGION', err.message);
+    }
+    throw err;
   }
-  return REGION_HOSTS[key];
 }
 
 export function validateRiotIdPart(value: string, maxLen: number): string {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > maxLen) {
-    throw new RiotApiError(400, 'INVALID_RIOT_ID', '올바른 Riot ID 형식이 아닙니다.');
+  try {
+    return validateRiotIdSegment(value, maxLen);
+  } catch (err) {
+    if (isDomainError(err)) {
+      throw new RiotApiError(400, 'INVALID_RIOT_ID', err.message);
+    }
+    throw err;
   }
-  if (/[\r\n/\\?&#%]/.test(trimmed)) {
-    throw new RiotApiError(
-      400,
-      'INVALID_RIOT_ID',
-      'Riot ID에 허용되지 않는 문자가 포함되어 있습니다.'
-    );
-  }
-  return trimmed;
 }
 
 export function validateMatchId(matchId: string): string {
-  if (!/^[A-Z0-9]+_[0-9]+$/.test(matchId)) {
-    throw new RiotApiError(400, 'INVALID_MATCH_ID', '올바른 경기 ID 형식이 아닙니다.');
+  try {
+    return validateRiotMatchId(matchId);
+  } catch (err) {
+    if (isDomainError(err)) {
+      throw new RiotApiError(400, 'INVALID_MATCH_ID', err.message);
+    }
+    throw err;
   }
-  return matchId;
 }
 
 export async function riotFetch<T>(url: string, apiKey: string, attempt = 0): Promise<T> {

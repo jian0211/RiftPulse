@@ -1,4 +1,13 @@
+import { isDomainError } from '@riftpulse/domain';
+import {
+  forceRefreshBodySchema,
+  matchIdParamSchema,
+  parseRequestPayload,
+  toHttpStatusFromError,
+  updateMatchNoteBodySchema,
+} from '@riftpulse/server/adapters/http';
 import { Router } from 'express';
+import type { RegionCode } from '../../src/types/analytics.ts';
 import { getRiotApiKey } from '../config/env.ts';
 import { FIXED_TEAM_ID } from '../config/roster.ts';
 import {
@@ -23,13 +32,20 @@ import {
 } from '../services/coach/index.ts';
 import { getLatestDdragonVersion } from '../services/ddragonService.ts';
 import { fetchRawMatchTimeline, RiotApiError, validateMatchId } from '../services/riot/index.ts';
-import type { RegionCode } from '../../src/types/analytics.ts';
 import {
   buildMemberChampionPools,
   enrichStoredMatchForDeepReview,
   ensureMatchWithEnemies,
   reanalyzeStoredMatch,
 } from '../services/riotSyncService.ts';
+
+function handleDomainError(res: import('express').Response, err: unknown): boolean {
+  if (isDomainError(err)) {
+    res.status(toHttpStatusFromError(err)).json({ code: err.code, error: err.message });
+    return true;
+  }
+  return false;
+}
 
 export function createMatchRouter(): Router {
   const router = Router();
@@ -49,8 +65,8 @@ export function createMatchRouter(): Router {
   });
 
   router.post('/matches/:matchId/reanalyze', matchRiotLimiter, async (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
     try {
+      const { matchId } = parseRequestPayload(matchIdParamSchema, req.params);
       const result = await reanalyzeStoredMatch(matchId, FIXED_TEAM_ID);
       if (!result) {
         res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
@@ -58,6 +74,7 @@ export function createMatchRouter(): Router {
       }
       res.json({ match: result.match });
     } catch (err) {
+      if (handleDomainError(res, err)) return;
       if (err instanceof RiotApiError) {
         res.status(err.status).json({ code: err.code, error: err.message });
         return;
@@ -67,19 +84,31 @@ export function createMatchRouter(): Router {
   });
 
   router.put('/matches/:matchId/note', (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
-    const note = String(req.body?.note || '').trim().slice(0, 1000);
+    try {
+      const { matchId } = parseRequestPayload(matchIdParamSchema, req.params);
+      const { note } = parseRequestPayload(updateMatchNoteBodySchema, req.body);
 
-    const updated = updateMatchNote(matchId, note, FIXED_TEAM_ID);
-    if (!updated) {
-      res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
-      return;
+      const updated = updateMatchNote(matchId, note, FIXED_TEAM_ID);
+      if (!updated) {
+        res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
+        return;
+      }
+      res.json({ ok: true, matchId, note });
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
     }
-    res.json({ ok: true, matchId, note });
   });
 
   router.get('/matches/:matchId/comp-analysis', async (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
+    let matchId: string;
+    try {
+      ({ matchId } = parseRequestPayload(matchIdParamSchema, req.params));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
+
     const resolved = await ensureMatchWithEnemies(matchId, FIXED_TEAM_ID);
     if (!resolved) {
       res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
@@ -98,8 +127,15 @@ export function createMatchRouter(): Router {
   });
 
   router.post('/matches/:matchId/comp-analysis', matchAiLimiter, async (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
-    const force = Boolean(req.body?.force);
+    let matchId: string;
+    let force: boolean;
+    try {
+      ({ matchId } = parseRequestPayload(matchIdParamSchema, req.params));
+      ({ force } = parseRequestPayload(forceRefreshBodySchema, req.body));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
 
     const resolved = await ensureMatchWithEnemies(matchId, FIXED_TEAM_ID);
     if (!resolved) {
@@ -155,7 +191,13 @@ export function createMatchRouter(): Router {
   });
 
   router.get('/matches/:matchId/deep-review', (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
+    let matchId: string;
+    try {
+      ({ matchId } = parseRequestPayload(matchIdParamSchema, req.params));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
     if (!getMatchRow(matchId, FIXED_TEAM_ID)) {
       res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
       return;
@@ -168,8 +210,15 @@ export function createMatchRouter(): Router {
   });
 
   router.post('/matches/:matchId/deep-review', matchAiLimiter, async (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
-    const force = Boolean(req.body?.force);
+    let matchId: string;
+    let force: boolean;
+    try {
+      ({ matchId } = parseRequestPayload(matchIdParamSchema, req.params));
+      ({ force } = parseRequestPayload(forceRefreshBodySchema, req.body));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
 
     if (!getMatchRow(matchId, FIXED_TEAM_ID)) {
       res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
@@ -213,7 +262,13 @@ export function createMatchRouter(): Router {
   });
 
   router.get('/matches/:matchId/story-feedback', (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
+    let matchId: string;
+    try {
+      ({ matchId } = parseRequestPayload(matchIdParamSchema, req.params));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
     if (!getMatchRow(matchId, FIXED_TEAM_ID)) {
       res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
       return;
@@ -226,8 +281,15 @@ export function createMatchRouter(): Router {
   });
 
   router.post('/matches/:matchId/story-feedback', matchAiLimiter, async (req, res) => {
-    const matchId = String(req.params.matchId || '').trim();
-    const force = Boolean(req.body?.force);
+    let matchId: string;
+    let force: boolean;
+    try {
+      ({ matchId } = parseRequestPayload(matchIdParamSchema, req.params));
+      ({ force } = parseRequestPayload(forceRefreshBodySchema, req.body));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
 
     if (!getMatchRow(matchId, FIXED_TEAM_ID)) {
       res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
@@ -271,7 +333,14 @@ export function createMatchRouter(): Router {
   });
 
   router.get('/matches/:matchId/vision-timeline', matchRiotLimiter, async (req, res) => {
-    const rawMatchId = String(req.params.matchId || '').trim();
+    let rawMatchId: string;
+    try {
+      ({ matchId: rawMatchId } = parseRequestPayload(matchIdParamSchema, req.params));
+    } catch (err) {
+      if (handleDomainError(res, err)) return;
+      throw err;
+    }
+
     if (!getMatchRow(rawMatchId, FIXED_TEAM_ID)) {
       res.status(404).json({ error: '해당 경기를 찾을 수 없습니다.' });
       return;

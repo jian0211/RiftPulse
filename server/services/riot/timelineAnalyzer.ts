@@ -1,3 +1,9 @@
+import { isDomainError } from '@riftpulse/domain';
+import {
+  extractValidatedBansFromDetail,
+  parseRiotMatchDetailEnvelope,
+  parseRiotTimelineEnvelope,
+} from '@riftpulse/server/adapters/riot';
 import { ROLE_LABELS, ROLES } from '../../../src/types/analytics.ts';
 import type {
   AnalyzedMatch,
@@ -33,29 +39,9 @@ import {
   QUEUE_LABELS,
 } from './constants.ts';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function extractBansFromDetail(detail: any, championIdMap: Map<number, string>): DraftBanSlot[] {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const teams: any[] = detail?.info?.teams || [];
-  const result: DraftBanSlot[] = [];
-  teams.forEach((team) => {
-    const teamId: 100 | 200 = Number(team?.teamId) === 200 ? 200 : 100;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const bans: any[] = team?.bans || [];
-    bans.forEach((b) => {
-      const championId = Number(b?.championId ?? -1);
-      if (!Number.isFinite(championId) || championId <= 0) return;
-      result.push({
-        championId,
-        championName: championIdMap.get(championId) || `Champ${championId}`,
-        pickTurn: Number(b?.pickTurn || 0),
-        teamId,
-      });
-    });
-  });
-  return result.sort((a, b) => a.pickTurn - b.pickTurn);
+export function extractBansFromDetail(detail: unknown, championIdMap: Map<number, string>): DraftBanSlot[] {
+  return extractValidatedBansFromDetail(detail, championIdMap);
 }
-
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function parseRiotMatchAndTimeline(
@@ -66,6 +52,13 @@ export function parseRiotMatchAndTimeline(
   rosterByPuuid: Map<string, RosterMember>,
   championIdMap: Map<number, string> = new Map()
 ): AnalyzedMatch | null {
+  try {
+    parseRiotMatchDetailEnvelope(detail);
+  } catch (err) {
+    if (isDomainError(err)) return null;
+    throw err;
+  }
+
   const info = detail?.info;
   if (Number(info?.queueId) !== 440) return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -199,7 +192,12 @@ export function parseRiotMatchAndTimeline(
   assignTeamRoles(enemies, false);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const frames: any[] = timeline?.info?.frames || [];
+  let frames: any[] = [];
+  try {
+    frames = parseRiotTimelineEnvelope(timeline).info.frames;
+  } catch (err) {
+    if (!isDomainError(err)) throw err;
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const allEvents: any[] = frames.flatMap((f) => f.events || []);
 
