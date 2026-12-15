@@ -1,5 +1,7 @@
 export type NavView = 'overview' | 'replay' | 'trends' | 'principles' | 'individual' | 'roster';
 
+export type MatchTab = 'draft' | 'flow' | 'roles' | 'kpi';
+
 export const APP_ROUTES = {
   OVERVIEW: '/',
   REPLAY: '/replay',

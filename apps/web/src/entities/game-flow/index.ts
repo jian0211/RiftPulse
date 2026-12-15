@@ -1,3 +1,4 @@
+export { computeTeamGameFlowDiagnosis } from './model/computeGameFlowAdapter.ts';
 export type {
   GameFlowStageView,
   GameFlowSubMetricView,

@@ -6,6 +6,7 @@ import type {
   KpiStatus,
   WinPillarId,
 } from '@riftpulse/domain';
+import type { DifficultyLevel, MetricKey } from '../../../shared/model/index.ts';
 
 export type ScoreBandLabel = '최상' | '안정' | '양호' | '보완 필요' | '집중 교정';
 
@@ -71,8 +72,8 @@ export interface KpiScorecardRow {
 }
 
 export interface TopActionItem<
-  TMetricKey extends string = string,
-  TDifficulty extends string = 'easy' | 'medium' | 'hard',
+  TMetricKey extends string = MetricKey,
+  TDifficulty extends string = DifficultyLevel,
 > {
   rank: 1 | 2 | 3;
   kpiId: KpiId;

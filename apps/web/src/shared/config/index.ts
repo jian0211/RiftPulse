@@ -3,6 +3,7 @@ export {
   type BuildViewPathInput,
   buildShareableHashUrl,
   buildViewPath,
+  type MatchTab,
   type NavView,
   type ParsedViewState,
   parseLocationToViewState,

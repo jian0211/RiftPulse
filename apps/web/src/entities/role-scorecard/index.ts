@@ -1,4 +1,9 @@
 export {
+  computeMemberRoleMastery,
+  evaluateMatchRoleScorecards,
+  evaluatePlayerRoleScorecard,
+} from './model/evaluateScorecardAdapter.ts';
+export {
   type CumulativeRoleDutyView,
   type MemberRoleArchetypeMasteryView,
   type MemberRoleMasteryViewModel,

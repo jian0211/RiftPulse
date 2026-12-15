@@ -1,4 +1,11 @@
 export {
+  computeTeamFourPillarSummary,
+  computeTeamPillarEvidence,
+  evaluateDiagnosticQuadrant,
+  evaluateMatchFourPillars,
+  type TeamFourPillarAggregate,
+} from './model/evaluateWinPillarsAdapter.ts';
+export {
   EXCLUDED_NOISE_METRICS,
   type ExcludedNoiseMetric,
 } from './model/excludedNoiseMetrics.ts';

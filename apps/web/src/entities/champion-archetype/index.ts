@@ -1,4 +1,10 @@
 export {
+  analyzeDraftXRay,
+  analyzeTeamCompIdentity,
+  getArchetypeRadarData,
+  resolveChampionArchetype,
+} from './model/archetypeAdapters.ts';
+export {
   ARCHETYPE_CATALOG,
   type ChampionArchetypeInfo,
   getChampionArchetypeInfo,

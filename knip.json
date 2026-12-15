@@ -8,13 +8,15 @@
         "@swc/core",
         "autoprefixer",
         "libsodium-wrappers",
-        "motion"
+        "motion",
+        "tailwindcss"
       ]
     },
     "packages/domain": {
       "project": ["src/**/*.ts"]
     },
     "apps/web": {
+      "entry": ["src/app/main.tsx"],
       "project": ["src/**/*.{ts,tsx}"]
     },
     "apps/server": {
