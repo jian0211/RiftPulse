@@ -1,57 +1,46 @@
-import type { EnemyPlayerSlot, PlayerMatchMetrics } from '../../../shared/model/index.ts';
+import { type AnalyzedMatch, type EnemyPlayerSlot, ROLES } from '../../../shared/model/index.ts';
 
-export interface VisionScoreRow {
-  player: PlayerMatchMetrics;
-  enemy: EnemyPlayerSlot | null;
+interface TeamMirrorRow {
+  label: string;
+  allyDisplay: string;
+  enemyDisplay: string;
+  allyNum: number | null;
+  enemyNum: number | null;
 }
 
-export interface TeamVisionTotals {
-  allyScore: number;
-  enemyScore: number;
-  allyVspmAvg: number;
-  enemyVspmAvg: number;
-  allyWardsPlaced: number;
-  enemyWardsPlaced: number;
-  allyWardsKilled: number;
-  enemyWardsKilled: number;
-  allyControlWards: number;
-  enemyControlWards: number;
-  hasEnemyData: boolean;
-  maxAllyScore: number;
+interface TeamMirrorSummary {
+  rows: TeamMirrorRow[];
+  hasEnemyVision: boolean;
+  allyVisionPct: number;
 }
 
-export interface ComputedVisionRow {
-  myScore: number;
-  enScore: number | null;
-  scoreDiff: number | null;
-  myVspm: number;
-  enVspm: number | null;
-  adv: number | undefined;
-  enemySuffix: string;
+function sumNums(items: readonly number[]): number {
+  return items.reduce((s, v) => s + v, 0);
 }
 
-export function summarizeTeamVision(rows: VisionScoreRow[], durMin: number): TeamVisionTotals {
-  const allyScore = rows.reduce((sum, r) => sum + (r.player.visionScore ?? 0), 0);
-  const allyWardsPlaced = rows.reduce((sum, r) => sum + (r.player.wardsPlaced ?? 0), 0);
-  const allyWardsKilled = rows.reduce((sum, r) => sum + (r.player.wardsKilled ?? 0), 0);
-  const allyControlWards = rows.reduce((sum, r) => sum + (r.player.controlWardsBought ?? 0), 0);
-  const maxAllyScore = rows.reduce((max, r) => Math.max(max, r.player.visionScore ?? 0), 0);
+function formatK(value: number): string {
+  return `${(value / 1000).toFixed(1)}k`;
+}
 
-  const enemies = rows.map((r) => r.enemy).filter((e): e is EnemyPlayerSlot => e !== null);
+function formatTeamPair(value: number, hasData: boolean, formatter: (v: number) => string): string {
+  return hasData ? formatter(value) : '-';
+}
+
+function summarizeVision(match: AnalyzedMatch, enemies: EnemyPlayerSlot[]) {
+  const allyScore = sumNums(match.players.map((p) => p.visionScore ?? 0));
+  const allyWardsPlaced = sumNums(match.players.map((p) => p.wardsPlaced ?? 0));
+  const allyWardsKilled = sumNums(match.players.map((p) => p.wardsKilled ?? 0));
+  const allyControlWards = sumNums(match.players.map((p) => p.controlWardsBought ?? 0));
+
   const hasEnemyData = enemies.some((e) => typeof e.visionScore === 'number');
-  const enemyScore = enemies.reduce((sum, e) => sum + (e.visionScore ?? 0), 0);
-  const enemyWardsPlaced = enemies.reduce((sum, e) => sum + (e.wardsPlaced ?? 0), 0);
-  const enemyWardsKilled = enemies.reduce((sum, e) => sum + (e.wardsKilled ?? 0), 0);
-  const enemyControlWards = enemies.reduce((sum, e) => sum + (e.controlWardsBought ?? 0), 0);
-
-  const allyCount = Math.max(1, rows.length);
-  const enemyCount = Math.max(1, enemies.length);
+  const enemyScore = sumNums(enemies.map((e) => e.visionScore ?? 0));
+  const enemyWardsPlaced = sumNums(enemies.map((e) => e.wardsPlaced ?? 0));
+  const enemyWardsKilled = sumNums(enemies.map((e) => e.wardsKilled ?? 0));
+  const enemyControlWards = sumNums(enemies.map((e) => e.controlWardsBought ?? 0));
 
   return {
     allyScore,
     enemyScore,
-    allyVspmAvg: Number((allyScore / durMin / allyCount).toFixed(2)),
-    enemyVspmAvg: Number((enemyScore / durMin / enemyCount).toFixed(2)),
     allyWardsPlaced,
     enemyWardsPlaced,
     allyWardsKilled,
@@ -59,53 +48,90 @@ export function summarizeTeamVision(rows: VisionScoreRow[], durMin: number): Tea
     allyControlWards,
     enemyControlWards,
     hasEnemyData,
-    maxAllyScore,
   };
 }
 
-export function computeVisionRowMetrics(
-  p: PlayerMatchMetrics,
-  enemy: EnemyPlayerSlot | null,
-  durMin: number
-): ComputedVisionRow {
-  const myScore = p.visionScore ?? 0;
-  const enScore = typeof enemy?.visionScore === 'number' ? enemy.visionScore : null;
-  const scoreDiff = enScore !== null ? myScore - enScore : null;
-  const myVspm = typeof p.vspm === 'number' ? p.vspm : myScore / durMin;
-  const enVspm =
-    typeof enemy?.vspm === 'number' ? enemy.vspm : enScore !== null ? enScore / durMin : null;
-  return {
-    myScore,
-    enScore,
-    scoreDiff,
-    myVspm,
-    enVspm,
-    adv: p.visionScoreAdvantageLaneOpponent,
-    enemySuffix: enemy ? ` vs ${enemy.championName}` : '',
-  };
-}
+export function buildTeamTotals(match: AnalyzedMatch): TeamMirrorSummary {
+  const durMin = Math.max(1, match.gameDurationSec / 60);
+  const enemies = match.enemies || [];
+  const enemyByRole = new Map<string, EnemyPlayerSlot>(enemies.map((e) => [e.role, e]));
+  const orderedEnemies = ROLES.flatMap((r) => {
+    const e = enemyByRole.get(r);
+    return e ? [e] : [];
+  });
+  const vision = summarizeVision(match, orderedEnemies);
 
-export function getDiffTextClass(diff: number): string {
-  if (diff > 0) return 'text-[#3F6212]';
-  if (diff < 0) return 'text-[#BE123C]';
-  return 'text-[#5A665C]';
-}
+  const allyKills = sumNums(match.players.map((p) => p.kills));
+  const allyDeaths = sumNums(match.players.map((p) => p.deaths));
+  const allyAssists = sumNums(match.players.map((p) => p.assists));
+  const hasEnemies = enemies.length > 0;
+  const enemyKills = sumNums(enemies.map((e) => e.kills));
+  const enemyDeaths = sumNums(enemies.map((e) => e.deaths));
+  const enemyAssists = sumNums(enemies.map((e) => e.assists));
 
-export function getAdvantageBadge(diff: number): { label: string; cls: string } {
-  if (diff > 0) {
-    return {
-      label: `아군 +${diff} 우위`,
-      cls: 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]',
-    };
-  }
-  if (diff < 0) {
-    return {
-      label: `아군 ${diff} 열세`,
-      cls: 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]',
-    };
-  }
-  return {
-    label: '시야 점수 동률',
-    cls: 'bg-[#FEF9C3] text-[#A16207] border-[#FDE047]',
-  };
+  const hasGold = enemies.some((e) => typeof e.goldEarned === 'number');
+  const enemyGold = sumNums(enemies.map((e) => e.goldEarned ?? 0));
+  const allyGold = sumNums(match.players.map((p) => Math.round((p.gpm ?? 0) * durMin)));
+
+  const allyTurret = sumNums(match.players.map((p) => p.damageDealtToTurrets ?? 0));
+  const enemyTurret = sumNums(enemies.map((e) => e.damageDealtToTurrets ?? 0));
+  const hasTurret = enemies.some((e) => typeof e.damageDealtToTurrets === 'number');
+
+  const allyObj = sumNums(match.players.map((p) => p.damageDealtToObjectives ?? 0));
+  const enemyObj = sumNums(enemies.map((e) => e.damageDealtToObjectives ?? 0));
+  const hasObj = enemies.some((e) => typeof e.damageDealtToObjectives === 'number');
+
+  const rows: TeamMirrorRow[] = [
+    {
+      label: 'K / D / A',
+      allyDisplay: `${allyKills} / ${allyDeaths} / ${allyAssists}`,
+      enemyDisplay: hasEnemies ? `${enemyKills} / ${enemyDeaths} / ${enemyAssists}` : '-',
+      allyNum: allyKills,
+      enemyNum: hasEnemies ? enemyKills : null,
+    },
+    {
+      label: '총 골드',
+      allyDisplay: formatTeamPair(allyGold, allyGold > 0, (v) => `${v.toLocaleString()}G`),
+      enemyDisplay: formatTeamPair(enemyGold, hasGold, (v) => `${v.toLocaleString()}G`),
+      allyNum: allyGold > 0 ? allyGold : null,
+      enemyNum: hasGold ? enemyGold : null,
+    },
+    {
+      label: '포탑 피해',
+      allyDisplay: formatK(allyTurret),
+      enemyDisplay: formatTeamPair(enemyTurret, hasTurret, formatK),
+      allyNum: allyTurret,
+      enemyNum: hasTurret ? enemyTurret : null,
+    },
+    {
+      label: '오브젝트 딜',
+      allyDisplay: formatK(allyObj),
+      enemyDisplay: formatTeamPair(enemyObj, hasObj, formatK),
+      allyNum: allyObj,
+      enemyNum: hasObj ? enemyObj : null,
+    },
+    {
+      label: '시야 점수',
+      allyDisplay: `${vision.allyScore}`,
+      enemyDisplay: formatTeamPair(vision.enemyScore, vision.hasEnemyData, String),
+      allyNum: vision.allyScore,
+      enemyNum: vision.hasEnemyData ? vision.enemyScore : null,
+    },
+    {
+      label: '와드 설치 / 제거 / 제어',
+      allyDisplay: `${vision.allyWardsPlaced} / ${vision.allyWardsKilled} / ${vision.allyControlWards}`,
+      enemyDisplay: vision.hasEnemyData
+        ? `${vision.enemyWardsPlaced} / ${vision.enemyWardsKilled} / ${vision.enemyControlWards}`
+        : '-',
+      allyNum: vision.allyWardsPlaced + vision.allyWardsKilled,
+      enemyNum: vision.hasEnemyData ? vision.enemyWardsPlaced + vision.enemyWardsKilled : null,
+    },
+  ];
+
+  const totalVision = Math.max(1, vision.allyScore + vision.enemyScore);
+  const allyVisionPct = vision.hasEnemyData
+    ? Math.round((vision.allyScore / totalVision) * 100)
+    : 100;
+
+  return { rows, hasEnemyVision: vision.hasEnemyData, allyVisionPct };
 }

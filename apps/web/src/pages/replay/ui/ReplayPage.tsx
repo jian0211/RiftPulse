@@ -1,5 +1,6 @@
+import { ChevronDown, ChevronUp, Target } from 'lucide-react';
 import type React from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   analyzeTeamCompIdentity,
   getChampionArchetypeInfo,
@@ -23,7 +24,6 @@ import {
 import { KpiCrossDiagnosisPanel } from '../../../widgets/kpi-diagnosis-panel/index.ts';
 import { ReplayHeroSummary } from './ReplayHeroSummary.tsx';
 import { type ReplayRoleScorecardItem, ReplayRolesTab } from './ReplayRolesTab.tsx';
-import { ReplayVisionScoreSection } from './ReplayVisionScoreSection.tsx';
 
 export interface ReplayPageProps {
   matches: AnalyzedMatch[];
@@ -58,6 +58,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   onGoToSync,
   onGoToPrinciples,
 }) => {
+  const [kpiExpanded, setKpiExpanded] = useState(false);
+
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
     [matches]
@@ -141,7 +143,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <ReplayHeroSummary
         match={match}
         sortedMatches={sortedMatches}
@@ -153,15 +155,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         onSelectMatch={onSelectMatch}
       />
 
-      <ReplayVisionScoreSection
-        rows={roleScorecards}
-        gameDurationSec={match.gameDurationSec}
-        ddragonVersion={ddragonVersion}
-      />
-
       <ReplayRolesTab
         roleScorecards={roleScorecards}
-        fourPillars={fourPillars}
         legacyReport={legacyReport}
         actions={actions}
         gameDurationSec={match.gameDurationSec}
@@ -170,24 +165,50 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         onAddTeamPromise={onAddTeamPromise}
       />
 
-      <KpiCrossDiagnosisPanel
-        mode="match"
-        matches={matches}
-        roster={roster}
-        matchId={match.matchId}
-        onSelectMember={onSelectMember}
-        onGoToPrinciples={onGoToPrinciples}
-        onAddAction={async (payload) => {
-          await onAddTeamPromise({
-            metricKey: payload.metricKey,
-            difficulty: payload.difficulty,
-            title: payload.title,
-            currentValue: payload.currentValue,
-            goalValue: payload.goalValue,
-            howToExecute: payload.howToExecute,
-          });
-        }}
-      />
+      {/* COLLAPSIBLE KPI CROSS-DIAGNOSIS */}
+      <section className="rp-card overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setKpiExpanded((prev) => !prev)}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#F7F8F5] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2">
+            <Target className="w-4 h-4 text-[#4D7C0F] shrink-0" />
+            <span className="text-sm font-extrabold text-[#121A14]">KPI 교차 진단</span>
+            {matchKpiReport && (
+              <span className="text-xs font-mono font-bold text-[#5A665C]">
+                팀 {matchKpiReport.teamScore100.totalScore}점 ({matchKpiReport.teamScore100.grade})
+              </span>
+            )}
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A665C]">
+            <span>{kpiExpanded ? '접기' : '자세히 보기'}</span>
+            {kpiExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </span>
+        </button>
+        {kpiExpanded && (
+          <div className="border-t border-[#E1E5DC] p-4">
+            <KpiCrossDiagnosisPanel
+              mode="match"
+              matches={matches}
+              roster={roster}
+              matchId={match.matchId}
+              onSelectMember={onSelectMember}
+              onGoToPrinciples={onGoToPrinciples}
+              onAddAction={async (payload) => {
+                await onAddTeamPromise({
+                  metricKey: payload.metricKey,
+                  difficulty: payload.difficulty,
+                  title: payload.title,
+                  currentValue: payload.currentValue,
+                  goalValue: payload.goalValue,
+                  howToExecute: payload.howToExecute,
+                });
+              }}
+            />
+          </div>
+        )}
+      </section>
     </div>
   );
 };

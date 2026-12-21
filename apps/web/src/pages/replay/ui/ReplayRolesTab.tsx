@@ -1,12 +1,7 @@
-import { Check, Layers, Plus } from 'lucide-react';
+import { Check, Plus } from 'lucide-react';
 import type React from 'react';
 import { useState } from 'react';
 import type { IndividualThreeLayerScore } from '../../../entities/kpi-diagnosis/index.ts';
-import {
-  evaluateDiagnosticQuadrant,
-  type SingleMatchFourPillarSummary,
-} from '../../../entities/win-pillar/index.ts';
-import { formatSigned } from '../../../shared/lib/index.ts';
 import {
   type ActionItem,
   type DifficultyLevel,
@@ -18,8 +13,6 @@ import {
   ROLE_LABELS,
   type Role,
 } from '../../../shared/model/index.ts';
-import { ChampionAvatar } from '../../../shared/ui/index.ts';
-import { ReplayStatsTable } from './ReplayStatsTable.tsx';
 import { RoleMatchupCard } from './RoleMatchupCard.tsx';
 
 export interface ReplayRoleScorecardItem {
@@ -31,7 +24,6 @@ export interface ReplayRoleScorecardItem {
 
 interface ReplayRolesTabProps {
   roleScorecards: ReplayRoleScorecardItem[];
-  fourPillars: SingleMatchFourPillarSummary;
   legacyReport: LatestMatchReport | null;
   actions: ActionItem[];
   gameDurationSec: number;
@@ -47,37 +39,8 @@ interface ReplayRolesTabProps {
   }) => Promise<void>;
 }
 
-function getLeadBadge(scorecard: PlayerRoleScorecard): { text: string; cls: string } {
-  if (!scorecard.hasEnemyComparison) {
-    return { text: '표준 평가', cls: 'bg-white text-[#5A665C] border-[#E1E5DC]' };
-  }
-  const lead = scorecard.enemyWinCount - scorecard.enemyLoseCount;
-  if (lead > 0) {
-    return {
-      text: `우세 ${scorecard.enemyWinCount}:${scorecard.enemyLoseCount}`,
-      cls: 'bg-[#ECFCCB] text-[#3F6212] border-[#BEF264]',
-    };
-  }
-  if (lead < 0) {
-    return {
-      text: `열세 ${scorecard.enemyWinCount}:${scorecard.enemyLoseCount}`,
-      cls: 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]',
-    };
-  }
-  return {
-    text: `호각 ${scorecard.enemyWinCount}:${scorecard.enemyLoseCount}`,
-    cls: 'bg-[#FEF9C3] text-[#A16207] border-[#FDE047]',
-  };
-}
-
-function getGoldDiffTextClass(goldDiff15: number, isSelected: boolean): string {
-  if (goldDiff15 >= 0) return isSelected ? 'text-[#84CC16]' : 'text-[#3F6212]';
-  return isSelected ? 'text-[#FDA4AF]' : 'text-[#BE123C]';
-}
-
 export const ReplayRolesTab: React.FC<ReplayRolesTabProps> = ({
   roleScorecards,
-  fourPillars,
   legacyReport,
   actions,
   gameDurationSec,
@@ -98,159 +61,58 @@ export const ReplayRolesTab: React.FC<ReplayRolesTabProps> = ({
       : roleScorecards.filter((item) => item.player.role === selectedRoleFilter);
 
   return (
-    <div className="space-y-5">
-      {/* 5-Lane Head-to-Head Matchup Scoreboard (TOP ~ SUP) */}
+    <div className="space-y-4">
+      {/* Lightweight Role Filter Pills */}
       {roleScorecards.length > 0 && (
-        <section className="rp-card p-4 sm:p-5 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#4D7C0F] shrink-0" />
-                <h3 className="text-sm font-extrabold text-[#121A14]">
-                  5포지션 맞라이너 1:1 성적 전광판
-                </h3>
-              </div>
-              <p className="text-xs text-[#5A665C] mt-0.5">
-                포지션 카드를 클릭하면 해당 라인의 맞라이너 비교만 집중해서 볼 수 있습니다. (개인
-                토탈 3계층: 공통 40 + 역할 30 + 성향 30 · S~D 5단계)
-              </p>
-            </div>
-            {selectedRoleFilter !== 'ALL' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedRoleFilter('ALL')}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+              selectedRoleFilter === 'ALL'
+                ? 'bg-[#132118] text-[#84CC16] border-[#132118]'
+                : 'bg-white text-[#5A665C] border-[#E1E5DC] hover:border-[#84CC16]'
+            }`}
+          >
+            전체
+          </button>
+          {roleScorecards.map(({ player, scorecard, threeLayer }) => {
+            const displayScore = threeLayer?.totalScore ?? scorecard.totalScore;
+            const displayGrade = threeLayer?.grade ?? scorecard.grade;
+            const active = selectedRoleFilter === player.role;
+            return (
               <button
+                key={`pill_${player.role}`}
                 type="button"
-                onClick={() => setSelectedRoleFilter('ALL')}
-                className="px-3 py-1 rounded-full text-xs font-bold bg-[#132118] text-[#84CC16] hover:bg-[#1B2F22] cursor-pointer transition-colors"
+                onClick={() => setSelectedRoleFilter(active ? 'ALL' : player.role)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold font-mono border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#132118] text-[#84CC16] border-[#132118]'
+                    : 'bg-white text-[#121A14] border-[#E1E5DC] hover:border-[#84CC16]'
+                }`}
               >
-                전체 5포지션 보기
+                {ROLE_LABELS[player.role]} · {displayGrade} ({displayScore})
               </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-            {roleScorecards.map(({ player, enemy, scorecard, threeLayer }) => {
-              const displayScore = threeLayer?.totalScore ?? scorecard.totalScore;
-              const displayGrade = threeLayer?.grade ?? scorecard.grade;
-              const isSelected = selectedRoleFilter === player.role;
-              const leadBadge = getLeadBadge(scorecard);
-
-              return (
-                <button
-                  key={`board_${player.role}`}
-                  type="button"
-                  onClick={() =>
-                    setSelectedRoleFilter((prev) => (prev === player.role ? 'ALL' : player.role))
-                  }
-                  className={`text-left rounded-2xl p-3 border transition-all cursor-pointer space-y-2 ${
-                    isSelected
-                      ? 'bg-[#132118] border-[#4D7C0F] text-[#F7FAF7] shadow-md ring-2 ring-[#84CC16]/40'
-                      : 'bg-[#F7F8F5] border-[#E1E5DC] hover:border-[#84CC16] text-[#121A14]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1 text-[11px]">
-                    <span
-                      className={`font-mono font-extrabold ${
-                        isSelected ? 'text-[#84CC16]' : 'text-[#4D7C0F]'
-                      }`}
-                    >
-                      {ROLE_LABELS[player.role]}
-                    </span>
-                    <span
-                      className={`font-mono font-extrabold tabular-nums ${
-                        isSelected ? 'text-[#F7FAF7]' : 'text-[#121A14]'
-                      }`}
-                    >
-                      {displayGrade} ({displayScore})
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <ChampionAvatar
-                        championName={player.championName}
-                        ddragonVersion={ddragonVersion}
-                        size="sm"
-                        tone="ally"
-                        className="!w-7 !h-7 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <p
-                          className={`text-[11px] font-bold truncate ${
-                            isSelected ? 'text-[#F7FAF7]' : 'text-[#121A14]'
-                          }`}
-                        >
-                          {player.displayName}
-                        </p>
-                        <p
-                          className={`font-mono text-[10px] tabular-nums ${
-                            isSelected ? 'text-[#A3B8A9]' : 'text-[#5A665C]'
-                          }`}
-                        >
-                          {player.kills}/{player.deaths}/{player.assists}
-                        </p>
-                      </div>
-                    </div>
-                    {enemy && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="font-mono text-[9px] text-[#8A978C]">vs</span>
-                        <ChampionAvatar
-                          championName={enemy.championName}
-                          ddragonVersion={ddragonVersion}
-                          size="sm"
-                          tone="enemy"
-                          className="!w-6 !h-6 shrink-0"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-black/10">
-                    <span
-                      className={`font-mono text-[10px] font-bold tabular-nums ${getGoldDiffTextClass(
-                        player.goldDiff15,
-                        isSelected
-                      )}`}
-                    >
-                      15m {formatSigned(player.goldDiff15)}G
-                    </span>
-                    <span
-                      className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border ${leadBadge.cls}`}
-                    >
-                      {leadBadge.text}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+            );
+          })}
+        </div>
       )}
 
-      {/* Detailed 1:1 Role Matchup Scorecards */}
+      {/* 3-Column Individual Mirror Comparison Cards */}
       <div className="space-y-4">
-        {filteredScorecards.map(({ player, enemy, scorecard, threeLayer }) => {
-          const q = evaluateDiagnosticQuadrant(fourPillars, {
-            ...scorecard,
-            totalScore: threeLayer?.totalScore ?? scorecard.totalScore,
-            grade: threeLayer?.grade ?? scorecard.grade,
-          });
-          return (
-            <RoleMatchupCard
-              key={player.role}
-              player={player}
-              enemy={enemy}
-              scorecard={scorecard}
-              threeLayer={threeLayer}
-              quadrant={q}
-              gameDurationSec={gameDurationSec}
-              ddragonVersion={ddragonVersion}
-              onSelectMember={onSelectMember}
-            />
-          );
-        })}
+        {filteredScorecards.map(({ player, enemy, scorecard, threeLayer }) => (
+          <RoleMatchupCard
+            key={player.role}
+            player={player}
+            enemy={enemy}
+            scorecard={scorecard}
+            threeLayer={threeLayer}
+            gameDurationSec={gameDurationSec}
+            ddragonVersion={ddragonVersion}
+            onSelectMember={onSelectMember}
+          />
+        ))}
       </div>
-
-      {/* Unified Team Core Combat & Macro Stats Comparison Table */}
-      <ReplayStatsTable rows={roleScorecards} gameDurationSec={gameDurationSec} />
 
       {/* Next Match Promise */}
       {legacyReport && (
