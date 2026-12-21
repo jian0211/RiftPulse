@@ -1,6 +1,5 @@
-import { Check, Plus, Target } from 'lucide-react';
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   analyzeTeamCompIdentity,
   getChampionArchetypeInfo,
@@ -21,10 +20,9 @@ import {
   ROLES,
   type RosterMember,
 } from '../../../shared/model/index.ts';
-import { KpiCrossDiagnosisPanel } from '../../../widgets/kpi-diagnosis-panel/index.ts';
 import { ReplayHeroSummary } from './ReplayHeroSummary.tsx';
+import { ReplayKpiDigest } from './ReplayKpiDigest.tsx';
 import { type ReplayRoleScorecardItem, ReplayRolesTab } from './ReplayRolesTab.tsx';
-import { RoleScorecardTable } from './RoleScorecardTable.tsx';
 
 export interface ReplayPageProps {
   matches: AnalyzedMatch[];
@@ -59,8 +57,6 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   onGoToSync,
   onGoToPrinciples,
 }) => {
-  const [pinning, setPinning] = useState(false);
-
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
     [matches]
@@ -167,111 +163,18 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         onSelectMember={onSelectMember}
       />
 
-      {/* UNIFIED NEXT MATCH PROMISE + KPI CROSS-DIAGNOSIS (ALWAYS VISIBLE) */}
-      <section className="rp-card overflow-hidden">
-        <div className="bg-[#132118] px-5 py-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <Target className="w-4 h-4 text-[#84CC16] shrink-0" />
-              <span className="text-xs font-mono font-bold text-[#84CC16]">
-                KPI 교차 진단 · 다음 경기 팀 약속
-              </span>
-              {matchKpiReport && (
-                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[#F7FAF7] text-[11px] font-mono font-bold">
-                  팀 {matchKpiReport.teamScore100.totalScore}점 ({matchKpiReport.teamScore100.grade}
-                  )
-                </span>
-              )}
-              {legacyReport && (
-                <span className="text-[11px] font-mono text-[#A3B8A9]">
-                  {legacyReport.nextGamePromise.timingTag}
-                </span>
-              )}
-            </div>
-            {legacyReport && (
-              <button
-                type="button"
-                disabled={promisePinned || pinning}
-                onClick={async () => {
-                  setPinning(true);
-                  try {
-                    const p = legacyReport.nextGamePromise;
-                    await onAddTeamPromise({
-                      metricKey: p.metricKey,
-                      difficulty: p.difficulty,
-                      title: p.title,
-                      currentValue: p.currentValue,
-                      goalValue: p.goalValue,
-                      howToExecute: p.voiceScript,
-                    });
-                  } finally {
-                    setPinning(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold rounded-full bg-[#84CC16] hover:bg-[#9BE22B] text-[#121A14] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {promisePinned ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>미션 등록됨</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{pinning ? '등록 중' : '팀 미션 등록'}</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-          {legacyReport && (
-            <div className="space-y-0.5">
-              <p className="text-sm font-bold text-[#F7FAF7]">
-                {legacyReport.nextGamePromise.title}
-              </p>
-              <p className="text-xs text-[#A3B8A9]">{legacyReport.nextGamePromise.voiceScript}</p>
-            </div>
-          )}
-        </div>
-
-        <div className="p-4 bg-white space-y-5">
-          {roleScorecards.length > 0 && (
-            <div className="space-y-2.5">
-              <h4 className="text-xs font-extrabold text-[#121A14]">
-                포지션별 역할 체크표 (5항목)
-              </h4>
-              <div className="space-y-2">
-                {roleScorecards.map(({ player, scorecard }) => (
-                  <RoleScorecardTable
-                    key={`kpi_sc_${player.role}`}
-                    scorecard={scorecard}
-                    mode="compact"
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-
-          <KpiCrossDiagnosisPanel
-            mode="match"
-            matches={matches}
-            roster={roster}
-            matchId={match.matchId}
-            onSelectMember={onSelectMember}
-            onGoToPrinciples={onGoToPrinciples}
-            onAddAction={async (payload) => {
-              await onAddTeamPromise({
-                metricKey: payload.metricKey,
-                difficulty: payload.difficulty,
-                title: payload.title,
-                currentValue: payload.currentValue,
-                goalValue: payload.goalValue,
-                howToExecute: payload.howToExecute,
-              });
-            }}
-          />
-        </div>
-      </section>
+      <ReplayKpiDigest
+        match={match}
+        matches={matches}
+        roster={roster}
+        matchKpiReport={matchKpiReport}
+        legacyReport={legacyReport}
+        roleScorecards={roleScorecards}
+        promisePinned={promisePinned}
+        onSelectMember={onSelectMember}
+        onGoToPrinciples={onGoToPrinciples}
+        onAddTeamPromise={onAddTeamPromise}
+      />
     </div>
   );
 };
