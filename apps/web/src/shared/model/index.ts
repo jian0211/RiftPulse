@@ -36,8 +36,6 @@ export type {
   ChampionArchetypeId,
   MemberRoleMasterySummary,
   PlayerRoleScorecard,
-  RoleDutyCheck,
-  RoleDutyStatus,
 } from './roleScorecard.ts';
 export {
   type ActionItem,

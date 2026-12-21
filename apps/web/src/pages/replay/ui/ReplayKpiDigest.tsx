@@ -1,27 +1,38 @@
-import { Check, ChevronDown, ChevronUp, Plus, Target } from 'lucide-react';
+import { Check, Plus, Target } from 'lucide-react';
 import type React from 'react';
 import { useState } from 'react';
 import type {
+  IndividualThreeLayerScore,
   KpiCrossDiagnosisReport,
   KpiScorecardRow,
 } from '../../../entities/kpi-diagnosis/index.ts';
 import {
   type AnalyzedMatch,
   type DifficultyLevel,
+  type EnemyPlayerSlot,
   type LatestMatchReport,
   type MetricKey,
+  type PlayerMatchMetrics,
+  type PlayerRoleScorecard,
   ROLE_LABELS,
-  type RoleDutyCheck,
-  type RoleDutyStatus,
+  type Role,
   type RosterMember,
 } from '../../../shared/model/index.ts';
 import { KpiCrossDiagnosisPanel } from '../../../widgets/kpi-diagnosis-panel/index.ts';
-import type { ReplayRoleScorecardItem } from './ReplayRolesTab.tsx';
+import { RoleMatchupCard } from './RoleMatchupCard.tsx';
+
+export interface ReplayRoleScorecardItem {
+  player: PlayerMatchMetrics;
+  enemy: EnemyPlayerSlot | null;
+  scorecard: PlayerRoleScorecard;
+  threeLayer: IndividualThreeLayerScore | null;
+}
 
 interface ReplayKpiDigestProps {
   match: AnalyzedMatch;
   matches: AnalyzedMatch[];
   roster: RosterMember[];
+  ddragonVersion: string;
   matchKpiReport: KpiCrossDiagnosisReport | null;
   legacyReport: LatestMatchReport | null;
   roleScorecards: ReplayRoleScorecardItem[];
@@ -38,81 +49,16 @@ interface ReplayKpiDigestProps {
   }) => Promise<void>;
 }
 
-function dutyDotClass(status: RoleDutyStatus): string {
-  if (status === 'pass') return 'bg-[#65A30D]';
-  if (status === 'warn') return 'bg-[#F59E0B]';
-  return 'bg-[#E11D48]';
-}
-
-function dutyStatusTextClass(status: RoleDutyStatus): string {
-  if (status === 'pass') return 'text-[#3F6212]';
-  if (status === 'warn') return 'text-[#B45309]';
-  return 'text-[#BE123C]';
-}
-
-function dutyStatusLabel(status: RoleDutyStatus): string {
-  if (status === 'pass') return '충족';
-  if (status === 'warn') return '보완';
-  return '미달';
-}
-
 function kpiStatusBadgeClass(status: KpiScorecardRow['status']): string {
   if (status === 'fail') return 'bg-[#FFE4E6] text-[#BE123C] border-[#FECDD3]';
   return 'bg-[#FEF9C3] text-[#A16207] border-[#FDE047]';
 }
 
-function findWeakestDuty(duties: RoleDutyCheck[]): RoleDutyCheck | null {
-  const failed = duties.find((d) => d.status === 'fail');
-  if (failed) return failed;
-  return duties.find((d) => d.status === 'warn') ?? null;
-}
-
-const RoleDetailRows: React.FC<{ duties: RoleDutyCheck[] }> = ({ duties }) => (
-  <div className="bg-[#F7F8F5] px-4 py-3 border-t border-[#E1E5DC]">
-    <table className="w-full text-left border-collapse text-xs">
-      <thead>
-        <tr className="text-[10px] text-[#5A665C] border-b border-[#E1E5DC]">
-          <th className="py-1.5 pr-3 font-semibold">항목</th>
-          <th className="py-1.5 px-2 text-right font-semibold">내 수치</th>
-          <th className="py-1.5 px-2 text-right font-semibold">기준</th>
-          <th className="py-1.5 px-2 text-right font-semibold">상대</th>
-          <th className="py-1.5 pl-2 text-right font-semibold">상태</th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-[#E1E5DC]">
-        {duties.map((duty) => (
-          <tr key={duty.key}>
-            <td className="py-1.5 pr-3">
-              <span className="font-semibold text-[#121A14]">{duty.label}</span>
-              {duty.status !== 'pass' && duty.coachingHint && (
-                <p className="text-[10px] text-[#5A665C] mt-0.5">{duty.coachingHint}</p>
-              )}
-            </td>
-            <td className="py-1.5 px-2 text-right font-mono font-bold text-[#121A14] whitespace-nowrap">
-              {duty.myDisplay}
-            </td>
-            <td className="py-1.5 px-2 text-right font-mono text-[#5A665C] whitespace-nowrap">
-              {duty.standardDisplay}
-            </td>
-            <td className="py-1.5 px-2 text-right font-mono text-[#5A665C] whitespace-nowrap">
-              {duty.enemyDisplay ?? '-'}
-            </td>
-            <td
-              className={`py-1.5 pl-2 text-right font-bold whitespace-nowrap ${dutyStatusTextClass(duty.status)}`}
-            >
-              {dutyStatusLabel(duty.status)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);
-
 export const ReplayKpiDigest: React.FC<ReplayKpiDigestProps> = ({
   match,
   matches,
   roster,
+  ddragonVersion,
   matchKpiReport,
   legacyReport,
   roleScorecards,
@@ -121,8 +67,7 @@ export const ReplayKpiDigest: React.FC<ReplayKpiDigestProps> = ({
   onGoToPrinciples,
   onAddTeamPromise,
 }) => {
-  const [expandedRole, setExpandedRole] = useState<string | null>(null);
-  const [showCharts, setShowCharts] = useState(false);
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<Role | 'ALL'>('ALL');
   const [pinning, setPinning] = useState(false);
 
   const allKpis = matchKpiReport
@@ -132,6 +77,11 @@ export const ReplayKpiDigest: React.FC<ReplayKpiDigestProps> = ({
   const issueKpis = allKpis
     .filter((k) => k.status === 'fail' || k.status === 'warn')
     .sort((a, b) => b.severityScore - a.severityScore);
+
+  const filteredScorecards =
+    selectedRoleFilter === 'ALL'
+      ? roleScorecards
+      : roleScorecards.filter((item) => item.player.role === selectedRoleFilter);
 
   const handlePinPromise = async () => {
     if (!legacyReport) return;
@@ -196,7 +146,7 @@ export const ReplayKpiDigest: React.FC<ReplayKpiDigestProps> = ({
         )}
       </div>
 
-      <div className="p-5 space-y-5 bg-white">
+      <div className="p-5 space-y-6 bg-white">
         {/* 2. KPI ISSUES ONLY (NOISE-FREE SUMMARY) */}
         {allKpis.length > 0 && (
           <div className="space-y-2">
@@ -238,106 +188,85 @@ export const ReplayKpiDigest: React.FC<ReplayKpiDigestProps> = ({
           </div>
         )}
 
-        {/* 3. 5-ROLE CHECK MATRIX (CLICK ROW TO EXPAND) */}
+        {/* 3. INDIVIDUAL 1:1 3-COLUMN MIRROR COMPARISON (MOVED INSIDE KPI) */}
         {roleScorecards.length > 0 && (
-          <div className="space-y-2">
-            <h4 className="text-xs font-extrabold text-[#121A14]">포지션별 역할 체크 요약</h4>
-            <div className="rounded-2xl border border-[#E1E5DC] overflow-hidden divide-y divide-[#E1E5DC]">
-              {roleScorecards.map(({ player, scorecard, threeLayer }) => {
-                const isOpen = expandedRole === player.role;
-                const passCount = scorecard.duties.filter((d) => d.status === 'pass').length;
-                const weakest = findWeakestDuty(scorecard.duties);
-                const score = threeLayer?.totalScore ?? scorecard.totalScore;
-                const grade = threeLayer?.grade ?? scorecard.grade;
-
-                return (
-                  <div key={`matrix_${player.role}`}>
+          <div className="space-y-3 pt-2 border-t border-[#E1E5DC]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-extrabold text-[#121A14]">개인별 1:1 비교</h4>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoleFilter('ALL')}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                    selectedRoleFilter === 'ALL'
+                      ? 'bg-[#132118] text-[#84CC16] border-[#132118]'
+                      : 'bg-white text-[#5A665C] border-[#E1E5DC] hover:border-[#84CC16]'
+                  }`}
+                >
+                  전체
+                </button>
+                {roleScorecards.map(({ player, scorecard, threeLayer }) => {
+                  const displayScore = threeLayer?.totalScore ?? scorecard.totalScore;
+                  const displayGrade = threeLayer?.grade ?? scorecard.grade;
+                  const active = selectedRoleFilter === player.role;
+                  return (
                     <button
+                      key={`pill_${player.role}`}
                       type="button"
-                      onClick={() => setExpandedRole(isOpen ? null : player.role)}
-                      className="w-full px-4 py-2.5 grid grid-cols-[auto_1fr_auto] sm:grid-cols-[150px_90px_130px_1fr_auto] items-center gap-3 text-left text-xs hover:bg-[#F7F8F5] transition-colors cursor-pointer"
+                      onClick={() => setSelectedRoleFilter(active ? 'ALL' : player.role)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold font-mono border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#132118] text-[#84CC16] border-[#132118]'
+                          : 'bg-white text-[#121A14] border-[#E1E5DC] hover:border-[#84CC16]'
+                      }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono font-extrabold text-[#4D7C0F] w-7 shrink-0">
-                          {ROLE_LABELS[player.role]}
-                        </span>
-                        <span className="font-bold text-[#121A14] truncate">
-                          {player.displayName}
-                        </span>
-                      </div>
-                      <span className="hidden sm:inline font-mono font-bold text-[#121A14] tabular-nums">
-                        {grade} ({score})
-                      </span>
-                      <div className="hidden sm:flex items-center gap-1">
-                        {scorecard.duties.map((d) => (
-                          <span
-                            key={d.key}
-                            title={`${d.label}: ${dutyStatusLabel(d.status)}`}
-                            className={`w-2.5 h-2.5 rounded-full ${dutyDotClass(d.status)}`}
-                          />
-                        ))}
-                        <span className="ml-1.5 font-mono text-[11px] text-[#5A665C]">
-                          {passCount}/{scorecard.duties.length}
-                        </span>
-                      </div>
-                      <span className="text-[11px] truncate text-[#5A665C]">
-                        {weakest ? (
-                          <span className={`font-semibold ${dutyStatusTextClass(weakest.status)}`}>
-                            {weakest.label} ({weakest.myDisplay})
-                          </span>
-                        ) : (
-                          <span className="text-[#3F6212] font-semibold">전 항목 충족</span>
-                        )}
-                      </span>
-                      {isOpen ? (
-                        <ChevronUp className="w-4 h-4 text-[#8A978C] shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-[#8A978C] shrink-0" />
-                      )}
+                      {ROLE_LABELS[player.role]} · {displayGrade} ({displayScore})
                     </button>
-                    {isOpen && <RoleDetailRows duties={scorecard.duties} />}
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {filteredScorecards.map(({ player, enemy, scorecard, threeLayer }) => (
+                <RoleMatchupCard
+                  key={player.role}
+                  player={player}
+                  enemy={enemy}
+                  scorecard={scorecard}
+                  threeLayer={threeLayer}
+                  gameDurationSec={match.gameDurationSec}
+                  ddragonVersion={ddragonVersion}
+                  onSelectMember={onSelectMember}
+                />
+              ))}
             </div>
           </div>
         )}
 
-        {/* 4. OPTIONAL DEEP CHARTS (COLLAPSED BY DEFAULT) */}
-        <div className="pt-2 border-t border-[#E1E5DC]">
-          <button
-            type="button"
-            onClick={() => setShowCharts((prev) => !prev)}
-            className="w-full py-2 flex items-center justify-between text-xs font-bold text-[#5A665C] hover:text-[#121A14] cursor-pointer"
-          >
-            <span>상세 교차 진단 차트 (레이더 · 산점도 · 세부 수치)</span>
-            <span className="inline-flex items-center gap-1">
-              <span>{showCharts ? '접기' : '펼치기'}</span>
-              {showCharts ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </span>
-          </button>
-          {showCharts && (
-            <div className="pt-3">
-              <KpiCrossDiagnosisPanel
-                mode="match"
-                matches={matches}
-                roster={roster}
-                matchId={match.matchId}
-                onSelectMember={onSelectMember}
-                onGoToPrinciples={onGoToPrinciples}
-                onAddAction={async (payload) => {
-                  await onAddTeamPromise({
-                    metricKey: payload.metricKey,
-                    difficulty: payload.difficulty,
-                    title: payload.title,
-                    currentValue: payload.currentValue,
-                    goalValue: payload.goalValue,
-                    howToExecute: payload.howToExecute,
-                  });
-                }}
-              />
-            </div>
-          )}
+        {/* 4. DETAILED CROSS-DIAGNOSIS CHARTS (ALWAYS EXPANDED) */}
+        <div className="pt-2 border-t border-[#E1E5DC] space-y-3">
+          <h4 className="text-xs font-extrabold text-[#121A14]">
+            상세 교차 진단 차트 (레이더 · 산점도 · 세부 수치)
+          </h4>
+          <KpiCrossDiagnosisPanel
+            mode="match"
+            matches={matches}
+            roster={roster}
+            matchId={match.matchId}
+            onSelectMember={onSelectMember}
+            onGoToPrinciples={onGoToPrinciples}
+            onAddAction={async (payload) => {
+              await onAddTeamPromise({
+                metricKey: payload.metricKey,
+                difficulty: payload.difficulty,
+                title: payload.title,
+                currentValue: payload.currentValue,
+                goalValue: payload.goalValue,
+                howToExecute: payload.howToExecute,
+              });
+            }}
+          />
         </div>
       </div>
     </section>

@@ -21,8 +21,7 @@ import {
   type RosterMember,
 } from '../../../shared/model/index.ts';
 import { ReplayHeroSummary } from './ReplayHeroSummary.tsx';
-import { ReplayKpiDigest } from './ReplayKpiDigest.tsx';
-import { type ReplayRoleScorecardItem, ReplayRolesTab } from './ReplayRolesTab.tsx';
+import { ReplayKpiDigest, type ReplayRoleScorecardItem } from './ReplayKpiDigest.tsx';
 
 export interface ReplayPageProps {
   matches: AnalyzedMatch[];
@@ -156,17 +155,11 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         onSelectMatch={onSelectMatch}
       />
 
-      <ReplayRolesTab
-        roleScorecards={roleScorecards}
-        gameDurationSec={match.gameDurationSec}
-        ddragonVersion={ddragonVersion}
-        onSelectMember={onSelectMember}
-      />
-
       <ReplayKpiDigest
         match={match}
         matches={matches}
         roster={roster}
+        ddragonVersion={ddragonVersion}
         matchKpiReport={matchKpiReport}
         legacyReport={legacyReport}
         roleScorecards={roleScorecards}

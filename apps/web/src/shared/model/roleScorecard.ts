@@ -1,6 +1,6 @@
 import type { Role } from './roster.ts';
 
-export type RoleDutyStatus = 'pass' | 'warn' | 'fail';
+type RoleDutyStatus = 'pass' | 'warn' | 'fail';
 
 type RoleDutyVsEnemyStatus = 'win' | 'even' | 'lose' | 'na';
 
@@ -33,7 +33,7 @@ interface ChampionArchetypeInfo {
   keyMetrics: string[];
 }
 
-export interface RoleDutyCheck {
+interface RoleDutyCheck {
   key: string;
   tier?: RoleDutyTier;
   label: string;
