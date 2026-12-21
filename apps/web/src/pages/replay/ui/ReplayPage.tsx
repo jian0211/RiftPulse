@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Target } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Plus, Target } from 'lucide-react';
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import {
@@ -59,6 +59,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   onGoToPrinciples,
 }) => {
   const [kpiExpanded, setKpiExpanded] = useState(false);
+  const [pinning, setPinning] = useState(false);
 
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => b.gameCreation - a.gameCreation),
@@ -124,6 +125,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     [match]
   );
 
+  const promisePinned = legacyReport
+    ? actions.some((a) => a.status === 'open' && a.title === legacyReport.nextGamePromise.title)
+    : false;
+
   if (!match || !fourPillars) {
     return (
       <div className="rp-card p-10 text-center space-y-4">
@@ -157,20 +162,64 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
 
       <ReplayRolesTab
         roleScorecards={roleScorecards}
-        legacyReport={legacyReport}
-        actions={actions}
         gameDurationSec={match.gameDurationSec}
         ddragonVersion={ddragonVersion}
         onSelectMember={onSelectMember}
-        onAddTeamPromise={onAddTeamPromise}
       />
 
-      {/* COLLAPSIBLE KPI CROSS-DIAGNOSIS */}
+      {/* UNIFIED NEXT MATCH PROMISE + KPI CROSS-DIAGNOSIS */}
       <section className="rp-card overflow-hidden">
+        {legacyReport && (
+          <div className="bg-[#132118] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1 min-w-0">
+              <p className="text-xs font-mono font-bold text-[#84CC16]">
+                다음 경기 팀 약속 추천 · {legacyReport.nextGamePromise.timingTag}
+              </p>
+              <p className="text-sm font-bold text-[#F7FAF7]">
+                {legacyReport.nextGamePromise.title}
+              </p>
+              <p className="text-xs text-[#A3B8A9]">{legacyReport.nextGamePromise.voiceScript}</p>
+            </div>
+            <button
+              type="button"
+              disabled={promisePinned || pinning}
+              onClick={async () => {
+                setPinning(true);
+                try {
+                  const p = legacyReport.nextGamePromise;
+                  await onAddTeamPromise({
+                    metricKey: p.metricKey,
+                    difficulty: p.difficulty,
+                    title: p.title,
+                    currentValue: p.currentValue,
+                    goalValue: p.goalValue,
+                    howToExecute: p.voiceScript,
+                  });
+                } finally {
+                  setPinning(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-full bg-[#84CC16] hover:bg-[#9BE22B] text-[#121A14] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {promisePinned ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>미션 등록됨</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{pinning ? '등록 중' : '팀 미션 등록'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => setKpiExpanded((prev) => !prev)}
-          className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#F7F8F5] transition-colors cursor-pointer"
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left bg-white hover:bg-[#F7F8F5] transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-[#4D7C0F] shrink-0" />
@@ -186,8 +235,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
             {kpiExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </span>
         </button>
+
         {kpiExpanded && (
-          <div className="border-t border-[#E1E5DC] p-4">
+          <div className="border-t border-[#E1E5DC] p-4 bg-white">
             <KpiCrossDiagnosisPanel
               mode="match"
               matches={matches}
