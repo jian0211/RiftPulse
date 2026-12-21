@@ -9,7 +9,6 @@ import {
 } from '../../../shared/model/index.ts';
 import { ChampionAvatar } from '../../../shared/ui/index.ts';
 import { buildPlayerMirrorRows } from './playerMirrorRows.ts';
-import { RoleScorecardTable } from './RoleScorecardTable.tsx';
 
 interface RoleMatchupCardProps {
   player: PlayerMatchMetrics;
@@ -141,11 +140,6 @@ export const RoleMatchupCard: React.FC<RoleMatchupCardProps> = ({
             </div>
           </div>
         ))}
-      </div>
-
-      {/* COLLAPSIBLE DETAILED ROLE SCORECARD */}
-      <div className="px-4 py-3 bg-[#F7F8F5] border-t border-[#E1E5DC]">
-        <RoleScorecardTable scorecard={scorecard} mode="compact" />
       </div>
     </article>
   );

@@ -24,6 +24,7 @@ import {
 import { KpiCrossDiagnosisPanel } from '../../../widgets/kpi-diagnosis-panel/index.ts';
 import { ReplayHeroSummary } from './ReplayHeroSummary.tsx';
 import { type ReplayRoleScorecardItem, ReplayRolesTab } from './ReplayRolesTab.tsx';
+import { RoleScorecardTable } from './RoleScorecardTable.tsx';
 
 export interface ReplayPageProps {
   matches: AnalyzedMatch[];
@@ -233,7 +234,24 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           )}
         </div>
 
-        <div className="p-4 bg-white">
+        <div className="p-4 bg-white space-y-5">
+          {roleScorecards.length > 0 && (
+            <div className="space-y-2.5">
+              <h4 className="text-xs font-extrabold text-[#121A14]">
+                포지션별 역할 체크표 (5항목)
+              </h4>
+              <div className="space-y-2">
+                {roleScorecards.map(({ player, scorecard }) => (
+                  <RoleScorecardTable
+                    key={`kpi_sc_${player.role}`}
+                    scorecard={scorecard}
+                    mode="compact"
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           <KpiCrossDiagnosisPanel
             mode="match"
             matches={matches}
