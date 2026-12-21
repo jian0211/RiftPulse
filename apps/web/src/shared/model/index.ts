@@ -5,11 +5,8 @@ export type {
   AiCoachReport,
   AiCoachState,
   AiCoachTeamBriefing,
-  DraftPlaybookItem,
-  DraftStoryStep,
   MatchCompEarlyAnalysis,
   MatchDeepReview,
-  MatchLaneMatchupTip,
   MatchStoryFeedbackBundle,
 } from './coach.ts';
 export type {
@@ -17,11 +14,9 @@ export type {
   DraftBanSlot,
   EnemyPlayerSlot,
   GoldTimelinePoint,
-  MissedOpportunityEvent,
   PlayerMatchMetrics,
 } from './match.ts';
 export type {
-  DeathDamageSource,
   DeathEvent,
   MapChampionSnapshot,
   MapMicroEvent,

@@ -106,7 +106,7 @@ export interface AiCoachState {
   geminiConfigured: boolean;
 }
 
-export interface MatchLaneMatchupTip {
+interface MatchLaneMatchupTip {
   role: Role;
   allyChampion: string;
   enemyChampion: string;
@@ -115,7 +115,7 @@ export interface MatchLaneMatchupTip {
   earlyTip: string;
 }
 
-export interface DraftStoryStep {
+interface DraftStoryStep {
   stepNumber: number;
   phaseLabel: string;
   turnTag: string;
@@ -126,7 +126,7 @@ export interface DraftStoryStep {
   tone: 'ally' | 'enemy' | 'neutral';
 }
 
-export interface DraftPlaybookItem {
+interface DraftPlaybookItem {
   title: string;
   detail: string;
   executionStatus: 'executed' | 'partial' | 'missed';

@@ -120,7 +120,7 @@ interface ThrowPoint {
 type MissedOpportunityType =
   'POST_FIGHT_OBJ_MISS' | 'CROSSMAP_FREE_OBJ' | 'POST_KILL_TURRET_WASTE' | 'SETUP_HESITATION_LOSS';
 
-export interface MissedOpportunityEvent {
+interface MissedOpportunityEvent {
   id: string;
   timestampSec: number;
   type: MissedOpportunityType;

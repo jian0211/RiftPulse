@@ -44,7 +44,7 @@ export function useWorkspaceApp() {
     : null;
 
   const [trendsSubTab, setTrendsSubTab] = useState<'trends' | 'kpi' | 'coach'>('trends');
-  const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('flow');
+  const [replayInitialTab, setReplayInitialTab] = useState<MatchTab>('roles');
   const [replaySeekSec, setReplaySeekSec] = useState<number | null>(null);
   const [memberKeyState, setMemberKeyState] = useState<string>('');
   const [matchIdState, setMatchIdState] = useState<string | null>(null);
@@ -86,7 +86,7 @@ export function useWorkspaceApp() {
 
   useEffect(() => {
     if (parsedRoute.view === 'replay' && parsedRoute.seekSec !== null) {
-      setReplayInitialTab('flow');
+      setReplayInitialTab('roles');
       setReplaySeekSec(parsedRoute.seekSec);
       return;
     }

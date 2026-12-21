@@ -37,7 +37,7 @@ export const OverviewRecentMatchStrip: React.FC<OverviewRecentMatchStripProps> =
           {latestMatchId && (
             <button
               type="button"
-              onClick={() => onInspectMatch(latestMatchId, 'flow')}
+              onClick={() => onInspectMatch(latestMatchId, 'roles')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#4D7C0F] hover:text-[#365314] cursor-pointer"
             >
               <span>전체 리플레이</span>
@@ -54,7 +54,7 @@ export const OverviewRecentMatchStrip: React.FC<OverviewRecentMatchStripProps> =
                 key={m.matchId}
                 type="button"
                 title={`${formatShortDate(m.gameCreation)} · ${m.oneLineSummary}`}
-                onClick={() => onInspectMatch(m.matchId, 'flow')}
+                onClick={() => onInspectMatch(m.matchId, 'roles')}
                 className="text-left bg-[#F7F8F5] hover:bg-white border border-[#E1E5DC] hover:border-[#84CC16] rounded-2xl px-3 py-2.5 transition-all space-y-2 cursor-pointer group hover:shadow-sm"
               >
                 <div className="flex items-center justify-between gap-1.5">

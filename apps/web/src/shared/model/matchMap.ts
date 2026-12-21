@@ -35,7 +35,7 @@ export interface MapChampionSnapshot {
   completedItemIds?: number[];
 }
 
-export interface DeathDamageSource {
+interface DeathDamageSource {
   attackerChampion: string;
   attackerName?: string;
   spellName?: string;

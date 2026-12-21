@@ -1,4 +1,4 @@
-import { BookOpen, Crosshair, LayoutDashboard, TrendingUp } from 'lucide-react';
+import { BookOpen, Crosshair, LayoutDashboard } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { NavView } from '../../../shared/config/index.ts';
 import type { RosterMember } from '../../../shared/model/index.ts';
@@ -21,13 +21,12 @@ export function getGithubSyncWorkflowUrl(repo?: string): string {
 export const TEAM_NAV_ITEMS: readonly TeamNavItem[] = [
   { id: 'overview', label: '홈 대시보드', icon: LayoutDashboard },
   { id: 'replay', label: '경기 리플레이', icon: Crosshair },
-  { id: 'trends', label: '전체 트렌드 · AI 감독', icon: TrendingUp },
   { id: 'principles', label: '승리 기준 · 분석 원칙', icon: BookOpen },
 ];
 
 const VIEW_TITLES: Readonly<Record<NavView, string>> = {
   overview: '홈 대시보드 (5분 브리핑)',
-  replay: '경기 리플레이 · 통합 시야 복기',
+  replay: '경기 리플레이 · 성적표 & 시야 점수',
   trends: '전체 트렌드 · AI 감독실',
   principles: '우리 팀 승리 기준 · 분석 원칙',
   individual: '개인 성장 페이지',
@@ -38,7 +37,7 @@ export const VIEW_DESCRIPTIONS: Readonly<Record<NavView, string>> = {
   overview:
     '팀 운영 KPI 5종(100점) × 개인 토탈 KPI 3계층(100점) 70점 4사분면 교차 진단과 AI 감독 5분 브리핑을 한눈에 확인합니다.',
   replay:
-    '개별 경기의 밴픽, 00:00→종료 연속 타임라인 스토리, 15분+ 3대 시야 의도, 3계층(40+30+30) 포지션 성적표 및 2축 KPI를 한 화면에서 복기합니다.',
+    '개별 경기의 라이엇 공식 시야 점수, 3계층(40+30+30) 포지션 성적표·통계 및 KPI 교차 진단을 한 화면에서 복기합니다.',
   trends:
     '누적 경기의 성장 추이와 조합·듀오 시너지를 살피고 단일 평가 기준서 기반 AI 감독과 1:1 전술 코칭을 진행합니다.',
   principles:

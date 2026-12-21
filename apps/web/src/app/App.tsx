@@ -81,7 +81,7 @@ export function App() {
             aiReport={app.coachReport}
             generatingAiReport={app.generatingCoachReport}
             onRefreshAiReport={app.handleRefreshCoachReport}
-            onInspectMatch={(matchId, tab = 'flow') => {
+            onInspectMatch={(matchId, tab = 'roles') => {
               app.setMatchIdState(matchId);
               app.setReplayInitialTab(tab);
               app.setReplaySeekSec(null);
@@ -112,8 +112,6 @@ export function App() {
             actions={workspace.actions}
             ddragonVersion={workspace.team.ddragonVersion}
             selectedMatchId={app.selectedMatchId}
-            initialTab={app.replayInitialTab}
-            initialSeekSec={app.replaySeekSec}
             onSelectMatch={(nextMatchId) => {
               app.setReplaySeekSec(null);
               app.setMatchIdState(nextMatchId);
@@ -124,7 +122,6 @@ export function App() {
             onSelectMember={app.navigateToMember}
             onAddTeamPromise={app.handleAddTeamPromise}
             onSaveNote={app.handleSaveMatchNote}
-            onMatchUpgraded={app.handleMatchUpgraded}
             onGoToSync={() => app.navigateToTeamView('roster')}
             onGoToPrinciples={() => app.navigateToTeamView('principles')}
           />
